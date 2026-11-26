@@ -49,7 +49,40 @@ function filesIn(dir) {
     .map((name) => ({ name, sql: readFileSync(join(dir, name), 'utf8') }));
 }
 
-await client.connect();
+/**
+ * Connection failures are the most common thing to go wrong here — a wrong
+ * password, the transaction pooler instead of the session pooler, or a project
+ * that has been paused for inactivity. A raw stack trace tells an operator
+ * nothing, so each case gets a specific message.
+ */
+try {
+  await client.connect();
+} catch (error) {
+  const code = error?.code ?? '';
+  console.error('\nCould not connect to the database.\n');
+
+  if (code === 'ENOTFOUND' || code === 'EAI_AGAIN') {
+    console.error('  The host in DATABASE_URL could not be resolved.');
+    console.error('  Check the hostname, and that the project still exists.');
+  } else if (code === 'ECONNREFUSED' || code === 'ETIMEDOUT') {
+    console.error('  Nothing answered at that host and port.');
+    console.error('  A free Supabase project pauses after about a week of');
+    console.error('  inactivity — check the dashboard and restore it if so.');
+  } else if (/password authentication failed/i.test(error?.message ?? '')) {
+    console.error('  The password was rejected.');
+    console.error('  Project Settings -> Database -> Reset database password.');
+  } else if (/Tenant or user not found/i.test(error?.message ?? '')) {
+    console.error('  The pooler did not recognise that user.');
+    console.error('  The username should look like postgres.<project-ref>.');
+  } else {
+    console.error(`  ${error?.message ?? String(error)}`);
+  }
+
+  console.error('\n  Use the SESSION pooler on port 5432, not the transaction');
+  console.error('  pooler on 6543: migrations create types and policies, which');
+  console.error('  the transaction pooler cannot run.\n');
+  process.exit(1);
+}
 
 try {
   await client.query(`

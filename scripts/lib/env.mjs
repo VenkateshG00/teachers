@@ -7,8 +7,20 @@
  */
 import { readFileSync, existsSync } from 'node:fs';
 
-/** Loads .env into process.env without overwriting anything already set. */
-export function loadEnvFile(path = '.env') {
+/**
+ * Loads local script secrets into process.env without overwriting anything
+ * already set.
+ *
+ * Deliberately `.env.local`, NOT `.env`. `.env` is the Vite client file, and
+ * `.env.example` says in its first line that everything in it is public and
+ * ships in the browser bundle. Defaulting the scripts to read secrets from the
+ * same file invited someone to put a database password and a service-role key
+ * into the one file documented as safe to expose.
+ *
+ * `.env.local` is git-ignored by the `.env.*` rule and is never read by Vite's
+ * client build, so a secret there cannot reach the browser.
+ */
+export function loadEnvFile(path = '.env.local') {
   if (!existsSync(path)) return;
   for (const line of readFileSync(path, 'utf8').split('\n')) {
     const trimmed = line.trim();
@@ -50,12 +62,45 @@ export async function prompt(question) {
   });
 }
 
-/** A Postgres client configured for Supabase. */
+/**
+ * A Postgres client configured for Supabase.
+ *
+ * Connection failures are explained rather than thrown as a raw stack trace:
+ * a wrong password, the transaction pooler instead of the session pooler, and
+ * a project paused for inactivity are the three things that actually go wrong,
+ * and each needs a different response from the operator.
+ */
 export async function connect(pg, connectionString) {
   const client = new pg.Client({
     connectionString,
     ssl: { rejectUnauthorized: false },
   });
-  await client.connect();
+
+  try {
+    await client.connect();
+  } catch (error) {
+    const code = error?.code ?? '';
+    const message = error?.message ?? String(error);
+    console.error('\nCould not connect to the database.\n');
+
+    if (code === 'ENOTFOUND' || code === 'EAI_AGAIN') {
+      console.error('  The host could not be resolved. Check DATABASE_URL.');
+    } else if (code === 'ECONNREFUSED' || code === 'ETIMEDOUT') {
+      console.error('  Nothing answered. A free Supabase project pauses after');
+      console.error('  about a week of inactivity — check the dashboard.');
+    } else if (/password authentication failed/i.test(message)) {
+      console.error('  The password was rejected. You can reset it under');
+      console.error('  Project Settings -> Database.');
+    } else if (/Tenant or user not found/i.test(message)) {
+      console.error('  The pooler did not recognise that user. The username');
+      console.error('  should look like postgres.<project-ref>.');
+    } else {
+      console.error(`  ${message}`);
+    }
+
+    console.error('\n  Use the SESSION pooler on port 5432, not 6543.\n');
+    process.exit(1);
+  }
+
   return client;
 }
