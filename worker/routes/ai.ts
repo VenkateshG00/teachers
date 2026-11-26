@@ -1,0 +1,553 @@
+/**
+ * The teaching assistant endpoints.
+ *
+ * Each one: validate input -> rate limit -> gather curriculum context with the
+ * TEACHER'S OWN token (so a teacher cannot generate against a class they do not
+ * own) -> run through the quota/idempotency service -> re-validate the model's JSON
+ * against the domain schemas -> return a draft.
+ *
+ * Nothing here writes a lesson. Generation returns a draft; the teacher reviews it
+ * and saves through the ordinary lesson endpoints. That separation is what makes
+ * "require teacher approval before using a draft" structural rather than a flag.
+ */
+
+import { ApiError } from '../../shared/errors.js';
+import {
+  AiGenerateSchema,
+  AiRegenerateSectionSchema,
+  AiTranslateSchema,
+} from '../../shared/api.js';
+import {
+  LessonSectionSchema,
+  SECTION_KINDS,
+  SECTION_SPECS,
+  emptyLessonBody,
+  emptySection,
+} from '../../shared/lesson.js';
+import type { LessonBody, LessonSection, SectionKind } from '../../shared/lesson.js';
+import { QuizBodySchema } from '../../shared/quiz.js';
+import { filterValidDiagrams } from '../../shared/diagram.js';
+import { json, readJson, Router } from '../http.js';
+import { userClient } from '../supabase.js';
+import { enforceRateLimit } from '../ratelimit.js';
+import { runAiRequest, readQuota } from '../ai/service.js';
+import {
+  systemPrompt,
+  buildLessonPrompt,
+  buildSectionPrompt,
+  buildQuizPrompt,
+  buildTranslatePrompt,
+  buildAskPrompt,
+} from '../ai/prompts.js';
+import type { PromptContext } from '../ai/prompts.js';
+import {
+  LESSON_RESPONSE_SCHEMA,
+  SECTION_RESPONSE_SCHEMA,
+  QUIZ_RESPONSE_SCHEMA,
+  TRANSLATE_RESPONSE_SCHEMA,
+  ANSWER_RESPONSE_SCHEMA,
+} from '../ai/schemas.js';
+import { parseLessonBody } from './lessons.js';
+import type { AuthedContext } from '../context.js';
+import type { Language } from '../../shared/constants.js';
+
+const AI_TIMEOUT_MS = 45_000;
+
+/**
+ * Loads the curriculum context for a request using the teacher's own token, so RLS
+ * decides whether they may reference this subject, class and topic. A teacher
+ * cannot generate a lesson "for" another teacher's class by passing its id.
+ */
+async function gatherContext(
+  ctx: AuthedContext,
+  input: {
+    subjectId: string;
+    classId: string | null;
+    topicId: string | null;
+    topic: string;
+    grade: string;
+    objectives: readonly string[];
+  },
+): Promise<{ subjectName: string; grade: string; topic: string; objectives: string[] }> {
+  const db = userClient(ctx.principal, ctx.env);
+  const ws = ctx.principal.membership.workspaceId;
+
+  const [subject] = await db.select<{ name: string }>('subjects', {
+    select: 'name',
+    filters: [
+      ['id', 'eq', input.subjectId],
+      ['workspace_id', 'eq', ws],
+    ],
+    limit: 1,
+  });
+  if (!subject) throw new ApiError('not_found', { detail: 'subject not visible to caller' });
+
+  let grade = input.grade;
+  if (input.classId) {
+    const [cls] = await db.select<{ grade: string }>('classes', {
+      select: 'grade',
+      filters: [
+        ['id', 'eq', input.classId],
+        ['workspace_id', 'eq', ws],
+      ],
+      limit: 1,
+    });
+    if (!cls) throw new ApiError('not_found', { detail: 'class not visible to caller' });
+    grade = grade || cls.grade;
+  }
+
+  let topic = input.topic;
+  let objectives = [...input.objectives];
+  if (input.topicId) {
+    const [row] = await db.select<{ title: string; objectives: unknown }>('syllabus_topics', {
+      select: 'title,objectives',
+      filters: [
+        ['id', 'eq', input.topicId],
+        ['workspace_id', 'eq', ws],
+      ],
+      limit: 1,
+    });
+    if (!row) throw new ApiError('not_found', { detail: 'topic not visible to caller' });
+    topic = topic || row.title;
+    if (objectives.length === 0 && Array.isArray(row.objectives)) {
+      objectives = row.objectives.filter((o): o is string => typeof o === 'string');
+    }
+  }
+
+  return { subjectName: subject.name, grade, topic, objectives };
+}
+
+/** Normalises a model section into a valid LessonSection, dropping bad diagrams. */
+function adoptSection(raw: unknown, expected: SectionKind): LessonSection {
+  const candidate = raw as Record<string, unknown> | null;
+  if (!candidate || typeof candidate !== 'object') {
+    throw new ApiError('ai_invalid_output', { detail: 'section was not an object' });
+  }
+
+  // Diagrams are validated and consistency-checked first; an inconsistent one is
+  // DROPPED rather than failing the whole generation, because a lesson with correct
+  // text and no picture is still useful to a teacher, and the alternative is
+  // spending another unit of a 20-a-day quota on a retry.
+  const rawDiagrams = Array.isArray(candidate.diagrams) ? candidate.diagrams : [];
+  const { diagrams } = filterValidDiagrams(rawDiagrams);
+
+  const parsed = LessonSectionSchema.safeParse({
+    kind: expected,
+    body: candidate.body ?? { en: '', te: '' },
+    items: Array.isArray(candidate.items) ? candidate.items : [],
+    diagrams,
+    origin: 'ai',
+    revision: 0,
+    generatedAt: new Date().toISOString(),
+  });
+
+  if (!parsed.success) {
+    throw new ApiError('ai_invalid_output', {
+      detail: `section ${expected}: ${parsed.error.issues[0]?.message ?? 'invalid'}`,
+    });
+  }
+  return parsed.data;
+}
+
+interface LessonDraftResponse {
+  title: string;
+  sections: unknown[];
+  assumptions: string[];
+  usedTeacherSource: boolean;
+}
+
+export function registerAiRoutes(router: Router<AuthedContext>): void {
+  /** Current quota, so the UI can show it before the teacher starts typing. */
+  router.get('/api/ai/quota', async (ctx) => {
+    if (!ctx.config.capabilities.ai) {
+      return json({ available: false, reason: 'not_configured', quota: null });
+    }
+    const quota = await readQuota(ctx.principal, ctx.env, ctx.config);
+    return json({
+      available: quota.teacherUsed < quota.teacherLimit && quota.workspaceUsed < quota.workspaceLimit,
+      reason: null,
+      quota,
+      provider: ctx.config.aiProvider,
+      model: ctx.config.aiModel,
+    });
+  });
+
+  /** Generate a lesson draft, a quiz draft, a worksheet, or answer a question. */
+  router.post('/api/ai/generate', async (ctx) => {
+    const input = await readJson(ctx.request, AiGenerateSchema);
+    if (!ctx.config.capabilities.ai) throw new ApiError('feature_not_configured');
+
+    await enforceRateLimit(ctx.env, ctx.log, 'ai', ctx.principal.user.userId);
+
+    const gathered = await gatherContext(ctx, {
+      subjectId: input.subjectId,
+      classId: input.classId,
+      topicId: input.topicId,
+      topic: input.topic,
+      grade: input.grade,
+      objectives: input.objectives,
+    });
+
+    const promptCtx: PromptContext = {
+      mode: input.mode,
+      subjectName: gathered.subjectName,
+      grade: gathered.grade,
+      topic: gathered.topic,
+      objectives: gathered.objectives,
+      language: input.language,
+      durationMinutes: input.durationMinutes,
+      context: input.context,
+      question: input.question,
+    };
+
+    // The fingerprint deliberately excludes the idempotency key itself and includes
+    // everything that would change the answer, so a retry of the same form matches
+    // and a changed form does not.
+    const fingerprint = {
+      mode: input.mode,
+      subject: gathered.subjectName,
+      grade: gathered.grade,
+      topic: gathered.topic,
+      objectives: gathered.objectives.join('|'),
+      language: input.language,
+      duration: input.durationMinutes,
+      context: input.context,
+      question: input.question,
+    };
+
+    switch (input.mode) {
+      case 'explain':
+      case 'worksheet': {
+        const result = await runAiRequest({
+          principal: ctx.principal,
+          env: ctx.env,
+          config: ctx.config,
+          log: ctx.log,
+          mode: input.mode,
+          idempotencyKey: input.idempotencyKey,
+          requestFingerprint: fingerprint,
+          aiRequest: {
+            system: systemPrompt(input.mode),
+            user: buildLessonPrompt(promptCtx),
+            responseSchema: LESSON_RESPONSE_SCHEMA,
+            maxOutputTokens: 8192,
+            temperature: 0.6,
+            timeoutMs: AI_TIMEOUT_MS,
+          },
+          validate: (data) => buildLessonDraft(data, input.language, input.context),
+        });
+        return json({ draft: result.data, replayed: result.replayed, quota: result.quota });
+      }
+
+      case 'quiz': {
+        const result = await runAiRequest({
+          principal: ctx.principal,
+          env: ctx.env,
+          config: ctx.config,
+          log: ctx.log,
+          mode: 'quiz',
+          idempotencyKey: input.idempotencyKey,
+          requestFingerprint: fingerprint,
+          aiRequest: {
+            system: systemPrompt('quiz'),
+            user: buildQuizPrompt(promptCtx, 5),
+            responseSchema: QUIZ_RESPONSE_SCHEMA,
+            maxOutputTokens: 4096,
+            temperature: 0.5,
+            timeoutMs: AI_TIMEOUT_MS,
+          },
+          validate: (data) => buildQuizDraft(data, input.language),
+        });
+        return json({ draft: result.data, replayed: result.replayed, quota: result.quota });
+      }
+
+      case 'ask': {
+        if (!input.question.trim()) {
+          throw new ApiError('validation_failed', {
+            fields: { question: 'Type a question first.' },
+          });
+        }
+        const result = await runAiRequest({
+          principal: ctx.principal,
+          env: ctx.env,
+          config: ctx.config,
+          log: ctx.log,
+          mode: 'ask',
+          idempotencyKey: input.idempotencyKey,
+          requestFingerprint: fingerprint,
+          aiRequest: {
+            system: systemPrompt('ask'),
+            user: buildAskPrompt(promptCtx),
+            responseSchema: ANSWER_RESPONSE_SCHEMA,
+            maxOutputTokens: 2048,
+            temperature: 0.4,
+            timeoutMs: AI_TIMEOUT_MS,
+          },
+          validate: (data) => data,
+        });
+        return json({ answer: result.data, replayed: result.replayed, quota: result.quota });
+      }
+
+      case 'translate':
+        throw new ApiError('invalid_request', { detail: 'use /api/ai/translate' });
+
+      default:
+        throw new ApiError('invalid_request');
+    }
+  });
+
+  /**
+   * Regenerate ONE section.
+   *
+   * The brief's acceptance criterion is that regenerating practice must preserve
+   * teacher edits elsewhere. That holds structurally: this handler reads the lesson,
+   * validates the model's output against that one section's schema, and returns a
+   * section object. The other sections are never in the response and never written.
+   */
+  router.post('/api/ai/regenerate', async (ctx) => {
+    const input = await readJson(ctx.request, AiRegenerateSectionSchema);
+    if (!ctx.config.capabilities.ai) throw new ApiError('feature_not_configured');
+
+    await enforceRateLimit(ctx.env, ctx.log, 'ai', ctx.principal.user.userId);
+
+    const db = userClient(ctx.principal, ctx.env);
+    const [lesson] = await db.select<{
+      id: string;
+      title: string;
+      subject_id: string;
+      class_id: string | null;
+      topic_id: string | null;
+      body: unknown;
+    }>('lessons', {
+      select: 'id,title,subject_id,class_id,topic_id,body',
+      filters: [
+        ['id', 'eq', input.lessonId],
+        ['workspace_id', 'eq', ctx.principal.membership.workspaceId],
+        ['owner_id', 'eq', ctx.principal.user.userId],
+      ],
+      limit: 1,
+    });
+    if (!lesson) throw new ApiError('not_found');
+
+    const body = parseLessonBody(lesson.body);
+    const gathered = await gatherContext(ctx, {
+      subjectId: lesson.subject_id,
+      classId: lesson.class_id,
+      topicId: lesson.topic_id,
+      topic: lesson.title,
+      grade: '',
+      objectives: [],
+    });
+
+    const promptCtx: PromptContext = {
+      mode: 'explain',
+      subjectName: gathered.subjectName,
+      grade: gathered.grade,
+      topic: gathered.topic,
+      objectives: gathered.objectives,
+      language: input.language,
+      durationMinutes: 40,
+      context: '',
+      question: '',
+    };
+
+    const result = await runAiRequest({
+      principal: ctx.principal,
+      env: ctx.env,
+      config: ctx.config,
+      log: ctx.log,
+      mode: `regenerate:${input.section}`,
+      idempotencyKey: input.idempotencyKey,
+      requestFingerprint: {
+        lessonId: input.lessonId,
+        section: input.section,
+        language: input.language,
+        instruction: input.instruction,
+        // Including the current revision means "regenerate again" after an edit is
+        // a genuinely different request rather than a replay of the last one.
+        revision: body.sections[input.section]?.revision ?? 0,
+      },
+      aiRequest: {
+        system: systemPrompt('explain'),
+        user: buildSectionPrompt(
+          promptCtx,
+          input.section,
+          input.instruction,
+          summariseOtherSections(body, input.section),
+        ),
+        responseSchema: SECTION_RESPONSE_SCHEMA,
+        maxOutputTokens: 3072,
+        temperature: 0.6,
+        timeoutMs: AI_TIMEOUT_MS,
+      },
+      validate: (data) => {
+        const payload = data as { section?: unknown; assumptions?: unknown };
+        return {
+          section: adoptSection(payload.section, input.section),
+          assumptions: Array.isArray(payload.assumptions)
+            ? payload.assumptions.filter((a): a is string => typeof a === 'string').slice(0, 4)
+            : [],
+        };
+      },
+    });
+
+    return json({ ...(result.data as object), replayed: result.replayed, quota: result.quota });
+  });
+
+  router.post('/api/ai/translate', async (ctx) => {
+    const input = await readJson(ctx.request, AiTranslateSchema);
+    if (!ctx.config.capabilities.ai) throw new ApiError('feature_not_configured');
+    if (input.from === input.to) {
+      throw new ApiError('validation_failed', { fields: { to: 'Choose a different language.' } });
+    }
+
+    await enforceRateLimit(ctx.env, ctx.log, 'ai', ctx.principal.user.userId);
+
+    const result = await runAiRequest({
+      principal: ctx.principal,
+      env: ctx.env,
+      config: ctx.config,
+      log: ctx.log,
+      mode: 'translate',
+      idempotencyKey: input.idempotencyKey,
+      requestFingerprint: { text: input.text, from: input.from, to: input.to },
+      aiRequest: {
+        system: systemPrompt('translate'),
+        user: buildTranslatePrompt(input.text, input.from, input.to),
+        responseSchema: TRANSLATE_RESPONSE_SCHEMA,
+        maxOutputTokens: 4096,
+        // Translation should be reproducible, not creative.
+        temperature: 0.1,
+        timeoutMs: AI_TIMEOUT_MS,
+      },
+      validate: (data) => {
+        const payload = data as { translated?: unknown };
+        if (typeof payload.translated !== 'string' || !payload.translated.trim()) {
+          throw new ApiError('ai_invalid_output', { detail: 'no translation returned' });
+        }
+        return data;
+      },
+    });
+
+    return json({ ...(result.data as object), replayed: result.replayed, quota: result.quota });
+  });
+}
+
+/** Converts a model lesson response into a validated LessonBody draft. */
+function buildLessonDraft(
+  data: unknown,
+  language: Language,
+  teacherContext: string,
+): { title: string; body: LessonBody } {
+  const payload = data as Partial<LessonDraftResponse> | null;
+  if (!payload || typeof payload !== 'object') {
+    throw new ApiError('ai_invalid_output', { detail: 'response was not an object' });
+  }
+
+  const body = emptyLessonBody(language);
+  const sections = Array.isArray(payload.sections) ? payload.sections : [];
+  let filled = 0;
+
+  for (const raw of sections) {
+    const candidate = raw as { kind?: unknown };
+    const kind = SECTION_KINDS.find((k) => k === candidate?.kind);
+    if (!kind) continue;
+    body.sections[kind] = adoptSection(raw, kind);
+    filled += 1;
+  }
+
+  if (filled === 0) {
+    throw new ApiError('ai_invalid_output', { detail: 'no recognisable sections' });
+  }
+
+  // Any section the model omitted stays an empty, teacher-owned section rather
+  // than being absent, so the editor always renders the full set.
+  for (const kind of SECTION_KINDS) {
+    if (!body.sections[kind]) body.sections[kind] = emptySection(kind);
+  }
+
+  body.assumptions = Array.isArray(payload.assumptions)
+    ? payload.assumptions.filter((a): a is string => typeof a === 'string').slice(0, 10)
+    : [];
+
+  // Provenance is set from what the SERVER knows, not from what the model claimed.
+  // `usedTeacherSource` is advisory; the source entry is created only if the
+  // teacher actually supplied text.
+  body.sources = teacherContext.trim()
+    ? [
+        {
+          kind: 'teacher_text',
+          label: 'Material supplied by the teacher',
+          url: null,
+          attachmentId: null,
+        },
+      ]
+    : [];
+
+  const title =
+    typeof payload.title === 'string' && payload.title.trim()
+      ? payload.title.trim().slice(0, 200)
+      : 'Untitled lesson';
+
+  return { title, body };
+}
+
+function buildQuizDraft(data: unknown, language: Language): { title: string; body: unknown } {
+  const payload = data as { title?: unknown; instructions?: unknown; questions?: unknown };
+  const rawQuestions = Array.isArray(payload.questions) ? payload.questions : [];
+
+  const questions = rawQuestions.map((raw, index) => {
+    const q = raw as Record<string, unknown>;
+    const rawDiagrams = Array.isArray(q.diagrams) ? q.diagrams : [];
+    const { diagrams } = filterValidDiagrams(rawDiagrams);
+    return {
+      id: typeof q.id === 'string' && q.id.trim() ? q.id.trim().slice(0, 64) : `q${index + 1}`,
+      type: q.type,
+      prompt: q.prompt ?? { en: '', te: '' },
+      choices: Array.isArray(q.choices) ? q.choices : [],
+      diagrams,
+      points: typeof q.points === 'number' ? Math.max(1, Math.min(20, Math.round(q.points))) : 1,
+      answer: q.answer,
+    };
+  });
+
+  const parsed = QuizBodySchema.safeParse({
+    version: 1,
+    language,
+    instructions: payload.instructions ?? { en: '', te: '' },
+    questions,
+  });
+  if (!parsed.success) {
+    throw new ApiError('ai_invalid_output', {
+      detail: `quiz: ${parsed.error.issues[0]?.message ?? 'invalid'}`,
+    });
+  }
+
+  const title =
+    typeof payload.title === 'string' && payload.title.trim()
+      ? payload.title.trim().slice(0, 200)
+      : 'Untitled quiz';
+  return { title, body: parsed.data };
+}
+
+/**
+ * A compact digest of the sections NOT being regenerated, so the new section stays
+ * consistent with the lesson around it. Teacher-only sections are excluded: there is
+ * no reason to send a teacher's private notes to a provider (brief §6).
+ */
+function summariseOtherSections(body: LessonBody, exclude: SectionKind): string {
+  const parts: string[] = [];
+  for (const kind of SECTION_KINDS) {
+    if (kind === exclude) continue;
+    if (SECTION_SPECS[kind].teacherOnly) continue;
+    const section = body.sections[kind];
+    if (!section) continue;
+    const text = [section.body.en, section.body.te, ...section.items.map((i) => i.en || i.te)]
+      .filter(Boolean)
+      .join(' ')
+      .trim();
+    if (!text) continue;
+    parts.push(`${SECTION_SPECS[kind].label}: ${text.slice(0, 600)}`);
+  }
+  return parts.join('\n\n').slice(0, 4000);
+}

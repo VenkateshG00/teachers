@@ -1,0 +1,296 @@
+/**
+ * Subjects, classes, terms and syllabus topics.
+ *
+ * Every handler reads and writes through `userClient`, so RLS is the enforcement
+ * layer and these handlers only have to be correct about shape, not about access.
+ * Ownership columns are set from the principal and are not accepted from the body
+ * (security checks 34, 51) — the request schemas in shared/api.ts do not even
+ * contain an `ownerId` or `workspaceId` field to send.
+ */
+
+import { ApiError } from '../../shared/errors.js';
+import {
+  CreateSubjectSchema,
+  UpdateSubjectSchema,
+  CreateClassSchema,
+  CreateTermSchema,
+  CreateTopicSchema,
+  UpdateTopicProgressSchema,
+  ListQuerySchema,
+} from '../../shared/api.js';
+import { json, noContent, readJson, parseQuery, requireUuid, Router } from '../http.js';
+import type { RouteParams } from '../http.js';
+import { userClient } from '../supabase.js';
+import { audit } from '../audit.js';
+import { requireSuperAdmin } from '../auth.js';
+import type { AuthedContext } from '../context.js';
+
+export interface SubjectRow {
+  id: string;
+  code: string;
+  name: string;
+  name_te: string;
+  colour: string;
+  visibility: 'private' | 'shared';
+  owner_id: string | null;
+  archived: boolean;
+}
+
+const SUBJECT_FIELDS = 'id,code,name,name_te,colour,visibility,owner_id,archived';
+const CLASS_FIELDS = 'id,name,grade,section,subject_id,archived';
+const TERM_FIELDS = 'id,name,start_date,end_date';
+const TOPIC_FIELDS =
+  'id,subject_id,class_id,term_id,unit,title,title_te,objectives,sequence,status';
+
+export function registerCurriculumRoutes(router: Router<AuthedContext>): void {
+  /* ------------------------------------------------------------- subjects */
+
+  router.get('/api/subjects', async (ctx) => {
+    const query = parseQuery(ctx.url, ListQuerySchema);
+    const db = userClient(ctx.principal, ctx.env);
+
+    // RLS already restricts this to shared entries plus the caller's own private
+    // ones, so no visibility filter is needed here — and adding one would risk
+    // disagreeing with the policy.
+    const filters: [string, string, string | number | boolean | null][] = [
+      ['workspace_id', 'eq', ctx.principal.membership.workspaceId],
+    ];
+    if (query.status !== 'archived') filters.push(['archived', 'eq', false]);
+
+    const rows = await db.select<SubjectRow>('subjects', {
+      select: SUBJECT_FIELDS,
+      filters,
+      order: 'name.asc',
+      limit: query.limit,
+      offset: query.offset,
+    });
+    return json({ subjects: rows });
+  });
+
+  router.post('/api/subjects', async (ctx) => {
+    const input = await readJson(ctx.request, CreateSubjectSchema);
+    const db = userClient(ctx.principal, ctx.env);
+
+    // A teacher may only create a private subject. A Super Admin creating a shared
+    // catalog entry is a different, audited action. RLS enforces this too; refusing
+    // here gives a clear message instead of an opaque policy violation.
+    const wantsShared = input.visibility === 'shared';
+    if (wantsShared && !ctx.principal.isSuperAdmin) {
+      throw new ApiError('forbidden', { detail: 'only a super admin creates catalog subjects' });
+    }
+
+    const [row] = await db.insert<SubjectRow>(
+      'subjects',
+      {
+        workspace_id: ctx.principal.membership.workspaceId,
+        owner_id: wantsShared ? null : ctx.principal.user.userId,
+        code: input.code,
+        name: input.name,
+        name_te: input.nameTe,
+        colour: input.colour,
+        visibility: input.visibility,
+      },
+      { select: SUBJECT_FIELDS },
+    );
+
+    if (wantsShared) {
+      await audit(ctx.env, ctx.log, {
+        workspaceId: ctx.principal.membership.workspaceId,
+        actorId: ctx.principal.user.userId,
+        action: 'catalog.subject_create',
+        targetType: 'subject',
+        targetId: row?.id ?? null,
+        metadata: { code: input.code },
+      });
+    }
+
+    return json({ subject: row }, 201);
+  });
+
+  router.patch('/api/subjects/:id', async (ctx, params: RouteParams) => {
+    const id = requireUuid(params, 'id');
+    const input = await readJson(ctx.request, UpdateSubjectSchema);
+    const db = userClient(ctx.principal, ctx.env);
+
+    // Build the patch from an explicit allowlist. Spreading the parsed input would
+    // still be safe because the schema is strict, but naming each column keeps the
+    // write surface visible in a diff.
+    const patch: Record<string, unknown> = {};
+    if (input.name !== undefined) patch.name = input.name;
+    if (input.nameTe !== undefined) patch.name_te = input.nameTe;
+    if (input.colour !== undefined) patch.colour = input.colour;
+    if (input.archived !== undefined) patch.archived = input.archived;
+    if (Object.keys(patch).length === 0) throw new ApiError('invalid_request');
+
+    const rows = await db.update<SubjectRow>('subjects', patch, {
+      filters: [
+        ['id', 'eq', id],
+        ['workspace_id', 'eq', ctx.principal.membership.workspaceId],
+      ],
+      select: SUBJECT_FIELDS,
+    });
+    if (rows.length === 0) throw new ApiError('not_found');
+
+    if (input.archived !== undefined) {
+      ctx.log.info({ code: 'subject.archive', note: String(input.archived) });
+    }
+    return json({ subject: rows[0] });
+  });
+
+  /* -------------------------------------------------------------- classes */
+
+  router.get('/api/classes', async (ctx) => {
+    const query = parseQuery(ctx.url, ListQuerySchema);
+    const db = userClient(ctx.principal, ctx.env);
+
+    const filters: [string, string, string | number | boolean | null][] = [
+      ['workspace_id', 'eq', ctx.principal.membership.workspaceId],
+      ['archived', 'eq', false],
+    ];
+    if (query.subjectId) filters.push(['subject_id', 'eq', query.subjectId]);
+
+    const rows = await db.select('classes', {
+      select: CLASS_FIELDS,
+      filters,
+      order: 'grade.asc,section.asc',
+      limit: query.limit,
+      offset: query.offset,
+    });
+    return json({ classes: rows });
+  });
+
+  router.post('/api/classes', async (ctx) => {
+    const input = await readJson(ctx.request, CreateClassSchema);
+    const db = userClient(ctx.principal, ctx.env);
+
+    const [row] = await db.insert(
+      'classes',
+      {
+        workspace_id: ctx.principal.membership.workspaceId,
+        owner_id: ctx.principal.user.userId,
+        subject_id: input.subjectId,
+        name: input.name,
+        grade: input.grade,
+        section: input.section,
+      },
+      { select: CLASS_FIELDS },
+    );
+    return json({ class: row }, 201);
+  });
+
+  router.delete('/api/classes/:id', async (ctx, params) => {
+    const id = requireUuid(params, 'id');
+    const db = userClient(ctx.principal, ctx.env);
+    // Archive rather than delete: historical lessons, logs and reports reference it.
+    const rows = await db.update('classes', { archived: true }, {
+      filters: [
+        ['id', 'eq', id],
+        ['workspace_id', 'eq', ctx.principal.membership.workspaceId],
+      ],
+      select: CLASS_FIELDS,
+    });
+    if (rows.length === 0) throw new ApiError('not_found');
+    return noContent();
+  });
+
+  /* ---------------------------------------------------------------- terms */
+
+  router.get('/api/terms', async (ctx) => {
+    const db = userClient(ctx.principal, ctx.env);
+    const rows = await db.select('terms', {
+      select: TERM_FIELDS,
+      filters: [['workspace_id', 'eq', ctx.principal.membership.workspaceId]],
+      order: 'start_date.asc',
+      limit: 50,
+    });
+    return json({ terms: rows });
+  });
+
+  router.post('/api/terms', async (ctx) => {
+    requireSuperAdmin(ctx.principal);
+    const input = await readJson(ctx.request, CreateTermSchema);
+    const db = userClient(ctx.principal, ctx.env);
+
+    const [row] = await db.insert(
+      'terms',
+      {
+        workspace_id: ctx.principal.membership.workspaceId,
+        name: input.name,
+        start_date: input.startDate,
+        end_date: input.endDate,
+      },
+      { select: TERM_FIELDS },
+    );
+
+    await audit(ctx.env, ctx.log, {
+      workspaceId: ctx.principal.membership.workspaceId,
+      actorId: ctx.principal.user.userId,
+      action: 'catalog.term_update',
+      targetType: 'term',
+      targetId: (row as { id?: string } | undefined)?.id ?? null,
+    });
+    return json({ term: row }, 201);
+  });
+
+  /* --------------------------------------------------------------- topics */
+
+  router.get('/api/topics', async (ctx) => {
+    const query = parseQuery(ctx.url, ListQuerySchema);
+    const db = userClient(ctx.principal, ctx.env);
+
+    const filters: [string, string, string | number | boolean | null][] = [
+      ['workspace_id', 'eq', ctx.principal.membership.workspaceId],
+    ];
+    if (query.subjectId) filters.push(['subject_id', 'eq', query.subjectId]);
+    if (query.classId) filters.push(['class_id', 'eq', query.classId]);
+    if (query.termId) filters.push(['term_id', 'eq', query.termId]);
+
+    const rows = await db.select('syllabus_topics', {
+      select: TOPIC_FIELDS,
+      filters,
+      order: 'sequence.asc,title.asc',
+      limit: query.limit,
+      offset: query.offset,
+    });
+    return json({ topics: rows });
+  });
+
+  router.post('/api/topics', async (ctx) => {
+    const input = await readJson(ctx.request, CreateTopicSchema);
+    const db = userClient(ctx.principal, ctx.env);
+
+    const [row] = await db.insert(
+      'syllabus_topics',
+      {
+        workspace_id: ctx.principal.membership.workspaceId,
+        owner_id: ctx.principal.user.userId,
+        subject_id: input.subjectId,
+        class_id: input.classId,
+        term_id: input.termId,
+        unit: input.unit,
+        title: input.title,
+        title_te: input.titleTe,
+        objectives: input.objectives,
+        sequence: input.sequence,
+      },
+      { select: TOPIC_FIELDS },
+    );
+    return json({ topic: row }, 201);
+  });
+
+  router.patch('/api/topics/:id/progress', async (ctx, params) => {
+    const id = requireUuid(params, 'id');
+    const input = await readJson(ctx.request, UpdateTopicProgressSchema);
+    const db = userClient(ctx.principal, ctx.env);
+
+    const rows = await db.update('syllabus_topics', { status: input.status }, {
+      filters: [
+        ['id', 'eq', id],
+        ['workspace_id', 'eq', ctx.principal.membership.workspaceId],
+      ],
+      select: TOPIC_FIELDS,
+    });
+    if (rows.length === 0) throw new ApiError('not_found');
+    return json({ topic: rows[0] });
+  });
+}

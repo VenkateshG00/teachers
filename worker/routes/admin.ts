@@ -1,0 +1,361 @@
+/**
+ * Super Admin surface: the roster, invitations, suspension, school settings and
+ * AI limits.
+ *
+ * This is the only module that uses the service role for writes, because membership
+ * has no RLS write policy at all (see 0006_rls.sql). Every handler therefore:
+ *   1. calls requireSuperAdmin() first,
+ *   2. scopes every query by the caller's OWN workspace id — never one from the
+ *      request — so a Super Admin of one school cannot touch another,
+ *   3. writes an audit event naming actor, action, target and outcome.
+ *
+ * Invitations: the brief requires the workflow to be verified against real email
+ * quotas, and to have a documented owner-assisted fallback when delivery is not
+ * available. Both paths exist here. `POST /api/admin/invites` always creates the
+ * membership row; whether an email is sent depends on Supabase Auth being
+ * configured to send one, and the response says which happened so the UI can show
+ * the owner-assisted instructions instead of claiming an email is on its way.
+ */
+
+import { ApiError } from '../../shared/errors.js';
+import { InviteTeacherSchema, SetMembershipStatusSchema, UpdateSchoolSettingsSchema } from '../../shared/api.js';
+import { json, readJson, requireUuid, Router } from '../http.js';
+import { serviceClient, userClient } from '../supabase.js';
+import { requireSuperAdmin } from '../auth.js';
+import { audit } from '../audit.js';
+import type { AuthedContext } from '../context.js';
+
+interface MembershipRow {
+  id: string;
+  user_id: string | null;
+  invited_email: string | null;
+  role: 'super_admin' | 'teacher';
+  status: 'invited' | 'active' | 'suspended';
+  invited_at: string;
+  activated_at: string | null;
+  suspended_at: string | null;
+  suspended_reason: string | null;
+}
+
+/*
+ * Rate limiting is applied by the dispatcher in worker/index.ts, which routes
+ * every /api/admin/ path to the `admin` bucket. Calling enforceRateLimit again
+ * inside a handler consumed the same bucket twice and halved the real
+ * allowance, so these handlers deliberately do not.
+ */
+export function registerAdminRoutes(router: Router<AuthedContext>): void {
+  /* ---------------------------------------------------------------- roster */
+
+  router.get('/api/admin/teachers', async (ctx) => {
+    requireSuperAdmin(ctx.principal);
+    // Read with the caller's token: the `memberships_select_admin` policy already
+    // scopes this correctly, so the service role is not needed for a read.
+    const db = userClient(ctx.principal, ctx.env);
+    const rows = await db.select<MembershipRow>('memberships', {
+      select:
+        'id,user_id,invited_email,role,status,invited_at,activated_at,suspended_at,suspended_reason',
+      filters: [['workspace_id', 'eq', ctx.principal.membership.workspaceId]],
+      order: 'invited_at.desc',
+      limit: 200,
+    });
+    return json({ teachers: rows });
+  });
+
+  /* ------------------------------------------------------------- invitation */
+
+  router.post('/api/admin/invites', async (ctx) => {
+    requireSuperAdmin(ctx.principal);
+
+    const input = await readJson(ctx.request, InviteTeacherSchema);
+    const workspaceId = ctx.principal.membership.workspaceId;
+    const db = serviceClient(ctx.env);
+
+    const existing = await db.select<MembershipRow>('memberships', {
+      select: 'id,status,invited_email,user_id',
+      filters: [
+        ['workspace_id', 'eq', workspaceId],
+        ['invited_email', 'eq', input.email],
+      ],
+      limit: 1,
+    });
+    if (existing.length > 0) throw new ApiError('already_exists');
+
+    const [membership] = await db.insert<MembershipRow>(
+      'memberships',
+      {
+        workspace_id: workspaceId,
+        invited_email: input.email,
+        role: 'teacher',
+        status: 'invited',
+      },
+      { select: 'id,invited_email,role,status,invited_at' },
+    );
+
+    // Ask Supabase Auth to send the invitation. A free project has a low built-in
+    // email quota and may have no custom SMTP, so this failing is expected and is
+    // NOT treated as the invitation failing — the membership row is what matters.
+    let emailSent = false;
+    let emailProblem: string | null = null;
+    try {
+      const response = await fetch(`${ctx.env.SUPABASE_URL}/auth/v1/invite`, {
+        method: 'POST',
+        headers: {
+          apikey: ctx.env.SUPABASE_SERVICE_ROLE_KEY ?? '',
+          authorization: `Bearer ${ctx.env.SUPABASE_SERVICE_ROLE_KEY ?? ''}`,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({
+          email: input.email,
+          data: { display_name: input.displayName },
+        }),
+        signal: AbortSignal.timeout(10_000),
+      });
+      emailSent = response.ok;
+      if (!response.ok) emailProblem = `auth responded ${response.status}`;
+    } catch (error) {
+      emailProblem = `auth unreachable (${(error as Error).name})`;
+    }
+
+    await audit(ctx.env, ctx.log, {
+      workspaceId,
+      actorId: ctx.principal.user.userId,
+      action: 'teacher.invite',
+      targetType: 'membership',
+      targetId: membership?.id ?? null,
+      outcome: 'ok',
+      // The email address itself is NOT recorded in metadata; the membership row
+      // holds it and the audit entry points at that row (security check 35).
+      metadata: { status: emailSent ? 'email_sent' : 'email_unavailable' },
+    });
+
+    if (!emailSent) ctx.log.warn({ code: 'invite.email_unavailable', note: emailProblem ?? '' });
+
+    return json(
+      {
+        invite: membership,
+        emailSent,
+        // Honest status, so the UI shows the owner-assisted path rather than
+        // telling the admin an email is on its way when it is not.
+        nextStep: emailSent
+          ? 'An invitation email has been sent.'
+          : 'Email delivery is not available. Share the sign-in link with the teacher yourself; see docs/TEACHER_ONBOARDING.md.',
+      },
+      201,
+    );
+  });
+
+  router.delete('/api/admin/invites/:id', async (ctx, params) => {
+    requireSuperAdmin(ctx.principal);
+    const id = requireUuid(params, 'id');
+    const db = serviceClient(ctx.env);
+
+    // Only an UNCLAIMED invitation can be revoked this way; an active teacher is
+    // suspended instead, which is a different, reversible action.
+    const rows = await db.select<MembershipRow>('memberships', {
+      select: 'id,status,user_id',
+      filters: [
+        ['id', 'eq', id],
+        ['workspace_id', 'eq', ctx.principal.membership.workspaceId],
+      ],
+      limit: 1,
+    });
+    const row = rows[0];
+    if (!row) throw new ApiError('not_found');
+    if (row.status !== 'invited') {
+      throw new ApiError('conflict', { detail: 'only an outstanding invite can be revoked' });
+    }
+
+    await db.delete('memberships', {
+      filters: [
+        ['id', 'eq', id],
+        ['workspace_id', 'eq', ctx.principal.membership.workspaceId],
+      ],
+    });
+
+    await audit(ctx.env, ctx.log, {
+      workspaceId: ctx.principal.membership.workspaceId,
+      actorId: ctx.principal.user.userId,
+      action: 'teacher.invite_revoke',
+      targetType: 'membership',
+      targetId: id,
+    });
+    return json({ revoked: true });
+  });
+
+  /* ------------------------------------------------- suspend / reactivate */
+
+  router.patch('/api/admin/teachers/:id/status', async (ctx, params) => {
+    requireSuperAdmin(ctx.principal);
+
+    const id = requireUuid(params, 'id');
+    const input = await readJson(ctx.request, SetMembershipStatusSchema);
+    const workspaceId = ctx.principal.membership.workspaceId;
+    const db = serviceClient(ctx.env);
+
+    const [target] = await db.select<MembershipRow>('memberships', {
+      select: 'id,user_id,role,status',
+      filters: [
+        ['id', 'eq', id],
+        ['workspace_id', 'eq', workspaceId],
+      ],
+      limit: 1,
+    });
+    if (!target) throw new ApiError('not_found');
+
+    // An admin must not lock themselves out, which on a single-admin workspace
+    // would leave nobody able to manage the school.
+    if (target.user_id === ctx.principal.user.userId && input.status !== 'active') {
+      throw new ApiError('forbidden', { detail: 'cannot suspend your own account' });
+    }
+    if (target.role === 'super_admin' && input.status === 'suspended') {
+      const admins = await db.select<{ id: string }>('memberships', {
+        select: 'id',
+        filters: [
+          ['workspace_id', 'eq', workspaceId],
+          ['role', 'eq', 'super_admin'],
+          ['status', 'eq', 'active'],
+        ],
+        limit: 5,
+      });
+      if (admins.length <= 1) {
+        throw new ApiError('forbidden', { detail: 'the last super admin cannot be suspended' });
+      }
+    }
+
+    const patch: Record<string, unknown> = { status: input.status };
+    if (input.status === 'suspended') {
+      patch.suspended_at = new Date().toISOString();
+      patch.suspended_reason = input.reason || null;
+    } else {
+      patch.suspended_at = null;
+      patch.suspended_reason = null;
+      if (input.status === 'active') patch.activated_at = new Date().toISOString();
+    }
+
+    const [updated] = await db.update<MembershipRow>('memberships', patch, {
+      filters: [
+        ['id', 'eq', id],
+        ['workspace_id', 'eq', workspaceId],
+      ],
+      select: 'id,user_id,role,status,suspended_at',
+    });
+
+    await audit(ctx.env, ctx.log, {
+      workspaceId,
+      actorId: ctx.principal.user.userId,
+      action: input.status === 'suspended' ? 'teacher.suspend' : 'teacher.reactivate',
+      targetType: 'membership',
+      targetId: id,
+      metadata: { from: target.status, to: input.status, reason: input.reason },
+    });
+
+    // The effect is immediate: RLS re-evaluates membership on the suspended user's
+    // very next request, so no session invalidation step is required.
+    return json({ teacher: updated });
+  });
+
+  /* ------------------------------------------------------- school settings */
+
+  router.get('/api/admin/settings', async (ctx) => {
+    requireSuperAdmin(ctx.principal);
+    const db = userClient(ctx.principal, ctx.env);
+    const [row] = await db.select('workspaces', {
+      select:
+        'id,name,timezone,teaching_days,default_language,ai_per_teacher_per_day,ai_per_workspace_per_day',
+      filters: [['id', 'eq', ctx.principal.membership.workspaceId]],
+      limit: 1,
+    });
+    if (!row) throw new ApiError('not_found');
+    return json({ settings: row });
+  });
+
+  router.patch('/api/admin/settings', async (ctx) => {
+    requireSuperAdmin(ctx.principal);
+
+    const input = await readJson(ctx.request, UpdateSchoolSettingsSchema);
+    const workspaceId = ctx.principal.membership.workspaceId;
+    const db = userClient(ctx.principal, ctx.env);
+
+    const patch: Record<string, unknown> = {};
+    if (input.name !== undefined) patch.name = input.name;
+    if (input.timezone !== undefined) {
+      // An invalid zone would make every date calculation wrong, so it is proven
+      // to work before being stored rather than trusted from a text field.
+      try {
+        new Intl.DateTimeFormat('en', { timeZone: input.timezone });
+      } catch {
+        throw new ApiError('validation_failed', {
+          fields: { timezone: 'Not a recognised timezone name.' },
+        });
+      }
+      patch.timezone = input.timezone;
+    }
+    if (input.teachingDays !== undefined) patch.teaching_days = input.teachingDays;
+    if (input.defaultLanguage !== undefined) patch.default_language = input.defaultLanguage;
+    if (input.aiPerTeacherPerDay !== undefined) patch.ai_per_teacher_per_day = input.aiPerTeacherPerDay;
+    if (input.aiPerWorkspacePerDay !== undefined) {
+      patch.ai_per_workspace_per_day = input.aiPerWorkspacePerDay;
+    }
+    if (Object.keys(patch).length === 0) throw new ApiError('invalid_request');
+
+    const [row] = await db.update('workspaces', patch, {
+      filters: [['id', 'eq', workspaceId]],
+      select:
+        'id,name,timezone,teaching_days,default_language,ai_per_teacher_per_day,ai_per_workspace_per_day',
+    });
+
+    const aiChanged =
+      input.aiPerTeacherPerDay !== undefined || input.aiPerWorkspacePerDay !== undefined;
+    await audit(ctx.env, ctx.log, {
+      workspaceId,
+      actorId: ctx.principal.user.userId,
+      action: aiChanged ? 'school.ai_limits_update' : 'school.settings_update',
+      targetType: 'workspace',
+      targetId: workspaceId,
+      metadata: { field: Object.keys(patch).join(','), count: Object.keys(patch).length },
+    });
+
+    return json({ settings: row });
+  });
+
+  /* ------------------------------------------------------------ audit log */
+
+  router.get('/api/admin/audit', async (ctx) => {
+    requireSuperAdmin(ctx.principal);
+    const db = userClient(ctx.principal, ctx.env);
+    const rows = await db.select('audit_events', {
+      select: 'id,actor_id,action,target_type,target_id,outcome,metadata,created_at',
+      filters: [['workspace_id', 'eq', ctx.principal.membership.workspaceId]],
+      order: 'created_at.desc',
+      limit: 200,
+    });
+    return json({ events: rows });
+  });
+
+  /* --------------------------------------------------------- usage summary */
+
+  router.get('/api/admin/usage', async (ctx) => {
+    requireSuperAdmin(ctx.principal);
+    const db = userClient(ctx.principal, ctx.env);
+    // Aggregate AI usage for the last 30 days. Per-teacher counts, no content.
+    const rows = await db.select<{ user_id: string; used_on: string; status: string }>('ai_usage', {
+      select: 'user_id,used_on,status',
+      filters: [['workspace_id', 'eq', ctx.principal.membership.workspaceId]],
+      order: 'used_on.desc',
+      limit: 2000,
+    });
+
+    const byDay = new Map<string, number>();
+    const byTeacher = new Map<string, number>();
+    for (const row of rows) {
+      byDay.set(row.used_on, (byDay.get(row.used_on) ?? 0) + 1);
+      byTeacher.set(row.user_id, (byTeacher.get(row.user_id) ?? 0) + 1);
+    }
+
+    return json({
+      totalCalls: rows.length,
+      byDay: [...byDay.entries()].map(([date, count]) => ({ date, count })),
+      byTeacher: [...byTeacher.entries()].map(([userId, count]) => ({ userId, count })),
+    });
+  });
+}

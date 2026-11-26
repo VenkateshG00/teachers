@@ -1,0 +1,454 @@
+/**
+ * The timetable, and the Today / week views built from it.
+ *
+ * The important part is `loadTeachingDays`: every schedule consumer goes through it,
+ * so Today, the planner week, the offline download and the reminder sweep all agree
+ * on what "the periods on this date" means. The collapsing itself lives in
+ * shared/day.ts, which is pure and unit-tested.
+ */
+
+import { ApiError } from '../../shared/errors.js';
+import {
+  CreateSlotSchema,
+  CreateExceptionSchema,
+  CreateCalendarDaySchema,
+  DateRangeQuerySchema,
+} from '../../shared/api.js';
+import { json, noContent, readJson, parseQuery, requireUuid, Router } from '../http.js';
+import { userClient } from '../supabase.js';
+import type { SupabaseClient } from '../supabase.js';
+import { audit } from '../audit.js';
+import { requireSuperAdmin } from '../auth.js';
+import type { AuthedContext } from '../context.js';
+import { buildTeachingDay, findCurrentPeriod, resolvePeriodPhase } from '../../shared/day.js';
+import type {
+  CalendarDay,
+  ExtraPeriod,
+  PeriodException,
+  PeriodPlan,
+  ScheduleSlot,
+  TeachingDay,
+} from '../../shared/day.js';
+import { addDays, daysBetween, todayInZone } from '../../shared/time.js';
+import type { IsoDate } from '../../shared/time.js';
+
+const SLOT_FIELDS =
+  'id,weekday,start_time,end_time,class_id,subject_id,period_label,room,active_from,active_until';
+
+/** Postgres `time` comes back as `HH:MM:SS`; the domain model uses `HH:MM`. */
+function toLocalTime(value: string | null): string {
+  return (value ?? '').slice(0, 5);
+}
+
+interface SlotRow {
+  id: string;
+  weekday: ScheduleSlot['weekday'];
+  start_time: string;
+  end_time: string;
+  class_id: string;
+  subject_id: string;
+  period_label: string;
+  room: string | null;
+  active_from: string | null;
+  active_until: string | null;
+}
+
+/**
+ * Loads every rule touching a date range and collapses it into one TeachingDay per
+ * date. Four queries regardless of range length, rather than four per day.
+ */
+export async function loadTeachingDays(
+  db: SupabaseClient,
+  workspaceId: string,
+  timeZone: string,
+  from: IsoDate,
+  to: IsoDate,
+): Promise<TeachingDay[]> {
+  const span = daysBetween(from, to);
+  if (span < 0 || span > 120) {
+    throw new ApiError('invalid_request', { fields: { to: 'range must be 0 to 120 days' } });
+  }
+
+  const ws: [string, string, string] = ['workspace_id', 'eq', workspaceId];
+
+  const [slotRows, exceptionRows, calendarRows, extraRows, lessonRows] = await Promise.all([
+    db.select<SlotRow>('schedule_slots', { select: SLOT_FIELDS, filters: [ws], limit: 500 }),
+    db.select<{
+      id: string;
+      slot_id: string;
+      original_date: string;
+      kind: PeriodException['kind'];
+      moved_to_date: string | null;
+      moved_to_start_time: string | null;
+      moved_to_end_time: string | null;
+      replacement_subject_id: string | null;
+      note: string | null;
+    }>('period_exceptions', {
+      select:
+        'id,slot_id,original_date,kind,moved_to_date,moved_to_start_time,moved_to_end_time,replacement_subject_id,note',
+      /*
+       * An exception matters if EITHER end of it falls in the window: a period
+       * removed from its original date, or one landing on a new date. Filtering
+       * on `original_date` alone meant a period moved further than the ±31-day
+       * margin simply never appeared on the date it was moved to.
+       *
+       * PostgREST `or=` takes the whole condition as one parameter, so the two
+       * ranges are expressed together here rather than as separate filters
+       * (which would AND).
+       */
+      filters: [
+        ws,
+        [
+          'or',
+          'raw',
+          `(and(original_date.gte.${addDays(from, -400)},original_date.lte.${addDays(to, 400)}),` +
+            `and(moved_to_date.gte.${from},moved_to_date.lte.${to}))`,
+        ],
+      ],
+      limit: 1000,
+    }),
+    db.select<{ date: string; kind: CalendarDay['kind']; label: string }>('calendar_days', {
+      select: 'date,kind,label',
+      filters: [ws, ['date', 'gte', from], ['date', 'lte', to]],
+      limit: 200,
+    }),
+    db.select<{
+      id: string;
+      date: string;
+      start_time: string;
+      end_time: string;
+      class_id: string;
+      subject_id: string;
+      period_label: string;
+      room: string | null;
+      note: string | null;
+    }>('extra_periods', {
+      select: 'id,date,start_time,end_time,class_id,subject_id,period_label,room,note',
+      filters: [ws, ['date', 'gte', from], ['date', 'lte', to]],
+      limit: 200,
+    }),
+    db.select<{
+      id: string;
+      title: string;
+      topic_id: string | null;
+      status: PeriodPlan['status'];
+      period_key: string;
+    }>('lessons', {
+      select: 'id,title,topic_id,status,period_key',
+      filters: [ws, ['period_date', 'gte', from], ['period_date', 'lte', to]],
+      limit: 500,
+    }),
+  ]);
+
+  const slots: ScheduleSlot[] = slotRows.map((r) => ({
+    id: r.id,
+    weekday: r.weekday,
+    startTime: toLocalTime(r.start_time),
+    endTime: toLocalTime(r.end_time),
+    classId: r.class_id,
+    subjectId: r.subject_id,
+    periodLabel: r.period_label,
+    room: r.room,
+    activeFrom: r.active_from,
+    activeUntil: r.active_until,
+  }));
+
+  const exceptions: PeriodException[] = exceptionRows.map((r) => ({
+    id: r.id,
+    slotId: r.slot_id,
+    originalDate: r.original_date,
+    kind: r.kind,
+    movedToDate: r.moved_to_date,
+    movedToStartTime: r.moved_to_start_time ? toLocalTime(r.moved_to_start_time) : null,
+    movedToEndTime: r.moved_to_end_time ? toLocalTime(r.moved_to_end_time) : null,
+    replacementSubjectId: r.replacement_subject_id,
+    note: r.note,
+  }));
+
+  const calendarDays: CalendarDay[] = calendarRows.map((r) => ({
+    date: r.date,
+    kind: r.kind,
+    label: r.label,
+  }));
+
+  const extraPeriods: ExtraPeriod[] = extraRows.map((r) => ({
+    id: r.id,
+    date: r.date,
+    startTime: toLocalTime(r.start_time),
+    endTime: toLocalTime(r.end_time),
+    classId: r.class_id,
+    subjectId: r.subject_id,
+    periodLabel: r.period_label,
+    room: r.room,
+    note: r.note,
+  }));
+
+  const plans: Record<string, PeriodPlan> = {};
+  for (const lesson of lessonRows) {
+    if (!lesson.period_key) continue;
+    plans[lesson.period_key] = {
+      lessonId: lesson.id,
+      lessonTitle: lesson.title,
+      topicId: lesson.topic_id,
+      status: lesson.status,
+      // Offline readiness is a device-local fact, not a server one. The client
+      // overlays it from IndexedDB; the server always reports false.
+      offlineReady: false,
+    };
+  }
+
+  const days: TeachingDay[] = [];
+  for (let i = 0; i <= span; i += 1) {
+    const date = addDays(from, i);
+    days.push(
+      buildTeachingDay({ date, timeZone, slots, exceptions, calendarDays, extraPeriods, plans }),
+    );
+  }
+  return days;
+}
+
+/**
+ * The school's timezone, from its own row.
+ *
+ * Falls back to the Worker var only if the row cannot be read, which should not
+ * happen for an active member but must not take the screen down if it does.
+ */
+async function workspaceTimezone(ctx: AuthedContext): Promise<string> {
+  try {
+    const db = userClient(ctx.principal, ctx.env);
+    const [row] = await db.select<{ timezone: string }>('workspaces', {
+      select: 'timezone',
+      filters: [['id', 'eq', ctx.principal.membership.workspaceId]],
+      limit: 1,
+    });
+    return row?.timezone ?? ctx.config.timezone;
+  } catch {
+    return ctx.config.timezone;
+  }
+}
+
+export function registerScheduleRoutes(router: Router<AuthedContext>): void {
+  /* ----------------------------------------------------------------- today */
+
+  router.get('/api/today', async (ctx) => {
+    const db = userClient(ctx.principal, ctx.env);
+    // The workspace column is authoritative, not the Worker-wide var: the
+    // reminder sweep reads the column, and the two must agree about what day
+    // it is. The var is only a fallback for a workspace row we cannot read.
+    const timeZone = await workspaceTimezone(ctx);
+    const today = todayInZone(timeZone);
+    const now = new Date();
+
+    // Today plus tomorrow: the Today screen offers "draft tomorrow's lesson" as its
+    // empty-state action, which needs tomorrow's periods already loaded.
+    const [day, tomorrow] = await loadTeachingDays(
+      db,
+      ctx.principal.membership.workspaceId,
+      timeZone,
+      today,
+      addDays(today, 1),
+    );
+
+    const current = day ? findCurrentPeriod(day, now) : null;
+
+    const [quote] = await db.select<{ id: string; text_en: string; text_te: string; attribution: string }>(
+      'quotes',
+      {
+        select: 'id,text_en,text_te,attribution',
+        filters: [
+          ['workspace_id', 'eq', ctx.principal.membership.workspaceId],
+          ['active', 'eq', true],
+        ],
+        limit: 50,
+      },
+    ).then((rows) => {
+      if (rows.length === 0) return [null];
+      // Deterministic for the day, so the board quote does not change on refresh.
+      const index = Number(today.replaceAll('-', '')) % rows.length;
+      return [rows[index] ?? rows[0]];
+    });
+
+    const dueTasks = await db.select('tasks', {
+      select: 'id,title,category,due_date,class_id,lesson_id,completed',
+      filters: [
+        ['workspace_id', 'eq', ctx.principal.membership.workspaceId],
+        ['completed', 'eq', false],
+        ['due_date', 'lte', addDays(today, 1)],
+      ],
+      order: 'due_date.asc',
+      limit: 20,
+    });
+
+    return json({
+      date: today,
+      timezone: timeZone,
+      day,
+      tomorrow,
+      current: current
+        ? { periodKey: current.period.key, phase: current.phase }
+        : null,
+      quote,
+      dueTasks,
+      // Periods tomorrow with no lesson attached: the "lessons to prepare" list.
+      toPrepare: (tomorrow?.periods ?? []).filter((p) => p.plan === null).map((p) => p.key),
+    });
+  });
+
+  /* ------------------------------------------------------------ date range */
+
+  router.get('/api/schedule', async (ctx) => {
+    const range = parseQuery(ctx.url, DateRangeQuerySchema);
+    const db = userClient(ctx.principal, ctx.env);
+    const timeZone = await workspaceTimezone(ctx);
+    const days = await loadTeachingDays(
+      db,
+      ctx.principal.membership.workspaceId,
+      timeZone,
+      range.from,
+      range.to,
+    );
+    return json({ days, timezone: timeZone });
+  });
+
+  /* ----------------------------------------------------------------- slots */
+
+  router.get('/api/slots', async (ctx) => {
+    const db = userClient(ctx.principal, ctx.env);
+    const rows = await db.select<SlotRow>('schedule_slots', {
+      select: SLOT_FIELDS,
+      filters: [['workspace_id', 'eq', ctx.principal.membership.workspaceId]],
+      order: 'weekday.asc,start_time.asc',
+      limit: 500,
+    });
+    return json({
+      slots: rows.map((r) => ({
+        ...r,
+        start_time: toLocalTime(r.start_time),
+        end_time: toLocalTime(r.end_time),
+      })),
+    });
+  });
+
+  router.post('/api/slots', async (ctx) => {
+    const input = await readJson(ctx.request, CreateSlotSchema);
+    const db = userClient(ctx.principal, ctx.env);
+
+    const [row] = await db.insert<SlotRow>(
+      'schedule_slots',
+      {
+        workspace_id: ctx.principal.membership.workspaceId,
+        owner_id: ctx.principal.user.userId,
+        class_id: input.classId,
+        subject_id: input.subjectId,
+        weekday: input.weekday,
+        start_time: input.startTime,
+        end_time: input.endTime,
+        period_label: input.periodLabel,
+        room: input.room,
+        active_from: input.activeFrom,
+        active_until: input.activeUntil,
+      },
+      { select: SLOT_FIELDS },
+    );
+    return json({ slot: row }, 201);
+  });
+
+  router.delete('/api/slots/:id', async (ctx, params) => {
+    const id = requireUuid(params, 'id');
+    const db = userClient(ctx.principal, ctx.env);
+    await db.delete('schedule_slots', {
+      filters: [
+        ['id', 'eq', id],
+        ['workspace_id', 'eq', ctx.principal.membership.workspaceId],
+      ],
+    });
+    return noContent();
+  });
+
+  /* ------------------------------------------------------------ exceptions */
+
+  router.post('/api/exceptions', async (ctx) => {
+    const input = await readJson(ctx.request, CreateExceptionSchema);
+    const db = userClient(ctx.principal, ctx.env);
+
+    // The unique constraint on (slot_id, original_date) makes a repeated submission
+    // a 409 rather than a duplicate. Surfacing it as a conflict lets the client
+    // offer "replace the existing change?" instead of silently stacking exceptions.
+    const [row] = await db.insert(
+      'period_exceptions',
+      {
+        workspace_id: ctx.principal.membership.workspaceId,
+        owner_id: ctx.principal.user.userId,
+        slot_id: input.slotId,
+        original_date: input.originalDate,
+        kind: input.kind,
+        moved_to_date: input.movedToDate,
+        moved_to_start_time: input.movedToStartTime,
+        moved_to_end_time: input.movedToEndTime,
+        replacement_subject_id: input.replacementSubjectId,
+        note: input.note,
+      },
+      { select: 'id,slot_id,original_date,kind,moved_to_date,note' },
+    );
+    return json({ exception: row }, 201);
+  });
+
+  router.delete('/api/exceptions/:id', async (ctx, params) => {
+    const id = requireUuid(params, 'id');
+    const db = userClient(ctx.principal, ctx.env);
+    await db.delete('period_exceptions', {
+      filters: [
+        ['id', 'eq', id],
+        ['workspace_id', 'eq', ctx.principal.membership.workspaceId],
+      ],
+    });
+    return noContent();
+  });
+
+  /* --------------------------------------------------------- calendar days */
+
+  router.get('/api/calendar', async (ctx) => {
+    const range = parseQuery(ctx.url, DateRangeQuerySchema);
+    const db = userClient(ctx.principal, ctx.env);
+    const rows = await db.select('calendar_days', {
+      select: 'id,date,kind,label',
+      filters: [
+        ['workspace_id', 'eq', ctx.principal.membership.workspaceId],
+        ['date', 'gte', range.from],
+        ['date', 'lte', range.to],
+      ],
+      order: 'date.asc',
+      limit: 200,
+    });
+    return json({ days: rows });
+  });
+
+  router.post('/api/calendar', async (ctx) => {
+    requireSuperAdmin(ctx.principal);
+    const input = await readJson(ctx.request, CreateCalendarDaySchema);
+    const db = userClient(ctx.principal, ctx.env);
+
+    const [row] = await db.insert(
+      'calendar_days',
+      {
+        workspace_id: ctx.principal.membership.workspaceId,
+        date: input.date,
+        kind: input.kind,
+        label: input.label,
+      },
+      { select: 'id,date,kind,label' },
+    );
+
+    await audit(ctx.env, ctx.log, {
+      workspaceId: ctx.principal.membership.workspaceId,
+      actorId: ctx.principal.user.userId,
+      action: 'catalog.calendar_update',
+      targetType: 'calendar_day',
+      targetId: input.date,
+      metadata: { kind: input.kind },
+    });
+    return json({ day: row }, 201);
+  });
+}
+
+export { resolvePeriodPhase };

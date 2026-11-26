@@ -1,0 +1,99 @@
+name: CI
+
+# Every push and pull request runs the same checks the deploy script runs, so a
+# green CI run and a safe deploy mean the same thing.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# A second push to the same branch cancels the first; there is no value in
+# finishing a run for code that has already been replaced.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Lint, typecheck, test, build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+          cache: npm
+
+      # `npm ci` installs exactly the lockfile, so CI cannot drift from local.
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      # The integration tests boot a real PostgreSQL compiled to WebAssembly, so
+      # the row-level security policies are genuinely exercised here. No database
+      # service container is needed and no secret is required.
+      - name: Test
+        run: npm test
+
+      - name: Build
+        run: npm run build
+
+      # Guards the defect that shipped once already: a service worker whose
+      # precache manifest was missing the app shell, which the build only warned
+      # about. scripts/build-sw.mjs now fails the build, and this re-checks the
+      # artefact independently in case that assertion is ever weakened.
+      - name: Verify the app shell is precached
+        run: |
+          set -euo pipefail
+          test -f dist/client/sw.js
+          grep -q 'index.html' dist/client/sw.js
+          grep -q '\.css' dist/client/sw.js
+          echo "App shell is present in the service worker precache manifest."
+
+      # Nothing secret may reach the browser bundle. This looks for the shape of
+      # a Supabase service-role key and for stray private VAPID material.
+      - name: Check the bundle for secrets
+        run: |
+          set -euo pipefail
+          if grep -rE 'service_role|SUPABASE_SERVICE_ROLE_KEY|VAPID_PRIVATE_KEY' dist/client; then
+            echo "A server-only name appears in the client bundle."
+            exit 1
+          fi
+          echo "No server-only names found in the client bundle."
+
+      # Source maps would expose the full source of a private school workspace.
+      - name: Check no source maps were published
+        run: |
+          set -euo pipefail
+          if find dist/client -name '*.map' | grep -q .; then
+            echo "Source maps were published."
+            exit 1
+          fi
+          echo "No source maps in the build output."
+
+  audit:
+    name: Dependency audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      # Fails on a moderate advisory or worse. The package.json `overrides` block
+      # records why two transitive packages are pinned.
+      - run: npm audit --audit-level=moderate

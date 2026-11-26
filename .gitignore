@@ -1,0 +1,41 @@
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+.wrangler/
+*.tsbuildinfo
+
+# Secrets — never commit (security checks 02, 13)
+.env
+.env.*
+!.env.example
+.dev.vars
+.dev.vars.*
+!.dev.vars.example
+*.pem
+*.key
+*.keystore
+*.jks
+android.keystore
+# Digital Asset Links is specific to one signing key and one deployment, so the
+# real file is never committed; the template beside it is.
+public/.well-known/assetlinks.json
+assetlinks.json
+!public/.well-known/assetlinks.example.json
+
+# Bubblewrap / TWA packaging output
+twa-manifest.json
+app-release-*.apk
+app-release-*.aab
+
+# Backups may contain live data
+backups/
+*.dump
+*.sql.gz
+
+# Local tooling
+.DS_Store
+coverage/
+.vscode/
+.idea/

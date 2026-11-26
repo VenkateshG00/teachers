@@ -1,0 +1,194 @@
+# Changebook
+
+Version history for LessonWell.
+
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
+the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+Entries record what changed and, where it is not obvious, **why** — a decision
+that cost an afternoon is worth a sentence here. Anything that is implemented but
+not yet verified against a live service is marked as such rather than listed as
+if it were finished; [docs/STATUS.md](docs/STATUS.md) holds the full picture.
+
+---
+
+## [Unreleased]
+
+Nothing yet.
+
+---
+
+## [0.1.0] — 2026-11-27
+
+First complete build. Phases 1 to 3 of the project brief, verified locally.
+
+### Added — foundation
+
+- **Project shell**: React 19, TypeScript 5.9, Vite 8, served with `/api` by a
+  single Cloudflare Worker from one origin
+  ([ADR-001](docs/adr/ADR-001-single-worker-origin.md)).
+- **Seven SQL migrations** covering 29 tables: workspaces, profiles, memberships,
+  the all-subject curriculum model, the timetable and its three override kinds,
+  lessons, quizzes, class-level results, class logs, tasks, quotes, resources and
+  sharing, private attachments, AI usage and idempotency, the audit trail, push
+  subscriptions, reminder dedupe, import staging and rate limits.
+- **Row Level Security on every table**, with all 90 policies in one auditable
+  file. Every policy tests current membership, so suspension takes effect on the
+  suspended user's next request
+  ([ADR-002](docs/adr/ADR-002-rls-as-enforcement.md)).
+- **Authentication** via Supabase Auth, verified in the Worker against the
+  project JWKS with an algorithm allowlist and issuer, audience and expiry checks,
+  followed by a separate per-request authorisation step.
+- **Synthetic seed data** as callable functions, so the bootstrap command and the
+  automated tests arrange identical fixtures.
+
+### Added — teaching
+
+- **Today**: next period with its phase derived from the clock, the day's
+  timetable, lessons to prepare, due tasks, and a board-ready quote in English,
+  Telugu or both.
+- **Planner**: weekly view, recurring periods, holidays and non-teaching days,
+  cancellations, moved periods that preserve their original date, replacements,
+  and one-off extra periods.
+- **Teaching assistant** with five modes — explain, quiz, worksheet, translate,
+  ask — form-first rather than chat-first
+  ([ADR-005](docs/adr/ADR-005-form-first-assistant.md)), for any subject in
+  English, Telugu or both.
+- **Lesson editor** with eight named sections, bilingual side-by-side editing,
+  visible save status, optimistic concurrency, and **per-section regeneration that
+  cannot disturb another section**
+  ([ADR-006](docs/adr/ADR-006-section-keyed-lessons.md)).
+- **Class Mode**: projector-friendly, one question at a time, keyboard and
+  presenter-remote control, and a teacher-controlled answer reveal.
+- **Assessments**: multiple-choice, short-answer, oral and rubric questions;
+  class-level results with explicit denominators and optional per-question
+  aggregates. No student-level records anywhere
+  ([ADR-004](docs/adr/ADR-004-no-student-records.md)).
+- **Eight diagram kinds** rendered from validated data, with a consistency check
+  that rejects a diagram disagreeing with its own caption
+  ([ADR-008](docs/adr/ADR-008-data-driven-diagrams.md)).
+- **Printable** lessons and pupil worksheets, with answer keys kept separate and
+  Telugu-aware print typography.
+
+### Added — school operations
+
+- **Tasks**, **class logs**, and a **weekly review** whose every suggestion names
+  the class logs or quiz results it was derived from. It makes no claim about
+  teaching ability.
+- **Resource library** with explicit, reversible sharing that reaches only the
+  named lesson or quiz.
+- **Excel and CSV import/export**: a template, a validated preview with per-row
+  errors, resolve-or-create on commit, and natural keys so re-running an import
+  writes nothing.
+- **Administration**: invitations, suspension and reactivation, school settings,
+  AI limits, aggregate usage, and an audit log that no user token can write to.
+
+### Added — platform
+
+- **Installable PWA** with an app shell precached by a service worker that has no
+  `/api` handler at all. Private lessons live in account-scoped IndexedDB,
+  cleared on sign-out or account switch
+  ([ADR-007](docs/adr/ADR-007-offline-strategy.md)).
+- **Web Push reminders** implemented on WebCrypto, with a scheduled sweep that
+  respects each school's timezone, teaching days and holidays, and sends exactly
+  one reminder per subscription per day however many cron runs overlap.
+- **Backup and restore** as inspectable JSON, with the table order that a restore
+  depends on proven by test.
+
+### Security
+
+- Audited against 54 checks with file-level evidence for each
+  ([docs/SECURITY_AUDIT.md](docs/SECURITY_AUDIT.md)).
+- Prompt injection treated as untrusted data: developer instructions and teacher
+  content never concatenated as peers, content fenced with a per-request random
+  marker, and the model given no tools, so its output can at worst be poor
+  lesson text.
+- Hostile-spreadsheet defences: entry-count, per-entry and total decompression
+  caps, only the needed zip entries inflated, and no DTD or external entity
+  resolved.
+- Spreadsheet formula injection neutralised in both the CSV and `.xlsx` writers.
+- Logging uses a field **allowlist**, so a future field cannot leak teaching
+  content or a secret into a log by default.
+- `npm audit` reports zero vulnerabilities.
+
+### Fixed during review
+
+A structured review of the finished code found these. Listed in full because an
+honest changelog is more useful than a short one, and because each says
+something about where this codebase is fragile.
+
+- **A shared quiz exposed its answer key.** `GET /api/quizzes/:id` returned the
+  whole quiz body, and row-level security grants a colleague read access to a
+  quiz shared into the library — so sharing a quiz handed over its answers and
+  defeated the separate owner-only `/answers` endpoint entirely. Now filtered by
+  owner, with a regression test that pins the policy behaviour making the filter
+  necessary.
+- **An invited teacher with an existing account could never join.** The
+  invitation was claimed by a trigger on account *creation*, so anyone who
+  already had an account stayed at "No workspace found" with no self-service
+  route, because public registration is disabled. Added
+  `app_claim_invitation()` and a `POST /api/claim-invitation` endpoint the
+  client attempts automatically.
+- **The assistant's quiz mode crashed.** The server returns a quiz body; the
+  screen read lesson sections from it and then tried to save it as a lesson.
+  Quiz drafts now have their own state, review UI and save path.
+- **A malformed token produced a 500 instead of a 401**, because `JSON.parse`
+  threw past the error handling.
+- **Comparison diagrams could never be produced.** Their field names collided
+  with the integer `rows`/`columns` used by multiplication arrays, so every
+  comparison diagram failed validation and was silently dropped.
+- **A period moved more than 31 days ahead vanished**, because the query
+  filtered on the original date only.
+- **Today and the reminder sweep disagreed about the school timezone**, so
+  changing it in Settings moved one and not the other.
+- **Turning reminders off on one device unsubscribed every device.**
+- **Three database rules had no validation counterpart**, turning ordinary user
+  mistakes into 500s.
+- **The idempotency hash used a key array as a `JSON.stringify` replacer**,
+  which filters keys at every depth rather than sorting them. Harmless for
+  today's flat fingerprints; a silent wrong-replay the moment one nested.
+- **Admin routes consumed their rate-limit budget twice**, halving it.
+- **`/api/health` reported `ok` while the database was unreachable** — the exact
+  outage a free Supabase project is most likely to have. Added an opt-in deep
+  check that returns 503.
+- **Nothing in the UI wrote class logs, results or carry-forwards**, so the
+  weekly review could only ever render its empty state. Added an *After class*
+  screen.
+- **A comment claimed the Telugu font was self-hosted; none is bundled.**
+  Corrected, with the steps to bundle one.
+
+### Fixed during the build
+
+These were found while building, before the review.
+
+- **The service worker shipped an empty precache manifest.** `vite-plugin-pwa`
+  builds the worker in a pass that runs before the client assets exist, so the
+  app shell was never precached and the PWA would not have opened offline. The
+  build only warned. `scripts/build-sw.mjs` now injects the manifest after the
+  client build and **fails the build** if the shell is missing.
+- **A dependency override silently broke the build.** Pinning `minimatch` to
+  patch an advisory left it incompatible with `glob@11`, whose pattern matching
+  then returned nothing without erroring. Upgrading both together
+  (`glob@^14`, which declares `minimatch@^11`) fixed the advisories and the
+  matching. The service-worker assertion above is what caught it.
+- **Class Mode registered its keyboard handler before the handlers existed.**
+  `goNext` and `goPrevious` were referenced in an effect declared above them, and
+  the effect had no dependency array, so it worked only by re-running on every
+  render. Both are now memoised and declared first.
+- **An invisible byte-order mark** had been written into a source file by a shell
+  heredoc. ESLint caught it; it is now an escape sequence.
+- A placeholder RPC call and a dead code path were removed from the attachment
+  upload handler before they could be mistaken for working behaviour.
+
+### Known limitations
+
+- Nothing has been deployed. No Supabase project is connected, no live Gemini
+  call has been made, and the Android APK has not been built.
+- Android airplane-mode testing, push delivery, and invitation email delivery all
+  need a device or live credentials.
+- There is no browser or end-to-end test suite; verification is unit and
+  integration tests plus manual review.
+- Cloudinary and HubSpot remain unconfigured by design, as the brief specifies.
+
+[Unreleased]: https://example.invalid/compare/v0.1.0...HEAD
+[0.1.0]: https://example.invalid/releases/tag/v0.1.0

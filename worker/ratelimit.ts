@@ -1,0 +1,74 @@
+/**
+ * Fixed-window rate limiting (security check 28).
+ *
+ * Counters live in Postgres because it is already a dependency and the increment is
+ * transactional, so two concurrent requests cannot both read the same pre-increment
+ * value. At this scale — one school — the write cost is negligible.
+ *
+ * Buckets are keyed by user where there is one, and by IP otherwise. The IP comes
+ * from `CF-Connecting-IP`, which Cloudflare sets and a client cannot forge; the
+ * `X-Forwarded-For` header is deliberately NOT consulted, because it is attacker-
+ * controlled and would let one client occupy unlimited buckets.
+ */
+
+import { ApiError } from '../shared/errors.js';
+import type { Env } from './env.js';
+import type { Logger } from './log.js';
+import { serviceClient } from './supabase.js';
+
+export interface RateLimitRule {
+  readonly limit: number;
+  readonly windowSeconds: number;
+}
+
+export const RATE_LIMITS = {
+  /** AI generation. Deliberately tight: the free provider quota is the real scarcity. */
+  ai: { limit: 10, windowSeconds: 60 },
+  /** Ordinary reads and writes. Generous enough that normal use never notices. */
+  api: { limit: 240, windowSeconds: 60 },
+  /** Writes, which cost more than reads. */
+  write: { limit: 90, windowSeconds: 60 },
+  /** Administrative actions: invites, suspension, settings. */
+  admin: { limit: 30, windowSeconds: 60 },
+  /** File uploads and spreadsheet imports. */
+  upload: { limit: 12, windowSeconds: 300 },
+} as const satisfies Record<string, RateLimitRule>;
+
+export type RateLimitName = keyof typeof RATE_LIMITS;
+
+export function clientIp(request: Request): string {
+  return request.headers.get('cf-connecting-ip') ?? 'unknown';
+}
+
+/**
+ * Consumes one unit, or throws. A failure to REACH the limiter does not block the
+ * request: the database being briefly unavailable should degrade rate limiting, not
+ * the whole application. The event is logged so a sustained outage is visible.
+ */
+export async function enforceRateLimit(
+  env: Env,
+  log: Logger,
+  name: RateLimitName,
+  subject: string,
+): Promise<void> {
+  const rule = RATE_LIMITS[name];
+  const bucket = `${name}:${subject}`.slice(0, 160);
+
+  let allowed: boolean;
+  try {
+    const db = serviceClient(env);
+    allowed = await db.rpc<boolean>(
+      'app_rate_limit_hit',
+      { p_bucket: bucket, p_limit: rule.limit, p_window_seconds: rule.windowSeconds },
+      4000,
+    );
+  } catch (error) {
+    log.exception({ code: `ratelimit.${name}`, note: 'limiter unavailable, allowing' }, error);
+    return;
+  }
+
+  if (!allowed) {
+    log.warn({ code: `ratelimit.${name}`, note: 'request refused' });
+    throw new ApiError('rate_limited');
+  }
+}

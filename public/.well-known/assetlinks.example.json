@@ -1,0 +1,28 @@
+[
+  {
+    "_comment": [
+      "TEMPLATE — not a working file. Rename to assetlinks.json and fill it in.",
+      "",
+      "Digital Asset Links is what lets the Android Trusted Web Activity open",
+      "this origin without a browser address bar. Android fetches",
+      "https://<your-origin>/.well-known/assetlinks.json and checks that the",
+      "SHA-256 fingerprint below matches the certificate the APK was signed with.",
+      "",
+      "Get the fingerprint from the signing keystore you create during",
+      "packaging — see docs/APK_PACKAGING.md. Bubblewrap prints it, or:",
+      "  keytool -list -v -keystore android.keystore -alias <alias>",
+      "",
+      "The package name must match the one in twa-manifest.json.",
+      "assetlinks.json is git-ignored once created, because it is specific to",
+      "one signing key and one deployment."
+    ],
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "org.example.lessonwell",
+      "sha256_cert_fingerprints": [
+        "AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99"
+      ]
+    }
+  }
+]

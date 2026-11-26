@@ -1,0 +1,450 @@
+/**
+ * Request and response contracts.
+ *
+ * Every mutating endpoint validates its body against a schema here, on the server,
+ * before anything else happens (security checks 16 and 51). Each schema is `.strict()`
+ * so an unknown key is an error rather than silently ignored — that is the mass
+ * assignment guard: a client cannot smuggle `role`, `workspace_id` or `owner_id`
+ * into an update by adding a field, because the schema rejects the whole request.
+ *
+ * Ownership-bearing fields are deliberately ABSENT from every write schema. The
+ * server derives `workspace_id` and `owner_id` from the authenticated session, never
+ * from the body (security check 34).
+ */
+
+import { z } from 'zod';
+import {
+  ASSISTANT_MODES,
+  CONTENT_STATUSES,
+  LANGUAGES,
+  LIMITS,
+  WEEKDAYS,
+} from './constants.js';
+import { LessonBodySchema } from './lesson.js';
+import { QuizBodySchema, QuizResultSchema } from './quiz.js';
+import { SECTION_KINDS } from './lesson.js';
+import { EXCEPTION_KINDS, CALENDAR_DAY_KINDS } from './day.js';
+
+const uuid = z.string().uuid();
+const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'expected YYYY-MM-DD');
+const localTime = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'expected HH:MM');
+const shortText = (max: number) => z.string().trim().min(1).max(max);
+
+/* ------------------------------------------------------------------ curriculum */
+
+export const CreateSubjectSchema = z
+  .object({
+    name: shortText(80),
+    nameTe: z.string().trim().max(80).default(''),
+    /** Lowercase slug the UI shows in filters. Unique per workspace. */
+    code: z
+      .string()
+      .trim()
+      .toLowerCase()
+      .min(2)
+      .max(40)
+      .regex(/^[a-z0-9][a-z0-9_-]*$/, 'use lowercase letters, digits, hyphen or underscore'),
+    /**
+     * Private custom subjects are visible only to their creator; shared ones are the
+     * Super Admin's catalog. A teacher may only create `private`; the server enforces
+     * this rather than trusting the field.
+     */
+    visibility: z.enum(['private', 'shared']).default('private'),
+    colour: z
+      .string()
+      .regex(/^#[0-9a-fA-F]{6}$/)
+      .default('#1f5f4f'),
+  })
+  .strict();
+export type CreateSubjectInput = z.infer<typeof CreateSubjectSchema>;
+
+export const UpdateSubjectSchema = CreateSubjectSchema.partial()
+  .extend({ archived: z.boolean().optional() })
+  .strict();
+
+export const CreateClassSchema = z
+  .object({
+    name: shortText(80),
+    grade: shortText(20),
+    section: z.string().trim().max(20).default(''),
+    subjectId: uuid,
+  })
+  .strict();
+
+export const CreateTermSchema = z
+  .object({
+    name: shortText(60),
+    startDate: isoDate,
+    endDate: isoDate,
+  })
+  .strict()
+  .refine((v) => v.startDate <= v.endDate, {
+    message: 'the term must not end before it starts',
+    path: ['endDate'],
+  });
+
+export const CreateTopicSchema = z
+  .object({
+    subjectId: uuid,
+    classId: uuid.nullable().default(null),
+    termId: uuid.nullable().default(null),
+    unit: z.string().trim().max(120).default(''),
+    title: shortText(200),
+    titleTe: z.string().trim().max(200).default(''),
+    objectives: z.array(z.string().trim().max(300)).max(10).default([]),
+    sequence: z.number().int().min(0).max(999).default(0),
+  })
+  .strict();
+
+export const UpdateTopicProgressSchema = z
+  .object({
+    status: z.enum(['not_started', 'in_progress', 'taught', 'needs_revision']),
+  })
+  .strict();
+
+/* -------------------------------------------------------------------- schedule */
+
+export const CreateSlotSchema = z
+  .object({
+    weekday: z.enum(WEEKDAYS),
+    startTime: localTime,
+    endTime: localTime,
+    classId: uuid,
+    subjectId: uuid,
+    periodLabel: z.string().trim().max(40).default(''),
+    room: z.string().trim().max(40).nullable().default(null),
+    activeFrom: isoDate.nullable().default(null),
+    activeUntil: isoDate.nullable().default(null),
+  })
+  .strict()
+  .refine((v) => v.startTime < v.endTime, {
+    message: 'the period must not end before it starts',
+    path: ['endTime'],
+  });
+
+export const CreateExceptionSchema = z
+  .object({
+    slotId: uuid,
+    originalDate: isoDate,
+    kind: z.enum(EXCEPTION_KINDS),
+    movedToDate: isoDate.nullable().default(null),
+    movedToStartTime: localTime.nullable().default(null),
+    movedToEndTime: localTime.nullable().default(null),
+    replacementSubjectId: uuid.nullable().default(null),
+    note: z.string().trim().max(300).nullable().default(null),
+  })
+  .strict()
+  .refine((v) => v.kind !== 'moved' || v.movedToDate !== null, {
+    message: 'a moved period needs a new date',
+    path: ['movedToDate'],
+  })
+  .refine((v) => v.kind !== 'replaced' || v.replacementSubjectId !== null, {
+    message: 'a replaced period needs a replacement subject',
+    path: ['replacementSubjectId'],
+  })
+  // Mirrors `exceptions_cancel_clean`: a cancellation has no destination.
+  .refine(
+    (v) => v.kind !== 'cancelled' || (v.movedToDate === null && v.replacementSubjectId === null),
+    {
+      message: 'a cancelled period cannot also be moved or replaced',
+      path: ['kind'],
+    },
+  );
+
+export const CreateCalendarDaySchema = z
+  .object({
+    date: isoDate,
+    kind: z.enum(CALENDAR_DAY_KINDS),
+    label: shortText(120),
+  })
+  .strict();
+
+/* ---------------------------------------------------------------------- lesson */
+
+export const CreateLessonSchema = z
+  .object({
+    title: shortText(LIMITS.lessonTitleChars),
+    subjectId: uuid,
+    classId: uuid.nullable().default(null),
+    topicId: uuid.nullable().default(null),
+    termId: uuid.nullable().default(null),
+    /** `slot:<id>:<date>` or `extra:<id>` from shared/day.ts. */
+    periodKey: z.string().max(120).nullable().default(null),
+    periodDate: isoDate.nullable().default(null),
+    durationMinutes: z.number().int().min(5).max(240).default(40),
+    body: LessonBodySchema,
+  })
+  .strict()
+  // Mirrors the `lessons_period_pair` constraint. Without this the database
+  // rejects the row and the teacher sees a generic server error.
+  .refine((v) => v.periodKey === null || v.periodDate !== null, {
+    message: 'a lesson attached to a period also needs the period date',
+    path: ['periodDate'],
+  });
+
+export const UpdateLessonSchema = z
+  .object({
+    title: shortText(LIMITS.lessonTitleChars).optional(),
+    body: LessonBodySchema.optional(),
+    status: z.enum(CONTENT_STATUSES).optional(),
+    topicId: uuid.nullable().optional(),
+    periodKey: z.string().max(120).nullable().optional(),
+    periodDate: isoDate.nullable().optional(),
+    durationMinutes: z.number().int().min(5).max(240).optional(),
+    /** Optimistic concurrency. A stale value is a 409, never a silent overwrite. */
+    expectedVersion: z.number().int().min(0),
+  })
+  .strict();
+
+export const CopyLessonSchema = z
+  .object({
+    targetClassId: uuid.nullable().default(null),
+    targetTermId: uuid.nullable().default(null),
+    targetPeriodKey: z.string().max(120).nullable().default(null),
+    targetPeriodDate: isoDate.nullable().default(null),
+    newTitle: shortText(LIMITS.lessonTitleChars).optional(),
+  })
+  .strict();
+
+export const CarryForwardSchema = z
+  .object({
+    topicId: uuid,
+    fromPeriodDate: isoDate,
+    toPeriodDate: isoDate,
+    toPeriodKey: z.string().max(120),
+    reason: z.enum(['not_covered', 'ran_out_of_time', 'class_cancelled', 'needs_revision']),
+    note: z.string().trim().max(300).default(''),
+  })
+  .strict()
+  // Mirrors `carry_forward_order`.
+  .refine((v) => v.fromPeriodDate <= v.toPeriodDate, {
+    message: 'a topic cannot be carried backwards',
+    path: ['toPeriodDate'],
+  });
+
+/* ------------------------------------------------------------------------ quiz */
+
+export const CreateQuizSchema = z
+  .object({
+    title: shortText(LIMITS.lessonTitleChars),
+    subjectId: uuid,
+    classId: uuid.nullable().default(null),
+    topicId: uuid.nullable().default(null),
+    termId: uuid.nullable().default(null),
+    lessonId: uuid.nullable().default(null),
+    body: QuizBodySchema,
+  })
+  .strict();
+
+export const UpdateQuizSchema = z
+  .object({
+    title: shortText(LIMITS.lessonTitleChars).optional(),
+    body: QuizBodySchema.optional(),
+    status: z.enum(CONTENT_STATUSES).optional(),
+    expectedVersion: z.number().int().min(0),
+  })
+  .strict();
+
+export const RecordQuizResultSchema = z
+  .object({
+    quizId: uuid,
+    classId: uuid,
+    termId: uuid.nullable().default(null),
+    takenOn: isoDate,
+    result: QuizResultSchema,
+  })
+  .strict();
+
+/* -------------------------------------------------------------------------- AI */
+
+export const AiGenerateSchema = z
+  .object({
+    mode: z.enum(ASSISTANT_MODES),
+    subjectId: uuid,
+    classId: uuid.nullable().default(null),
+    topicId: uuid.nullable().default(null),
+    /** Free text the teacher typed. Treated as untrusted data in the prompt. */
+    topic: z.string().trim().max(LIMITS.aiTopicChars).default(''),
+    grade: z.string().trim().max(20).default(''),
+    objectives: z.array(z.string().trim().max(300)).max(8).default([]),
+    language: z.enum(LANGUAGES),
+    durationMinutes: z.number().int().min(5).max(240).default(40),
+    /** Teacher-supplied source material. Never auto-fetched, never executed. */
+    context: z.string().trim().max(LIMITS.aiContextChars).default(''),
+    question: z.string().trim().max(LIMITS.aiQuestionChars).default(''),
+    /**
+     * Stable per logical submission. A retry of the same submission reuses the stored
+     * result instead of spending the free quota twice (brief §6).
+     */
+    idempotencyKey: z.string().min(8).max(128),
+  })
+  .strict();
+export type AiGenerateInput = z.infer<typeof AiGenerateSchema>;
+
+export const AiRegenerateSectionSchema = z
+  .object({
+    lessonId: uuid,
+    section: z.enum(SECTION_KINDS),
+    language: z.enum(LANGUAGES),
+    /** Optional steer, e.g. "make the practice easier". */
+    instruction: z.string().trim().max(500).default(''),
+    idempotencyKey: z.string().min(8).max(128),
+  })
+  .strict();
+
+export const AiTranslateSchema = z
+  .object({
+    text: z.string().trim().min(1).max(LIMITS.aiContextChars),
+    from: z.enum(['en', 'te']),
+    to: z.enum(['en', 'te']),
+    idempotencyKey: z.string().min(8).max(128),
+  })
+  .strict();
+
+/* ----------------------------------------------------------------------- tasks */
+
+export const TASK_CATEGORIES = [
+  'worksheet_prep',
+  'marking',
+  'school_event',
+  'meeting',
+  'follow_up',
+  'other',
+] as const;
+
+export const CreateTaskSchema = z
+  .object({
+    title: shortText(LIMITS.taskTitleChars),
+    category: z.enum(TASK_CATEGORIES).default('other'),
+    dueDate: isoDate.nullable().default(null),
+    classId: uuid.nullable().default(null),
+    lessonId: uuid.nullable().default(null),
+    notes: z.string().trim().max(LIMITS.noteChars).default(''),
+  })
+  .strict();
+
+export const UpdateTaskSchema = CreateTaskSchema.partial()
+  .extend({ completed: z.boolean().optional() })
+  .strict();
+
+/* ------------------------------------------------------------------- class log */
+
+export const CreateClassLogSchema = z
+  .object({
+    classId: uuid,
+    subjectId: uuid,
+    topicId: uuid.nullable().default(null),
+    termId: uuid.nullable().default(null),
+    lessonId: uuid.nullable().default(null),
+    taughtOn: isoDate,
+    whatWasTaught: z.string().trim().max(LIMITS.noteChars).default(''),
+    whatWorked: z.string().trim().max(LIMITS.noteChars).default(''),
+    commonMistakes: z.string().trim().max(LIMITS.noteChars).default(''),
+    nextStep: z.string().trim().max(LIMITS.noteChars).default(''),
+  })
+  .strict();
+
+/* ------------------------------------------------------------------- resources */
+
+export const ShareResourceSchema = z
+  .object({
+    resourceType: z.enum(['lesson', 'quiz', 'worksheet', 'link', 'file']),
+    resourceId: uuid,
+    /** Sharing a lesson shares the lesson only. It never implies notes or results. */
+    shareWith: z.enum(['workspace']).default('workspace'),
+  })
+  .strict();
+
+export const CreateResourceLinkSchema = z
+  .object({
+    title: shortText(200),
+    url: z.string().url().max(2000),
+    subjectId: uuid.nullable().default(null),
+    grade: z.string().trim().max(20).default(''),
+    language: z.enum(LANGUAGES).default('en'),
+    notes: z.string().trim().max(LIMITS.noteChars).default(''),
+  })
+  .strict();
+
+/* ----------------------------------------------------------------------- admin */
+
+export const InviteTeacherSchema = z
+  .object({
+    email: z.string().trim().toLowerCase().email().max(254),
+    displayName: shortText(120),
+  })
+  .strict();
+
+export const SetMembershipStatusSchema = z
+  .object({
+    // `invited` is deliberately absent: it is a state the system assigns when an
+    // invitation is created, not one an administrator can move a teacher back
+    // into. Suspend or reactivate instead.
+    status: z.enum(['active', 'suspended']),
+    reason: z.string().trim().max(300).default(''),
+  })
+  .strict();
+
+export const UpdateSchoolSettingsSchema = z
+  .object({
+    name: shortText(120).optional(),
+    timezone: z.string().trim().max(64).optional(),
+    teachingDays: z.array(z.enum(WEEKDAYS)).max(7).optional(),
+    aiPerTeacherPerDay: z.number().int().min(0).max(500).optional(),
+    aiPerWorkspacePerDay: z.number().int().min(0).max(2000).optional(),
+    defaultLanguage: z.enum(LANGUAGES).optional(),
+  })
+  .strict();
+
+/* ---------------------------------------------------------------- notifications */
+
+export const PushSubscribeSchema = z
+  .object({
+    endpoint: z.string().url().max(1000),
+    keys: z
+      .object({
+        p256dh: z.string().min(1).max(200),
+        auth: z.string().min(1).max(100),
+      })
+      .strict(),
+    /** Local time the teacher wants the reminder, in the school timezone. */
+    reminderTime: localTime.default('07:00'),
+  })
+  .strict();
+
+/* --------------------------------------------------------------------- imports */
+
+export const ImportCommitSchema = z
+  .object({
+    /** The id returned by the preview call. Binds a commit to one previewed file. */
+    previewId: uuid,
+    /** Row numbers the teacher chose to import. */
+    acceptRows: z.array(z.number().int().min(0).max(LIMITS.importRows)).max(LIMITS.importRows),
+  })
+  .strict();
+
+/* --------------------------------------------------------------------- queries */
+
+export const ListQuerySchema = z
+  .object({
+    limit: z.coerce.number().int().min(1).max(LIMITS.pageSize).default(50),
+    offset: z.coerce.number().int().min(0).max(100_000).default(0),
+    subjectId: uuid.optional(),
+    classId: uuid.optional(),
+    termId: uuid.optional(),
+    grade: z.string().trim().max(20).optional(),
+    language: z.enum(LANGUAGES).optional(),
+    status: z.enum(CONTENT_STATUSES).optional(),
+    search: z.string().trim().max(120).optional(),
+    scope: z.enum(['mine', 'shared', 'all']).default('mine'),
+  })
+  .strict();
+export type ListQuery = z.infer<typeof ListQuerySchema>;
+
+export const DateRangeQuerySchema = z
+  .object({
+    from: isoDate,
+    to: isoDate,
+  })
+  .strict()
+  .refine((v) => v.from <= v.to, { message: 'from must not be after to', path: ['to'] });

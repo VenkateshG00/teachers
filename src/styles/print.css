@@ -1,0 +1,84 @@
+/*
+ * Print.
+ *
+ * Two outputs matter: a lesson a teacher prints to teach from, and a worksheet a
+ * class receives. The second must never carry the answer key, which is enforced by
+ * giving the student worksheet its own route that renders the PRESENTATION payload
+ * — the one with no answers in it. The rules below are about legibility, not
+ * secrecy; secrecy is handled in shared/present.ts.
+ */
+
+@media print {
+  :root {
+    --c-bg: #ffffff;
+    --c-surface: #ffffff;
+    --c-text: #000000;
+    --c-text-muted: #333333;
+    --c-border: #999999;
+  }
+
+  @page { margin: 16mm 14mm; }
+
+  body { background: #fff; font-size: 11.5pt; line-height: 1.45; }
+
+  /* Telugu needs more leading in print than on screen; at 11.5pt the vowel
+     signs of adjacent lines otherwise touch. */
+  :lang(te) { line-height: 1.9; font-size: 1.08em; }
+
+  /* Chrome drops background colours by default, which would make badges and
+     callouts unreadable rather than merely plain. */
+  * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+
+  .app-header,
+  .app-sidebar,
+  .tabbar,
+  .toast-region,
+  .no-print,
+  .btn,
+  .class-mode-bar { display: none !important; }
+
+  .app-main { padding: 0; }
+  .app-body { max-width: none; }
+
+  .card, .section-editor {
+    border: 1px solid var(--c-border);
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  h1, h2, h3 { break-after: avoid; page-break-after: avoid; }
+
+  .print-only { display: block !important; }
+  .print-header {
+    display: flex;
+    justify-content: space-between;
+    border-bottom: 2px solid #000;
+    padding-bottom: 6pt;
+    margin-bottom: 12pt;
+    font-size: 10pt;
+  }
+  .print-footer {
+    margin-top: 16pt;
+    padding-top: 6pt;
+    border-top: 1px solid var(--c-border);
+    font-size: 9pt;
+    color: #444;
+  }
+
+  /* Worksheet answer space. Generous enough to actually write in. */
+  .answer-space {
+    display: block;
+    min-height: 28pt;
+    border-bottom: 1px solid #aaa;
+    margin: 6pt 0 12pt;
+  }
+
+  /* A page break between the worksheet and its separate answer key. */
+  .page-break { break-before: page; page-break-before: always; }
+
+  a[href]::after { content: ''; }  /* URLs after links are noise on a worksheet. */
+
+  .diagram svg { max-width: 70%; }
+}
+
+.print-only { display: none; }

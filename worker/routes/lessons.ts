@@ -1,0 +1,301 @@
+/**
+ * Lessons: create, read, edit, approve, copy, carry forward, and the classroom
+ * presentation payload.
+ *
+ * Two behaviours here are load-bearing for the brief:
+ *
+ *  - `PATCH /api/lessons/:id` requires `expectedVersion`. A stale write is a 409,
+ *    never a silent overwrite, which is what lets the editor show an honest save
+ *    status and what stops two open tabs from eating each other's edits.
+ *
+ *  - `GET /api/lessons/:id/presentation` returns the Class Mode payload built by
+ *    `toPresentation`, with `assertNoTeacherContent` run over it before it leaves
+ *    the Worker. Answers and teacher notes are not in that object at all.
+ */
+
+import { ApiError } from '../../shared/errors.js';
+import {
+  CreateLessonSchema,
+  UpdateLessonSchema,
+  CopyLessonSchema,
+  CarryForwardSchema,
+  ListQuerySchema,
+} from '../../shared/api.js';
+import { LessonBodySchema } from '../../shared/lesson.js';
+import type { LessonBody } from '../../shared/lesson.js';
+import { toPresentation, assertNoTeacherContent } from '../../shared/present.js';
+import { json, noContent, readJson, parseQuery, requireUuid, Router } from '../http.js';
+import { userClient } from '../supabase.js';
+import type { AuthedContext } from '../context.js';
+
+const LESSON_FIELDS =
+  'id,title,subject_id,class_id,topic_id,term_id,period_key,period_date,duration_minutes,body,status,version,created_at,updated_at';
+const LESSON_LIST_FIELDS =
+  'id,title,subject_id,class_id,topic_id,term_id,period_key,period_date,duration_minutes,status,version,updated_at';
+
+export interface LessonRow {
+  id: string;
+  title: string;
+  subject_id: string;
+  class_id: string | null;
+  topic_id: string | null;
+  term_id: string | null;
+  period_key: string | null;
+  period_date: string | null;
+  duration_minutes: number;
+  body: unknown;
+  status: 'draft' | 'approved' | 'archived';
+  version: number;
+}
+
+export function registerLessonRoutes(router: Router<AuthedContext>): void {
+  router.get('/api/lessons', async (ctx) => {
+    const query = parseQuery(ctx.url, ListQuerySchema);
+    const db = userClient(ctx.principal, ctx.env);
+
+    const filters: [string, string, string | number | boolean | null][] = [
+      ['workspace_id', 'eq', ctx.principal.membership.workspaceId],
+    ];
+    if (query.subjectId) filters.push(['subject_id', 'eq', query.subjectId]);
+    if (query.classId) filters.push(['class_id', 'eq', query.classId]);
+    if (query.termId) filters.push(['term_id', 'eq', query.termId]);
+    if (query.status) filters.push(['status', 'eq', query.status]);
+    // `scope: 'mine'` is the default and RLS already limits reads to owned plus
+    // shared rows; adding owner_id makes "mine" exclude shared ones too.
+    if (query.scope === 'mine') filters.push(['owner_id', 'eq', ctx.principal.user.userId]);
+    if (query.search) filters.push(['title', 'ilike', `*${query.search}*`]);
+
+    const rows = await db.select('lessons', {
+      select: LESSON_LIST_FIELDS,
+      filters,
+      order: 'updated_at.desc',
+      limit: query.limit,
+      offset: query.offset,
+    });
+    return json({ lessons: rows });
+  });
+
+  router.get('/api/lessons/:id', async (ctx, params) => {
+    const id = requireUuid(params, 'id');
+    const db = userClient(ctx.principal, ctx.env);
+    const [row] = await db.select<LessonRow>('lessons', {
+      select: LESSON_FIELDS,
+      filters: [
+        ['id', 'eq', id],
+        ['workspace_id', 'eq', ctx.principal.membership.workspaceId],
+      ],
+      limit: 1,
+    });
+    // RLS returning no row and the row not existing are indistinguishable to the
+    // caller, which is intentional: a 404 here must not confirm that an id exists
+    // for someone else (security check 33).
+    if (!row) throw new ApiError('not_found');
+    return json({ lesson: row });
+  });
+
+  /**
+   * The classroom payload. Built from the stored body through the presentation
+   * projection, never by trimming fields in the client.
+   */
+  router.get('/api/lessons/:id/presentation', async (ctx, params) => {
+    const id = requireUuid(params, 'id');
+    const db = userClient(ctx.principal, ctx.env);
+    const [row] = await db.select<LessonRow>('lessons', {
+      select: 'id,title,body',
+      filters: [
+        ['id', 'eq', id],
+        ['workspace_id', 'eq', ctx.principal.membership.workspaceId],
+      ],
+      limit: 1,
+    });
+    if (!row) throw new ApiError('not_found');
+
+    const body = LessonBodySchema.parse(row.body);
+    const presentation = toPresentation(row.title, body);
+
+    // Belt and braces: if a future change widens the projection, this throws here
+    // rather than putting an answer on a projector.
+    assertNoTeacherContent(presentation);
+
+    return json({ presentation });
+  });
+
+  router.post('/api/lessons', async (ctx) => {
+    const input = await readJson(ctx.request, CreateLessonSchema);
+    const db = userClient(ctx.principal, ctx.env);
+
+    const [row] = await db.insert<LessonRow>(
+      'lessons',
+      {
+        workspace_id: ctx.principal.membership.workspaceId,
+        owner_id: ctx.principal.user.userId,
+        subject_id: input.subjectId,
+        class_id: input.classId,
+        topic_id: input.topicId,
+        term_id: input.termId,
+        title: input.title,
+        period_key: input.periodKey,
+        period_date: input.periodDate,
+        duration_minutes: input.durationMinutes,
+        body: input.body,
+        status: 'draft',
+      },
+      { select: LESSON_FIELDS },
+    );
+    return json({ lesson: row }, 201);
+  });
+
+  router.patch('/api/lessons/:id', async (ctx, params) => {
+    const id = requireUuid(params, 'id');
+    const input = await readJson(ctx.request, UpdateLessonSchema);
+    const db = userClient(ctx.principal, ctx.env);
+
+    const patch: Record<string, unknown> = {};
+    if (input.title !== undefined) patch.title = input.title;
+    if (input.body !== undefined) patch.body = input.body;
+    if (input.status !== undefined) patch.status = input.status;
+    if (input.topicId !== undefined) patch.topic_id = input.topicId;
+    if (input.periodKey !== undefined) patch.period_key = input.periodKey;
+    if (input.periodDate !== undefined) patch.period_date = input.periodDate;
+    if (input.durationMinutes !== undefined) patch.duration_minutes = input.durationMinutes;
+    if (Object.keys(patch).length === 0) throw new ApiError('invalid_request');
+
+    // Optimistic concurrency, enforced in the WHERE clause rather than by reading
+    // first and then writing — which would race.
+    const rows = await db.update<LessonRow>('lessons', patch, {
+      filters: [
+        ['id', 'eq', id],
+        ['workspace_id', 'eq', ctx.principal.membership.workspaceId],
+        ['version', 'eq', input.expectedVersion],
+      ],
+      select: LESSON_FIELDS,
+    });
+
+    if (rows.length === 0) {
+      // Distinguish "gone" from "someone else saved first" so the UI can say which.
+      const [exists] = await db.select<{ version: number }>('lessons', {
+        select: 'version',
+        filters: [
+          ['id', 'eq', id],
+          ['workspace_id', 'eq', ctx.principal.membership.workspaceId],
+        ],
+        limit: 1,
+      });
+      if (!exists) throw new ApiError('not_found');
+      throw new ApiError('conflict', { detail: `expected ${input.expectedVersion}` });
+    }
+    return json({ lesson: rows[0] });
+  });
+
+  router.delete('/api/lessons/:id', async (ctx, params) => {
+    const id = requireUuid(params, 'id');
+    const db = userClient(ctx.principal, ctx.env);
+    await db.delete('lessons', {
+      filters: [
+        ['id', 'eq', id],
+        ['workspace_id', 'eq', ctx.principal.membership.workspaceId],
+      ],
+    });
+    return noContent();
+  });
+
+  /** Copy a lesson to another class, term or period. */
+  router.post('/api/lessons/:id/copy', async (ctx, params) => {
+    const id = requireUuid(params, 'id');
+    const input = await readJson(ctx.request, CopyLessonSchema);
+    const db = userClient(ctx.principal, ctx.env);
+
+    const [source] = await db.select<LessonRow>('lessons', {
+      select: LESSON_FIELDS,
+      filters: [
+        ['id', 'eq', id],
+        ['workspace_id', 'eq', ctx.principal.membership.workspaceId],
+      ],
+      limit: 1,
+    });
+    if (!source) throw new ApiError('not_found');
+
+    // A copy starts as a draft even when the source was approved: the teacher is
+    // asked to re-approve for the new class rather than inheriting approval.
+    const [row] = await db.insert<LessonRow>(
+      'lessons',
+      {
+        workspace_id: ctx.principal.membership.workspaceId,
+        owner_id: ctx.principal.user.userId,
+        subject_id: source.subject_id,
+        class_id: input.targetClassId ?? source.class_id,
+        topic_id: source.topic_id,
+        term_id: input.targetTermId ?? source.term_id,
+        title: input.newTitle ?? `${source.title} (copy)`,
+        period_key: input.targetPeriodKey,
+        period_date: input.targetPeriodDate,
+        duration_minutes: source.duration_minutes,
+        body: source.body,
+        status: 'draft',
+      },
+      { select: LESSON_FIELDS },
+    );
+    return json({ lesson: row }, 201);
+  });
+
+  /**
+   * Carry an unfinished topic forward.
+   *
+   * Writes an explicit record rather than remapping a queue, so the original date
+   * and the reason survive any number of further moves. See docs/REFERENCES.md §2.4.
+   */
+  router.post('/api/carry-forward', async (ctx) => {
+    const input = await readJson(ctx.request, CarryForwardSchema);
+    const db = userClient(ctx.principal, ctx.env);
+
+    const [row] = await db.insert(
+      'carry_forwards',
+      {
+        workspace_id: ctx.principal.membership.workspaceId,
+        owner_id: ctx.principal.user.userId,
+        topic_id: input.topicId,
+        from_period_date: input.fromPeriodDate,
+        to_period_date: input.toPeriodDate,
+        to_period_key: input.toPeriodKey,
+        reason: input.reason,
+        note: input.note,
+      },
+      { select: 'id,topic_id,from_period_date,to_period_date,to_period_key,reason,note' },
+    );
+
+    // The topic itself is marked so the syllabus view and the weekly review agree
+    // with the planner about what still needs teaching.
+    await db.update('syllabus_topics', { status: 'needs_revision' }, {
+      filters: [
+        ['id', 'eq', input.topicId],
+        ['workspace_id', 'eq', ctx.principal.membership.workspaceId],
+      ],
+      select: 'id',
+    });
+
+    return json({ carryForward: row }, 201);
+  });
+
+  router.get('/api/carry-forward', async (ctx) => {
+    const db = userClient(ctx.principal, ctx.env);
+    const rows = await db.select('carry_forwards', {
+      select: 'id,topic_id,from_period_date,to_period_date,to_period_key,reason,note,resolved_at',
+      filters: [
+        ['workspace_id', 'eq', ctx.principal.membership.workspaceId],
+        ['resolved_at', 'is', null],
+      ],
+      order: 'to_period_date.asc',
+      limit: 100,
+    });
+    return json({ carryForwards: rows });
+  });
+}
+
+/** Parses and validates a stored lesson body, for other modules. */
+export function parseLessonBody(value: unknown): LessonBody {
+  const result = LessonBodySchema.safeParse(value);
+  if (!result.success) {
+    throw new ApiError('internal_error', { detail: 'stored lesson body failed validation' });
+  }
+  return result.data;
+}

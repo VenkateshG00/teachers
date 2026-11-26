@@ -1,0 +1,113 @@
+/**
+ * Values that must agree across the client, the Worker and the database.
+ * Anything here that is also a Postgres enum is mirrored in
+ * supabase/migrations/0001_core.sql — change both together.
+ */
+
+/** Output languages. Independent of the subject: a Science lesson can be written in Telugu. */
+export const LANGUAGES = ['en', 'te', 'both'] as const;
+export type Language = (typeof LANGUAGES)[number];
+
+export const LANGUAGE_LABELS: Record<Language, string> = {
+  en: 'English',
+  te: 'తెలుగు (Telugu)',
+  both: 'Both / రెండూ',
+};
+
+export const ROLES = ['super_admin', 'teacher'] as const;
+export type Role = (typeof ROLES)[number];
+
+export const MEMBERSHIP_STATUSES = ['invited', 'active', 'suspended'] as const;
+export type MembershipStatus = (typeof MEMBERSHIP_STATUSES)[number];
+
+export const WEEKDAYS = [
+  'monday',
+  'tuesday',
+  'wednesday',
+  'thursday',
+  'friday',
+  'saturday',
+  'sunday',
+] as const;
+export type Weekday = (typeof WEEKDAYS)[number];
+
+export const WEEKDAY_LABELS: Record<Weekday, string> = {
+  monday: 'Mon',
+  tuesday: 'Tue',
+  wednesday: 'Wed',
+  thursday: 'Thu',
+  friday: 'Fri',
+  saturday: 'Sat',
+  sunday: 'Sun',
+};
+
+/** Postgres `date_part('isodow')` is 1=Monday..7=Sunday. Keep this aligned with WEEKDAYS. */
+export function weekdayFromIsoDow(isoDow: number): Weekday {
+  const index = isoDow - 1;
+  const day = WEEKDAYS[index];
+  if (!day) throw new Error(`isoDow out of range: ${isoDow}`);
+  return day;
+}
+
+export const ASSISTANT_MODES = ['explain', 'quiz', 'worksheet', 'translate', 'ask'] as const;
+export type AssistantMode = (typeof ASSISTANT_MODES)[number];
+
+export const ASSISTANT_MODE_LABELS: Record<AssistantMode, string> = {
+  explain: 'Explain a Topic',
+  quiz: 'Generate a Quiz',
+  worksheet: 'Create a Worksheet',
+  translate: 'Translate',
+  ask: 'Ask a Question',
+};
+
+/** Draft material cannot be used in class until a teacher approves it. */
+export const CONTENT_STATUSES = ['draft', 'approved', 'archived'] as const;
+export type ContentStatus = (typeof CONTENT_STATUSES)[number];
+
+/**
+ * Hard input bounds, enforced server-side on every request (security check 16).
+ * The client mirrors them only to give earlier feedback.
+ */
+export const LIMITS = {
+  /** Free-form teacher text pasted into an AI request. */
+  aiContextChars: 4000,
+  aiTopicChars: 200,
+  aiQuestionChars: 1000,
+  lessonTitleChars: 200,
+  sectionBodyChars: 20000,
+  noteChars: 5000,
+  taskTitleChars: 200,
+  /** Private Supabase Storage attachment ceiling. Free plan gives 1 GB total. */
+  attachmentBytes: 5 * 1024 * 1024,
+  attachmentsPerLesson: 10,
+  /** Spreadsheet import ceilings — see worker/sheets/read.ts for the zip-bomb guards. */
+  importFileBytes: 2 * 1024 * 1024,
+  importRows: 2000,
+  /** Offline download ceiling per account, to keep IndexedDB bounded on a phone. */
+  offlineLessons: 200,
+  quizQuestions: 50,
+  /** Pagination ceiling for every list endpoint. */
+  pageSize: 100,
+} as const;
+
+/** Content types accepted for private attachments (security check 21). */
+export const ALLOWED_ATTACHMENT_TYPES = [
+  'application/pdf',
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+] as const;
+export type AllowedAttachmentType = (typeof ALLOWED_ATTACHMENT_TYPES)[number];
+
+export const ALLOWED_IMPORT_TYPES = [
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  'text/csv',
+] as const;
+
+/** Default AI quotas. A Super Admin can lower these per workspace; nothing raises them. */
+export const DEFAULT_AI_QUOTAS = {
+  perTeacherPerDay: 25,
+  perWorkspacePerDay: 60,
+} as const;
+
+export const TIMEZONE_FALLBACK = 'Asia/Kolkata';

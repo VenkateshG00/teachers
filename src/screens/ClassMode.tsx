@@ -1,0 +1,440 @@
+/**
+ * Class Mode — the projector view.
+ *
+ * What it renders is the PRESENTATION payload: the object `shared/present.ts`
+ * builds from an allowlist, which contains no teacher notes, no assessment
+ * guidance and no quiz answers. Nothing on this screen is hidden with CSS; the
+ * content simply is not present.
+ *
+ * The answer reveal is a separate fetch the teacher initiates — `/answers` online,
+ * or the separately stored `quiz_answers` record offline. Until they press it,
+ * the answer has not been loaded into this component at all.
+ *
+ * Offline: if the device is offline, or the network fails, it falls back to the
+ * IndexedDB copy saved by "Save for offline", so a downloaded lesson opens in
+ * airplane mode and keeps working after the app is reopened.
+ */
+
+import { useCallback, useEffect, useState } from 'react';
+import type { ReactNode } from 'react';
+import { api } from '../lib/api.js';
+import { useAppState, useMe } from '../lib/app-state.js';
+import { useNavigate } from '../lib/router.js';
+import { Badge, Button, Callout, Loading } from '../components/ui.js';
+import { DiagramView } from '../components/Diagram.js';
+import { getOfflinePresentation, getOfflineQuiz, getOfflineAnswers } from '../lib/offline.js';
+import type { PresentationLesson, PresentationQuiz, PresentationQuestion } from '../../shared/present.js';
+import type { QuizAnswer } from '../../shared/quiz.js';
+import { pickText } from '../lib/format.js';
+import type { Language } from '../../shared/constants.js';
+
+type Stage =
+  | { kind: 'section'; index: number }
+  | { kind: 'question'; index: number };
+
+export function ClassModeScreen({ lessonId }: { lessonId: string }): ReactNode {
+  const { online } = useAppState();
+  const me = useMe();
+  const navigate = useNavigate();
+
+  const [lesson, setLesson] = useState<PresentationLesson | null>(null);
+  const [quiz, setQuiz] = useState<{ id: string; title: string; presentation: PresentationQuiz } | null>(null);
+  const [stage, setStage] = useState<Stage>({ kind: 'section', index: 0 });
+  const [revealed, setRevealed] = useState<Record<string, QuizAnswer | null>>({});
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [fromCache, setFromCache] = useState(false);
+  const [language, setLanguage] = useState<Language>('both');
+
+  const load = useCallback(async (): Promise<void> => {
+    setLoading(true);
+    setError(null);
+
+    // Offline first when we know we are offline: no point waiting for a timeout
+    // in front of a class.
+    if (!online) {
+      const cached = await getOfflinePresentation(me.user.id, lessonId);
+      if (cached) {
+        setLesson(cached);
+        setLanguage(cached.language);
+        setFromCache(true);
+        setLoading(false);
+        return;
+      }
+      setError('This lesson is not saved on this device, and there is no connection.');
+      setLoading(false);
+      return;
+    }
+
+    try {
+      const response = await api.get<{ presentation: PresentationLesson }>(
+        `/api/lessons/${lessonId}/presentation`,
+      );
+      setLesson(response.presentation);
+      setLanguage(response.presentation.language);
+      setFromCache(false);
+    } catch {
+      // A flaky connection in a classroom is normal; fall back silently.
+      const cached = await getOfflinePresentation(me.user.id, lessonId);
+      if (cached) {
+        setLesson(cached);
+        setLanguage(cached.language);
+        setFromCache(true);
+      } else {
+        setError('Could not open this lesson, and no offline copy is saved on this device.');
+      }
+    } finally {
+      setLoading(false);
+    }
+  }, [lessonId, me.user.id, online]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const sections = lesson?.sections ?? [];
+  const questions = quiz?.presentation.questions ?? [];
+  const sectionCount = sections.length;
+  const questionCount = questions.length;
+
+  // Declared before the keyboard effect that uses them, and memoised on the two
+  // counts they actually depend on, so the listener is rebound only when the
+  // number of stages changes rather than on every render.
+  const goNext = useCallback((): void => {
+    setStage((current) => {
+      if (current.kind === 'section') {
+        if (current.index + 1 < sectionCount) return { kind: 'section', index: current.index + 1 };
+        if (questionCount > 0) return { kind: 'question', index: 0 };
+        return current;
+      }
+      if (current.index + 1 < questionCount) return { kind: 'question', index: current.index + 1 };
+      return current;
+    });
+  }, [sectionCount, questionCount]);
+
+  const goPrevious = useCallback((): void => {
+    setStage((current) => {
+      if (current.kind === 'question') {
+        if (current.index === 0) {
+          return sectionCount > 0 ? { kind: 'section', index: sectionCount - 1 } : current;
+        }
+        return { kind: 'question', index: current.index - 1 };
+      }
+      if (current.index === 0) return current;
+      return { kind: 'section', index: current.index - 1 };
+    });
+  }, [sectionCount]);
+
+  /** Keyboard control, so a teacher can use a presenter remote. */
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'ArrowRight' || event.key === 'PageDown' || event.key === ' ') {
+        event.preventDefault();
+        goNext();
+      } else if (event.key === 'ArrowLeft' || event.key === 'PageUp') {
+        event.preventDefault();
+        goPrevious();
+      } else if (event.key === 'Escape') {
+        navigate(`/lessons/${lessonId}`);
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [goNext, goPrevious, navigate, lessonId]);
+
+  const loadQuiz = async (): Promise<void> => {
+    // Try the device copy first so this works in airplane mode.
+    const cached = await getOfflineQuiz(me.user.id, lessonId);
+    if (cached) {
+      setQuiz(cached);
+      setStage({ kind: 'question', index: 0 });
+      return;
+    }
+    if (!online) return;
+    try {
+      const list = await api.get<{ quizzes: { id: string; title: string }[] }>(
+        `/api/quizzes?scope=mine&limit=20`,
+      );
+      const first = list.quizzes[0];
+      if (!first) return;
+      const response = await api.get<{ title: string; presentation: PresentationQuiz }>(
+        `/api/quizzes/${first.id}/presentation`,
+      );
+      setQuiz({ id: first.id, title: response.title, presentation: response.presentation });
+      setStage({ kind: 'question', index: 0 });
+    } catch {
+      /* The lesson is still usable without the quiz. */
+    }
+  };
+
+  /**
+   * Reveal. This is the ONLY path by which an answer enters this component, and
+   * it runs when the teacher presses the button — never on load.
+   */
+  const reveal = async (question: PresentationQuestion): Promise<void> => {
+    if (!quiz) return;
+    if (question.id in revealed) return;
+
+    const offlineAnswers = await getOfflineAnswers(me.user.id, quiz.id);
+    if (offlineAnswers) {
+      const match = offlineAnswers.find((a) => a.id === question.id);
+      setRevealed((current) => ({ ...current, [question.id]: match?.answer ?? null }));
+      return;
+    }
+
+    if (!online) {
+      setRevealed((current) => ({ ...current, [question.id]: null }));
+      return;
+    }
+
+    try {
+      const response = await api.get<{ answers: { id: string; answer: QuizAnswer | null }[] }>(
+        `/api/quizzes/${quiz.id}/answers`,
+      );
+      const match = response.answers.find((a) => a.id === question.id);
+      setRevealed((current) => ({ ...current, [question.id]: match?.answer ?? null }));
+    } catch {
+      setRevealed((current) => ({ ...current, [question.id]: null }));
+    }
+  };
+
+  if (loading) {
+    return (
+      <div className="class-mode">
+        <div className="class-mode-stage">
+          <Loading label="Opening lesson" />
+        </div>
+      </div>
+    );
+  }
+
+  if (error || !lesson) {
+    return (
+      <div className="class-mode">
+        <div className="class-mode-stage">
+          <div className="class-mode-content stack">
+            <Callout tone="danger">{error ?? 'Lesson unavailable.'}</Callout>
+            <Button variant="primary" onClick={() => navigate('/')}>
+              Back to Today
+            </Button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const totalStages = sections.length + questions.length;
+  const currentIndex = stage.kind === 'section' ? stage.index : sections.length + stage.index;
+
+  return (
+    <div className="class-mode">
+      <div className="class-mode-stage">
+        <div className="class-mode-content">
+          {stage.kind === 'section' ? (
+            <SectionStage section={sections[stage.index]} language={language} title={lesson.title} />
+          ) : (
+            <QuestionStage
+              question={questions[stage.index]}
+              language={language}
+              revealedAnswer={
+                questions[stage.index] ? revealed[questions[stage.index]!.id] : undefined
+              }
+              isRevealed={questions[stage.index] ? questions[stage.index]!.id in revealed : false}
+              onReveal={() => {
+                const question = questions[stage.index];
+                if (question) void reveal(question);
+              }}
+            />
+          )}
+        </div>
+      </div>
+
+      <div className="class-mode-bar no-print">
+        <div className="row-wrap">
+          <Button onClick={() => navigate(`/lessons/${lessonId}`)} aria-label="Leave Class Mode">
+            Exit
+          </Button>
+          {/* The moment the lesson ends is when a teacher will actually record
+              how it went, so the link belongs here rather than only in a menu. */}
+          <Button variant="ghost" onClick={() => navigate('/after-class')}>
+            Record how it went
+          </Button>
+          {fromCache ? <Badge tone="info">Offline copy</Badge> : null}
+          {!quiz && questions.length === 0 ? (
+            <Button variant="ghost" onClick={() => void loadQuiz()}>
+              Add quiz
+            </Button>
+          ) : null}
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() =>
+              setLanguage((current) => (current === 'both' ? 'en' : current === 'en' ? 'te' : 'both'))
+            }
+          >
+            {language === 'both' ? 'Both' : language === 'en' ? 'English' : 'తెలుగు'}
+          </Button>
+        </div>
+
+        <span className="class-mode-progress">
+          {currentIndex + 1} / {totalStages}
+        </span>
+
+        <div className="row">
+          <Button onClick={goPrevious} disabled={currentIndex === 0} aria-label="Previous">
+            ‹ Back
+          </Button>
+          <Button
+            variant="primary"
+            onClick={goNext}
+            disabled={currentIndex >= totalStages - 1}
+            aria-label="Next"
+          >
+            Next ›
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function SectionStage({
+  section,
+  language,
+  title,
+}: {
+  section: PresentationLesson['sections'][number] | undefined;
+  language: Language;
+  title: string;
+}): ReactNode {
+  if (!section) {
+    return (
+      <>
+        <h1 className="class-mode-heading">{title}</h1>
+        <p className="class-mode-body text-muted">This lesson has no content to present yet.</p>
+      </>
+    );
+  }
+
+  const showEnglish = language === 'en' || language === 'both';
+  const showTelugu = language === 'te' || language === 'both';
+
+  return (
+    <>
+      <h1 className="class-mode-heading">{section.label}</h1>
+
+      {showEnglish && section.body.en ? (
+        <p className="class-mode-body" lang="en">
+          {section.body.en}
+        </p>
+      ) : null}
+      {showTelugu && section.body.te ? (
+        <p className="class-mode-body" lang="te">
+          {section.body.te}
+        </p>
+      ) : null}
+
+      {section.items.length > 0 ? (
+        <ul className="class-mode-list">
+          {section.items.map((item, index) => (
+            <li key={index}>
+              {showEnglish && item.en ? <span lang="en">{item.en}</span> : null}
+              {showEnglish && item.en && showTelugu && item.te ? <br /> : null}
+              {showTelugu && item.te ? <span lang="te">{item.te}</span> : null}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+
+      {section.diagrams.map((diagram, index) => (
+        <DiagramView key={index} diagram={diagram} />
+      ))}
+    </>
+  );
+}
+
+function QuestionStage({
+  question,
+  language,
+  revealedAnswer,
+  isRevealed,
+  onReveal,
+}: {
+  question: PresentationQuestion | undefined;
+  language: Language;
+  revealedAnswer: QuizAnswer | null | undefined;
+  isRevealed: boolean;
+  onReveal: () => void;
+}): ReactNode {
+  if (!question) return null;
+
+  const showEnglish = language === 'en' || language === 'both';
+  const showTelugu = language === 'te' || language === 'both';
+
+  return (
+    <>
+      <h1 className="class-mode-heading">Question {question.index + 1}</h1>
+
+      {showEnglish && question.prompt.en ? (
+        <p className="class-mode-body" lang="en">
+          {question.prompt.en}
+        </p>
+      ) : null}
+      {showTelugu && question.prompt.te ? (
+        <p className="class-mode-body" lang="te">
+          {question.prompt.te}
+        </p>
+      ) : null}
+
+      {question.diagrams.map((diagram, index) => (
+        <DiagramView key={index} diagram={diagram} />
+      ))}
+
+      {question.choices.length > 0 ? (
+        <ol className="class-mode-list" type="A">
+          {question.choices.map((choice) => (
+            <li key={choice.id}>{pickText(choice.text, language)}</li>
+          ))}
+        </ol>
+      ) : null}
+
+      {/* The answer is fetched only when this is pressed. */}
+      {question.hasAnswer && !isRevealed ? (
+        <Button variant="primary" size="lg" onClick={onReveal} className="no-print">
+          Reveal answer
+        </Button>
+      ) : null}
+
+      {isRevealed ? (
+        <div className="answer-reveal">
+          {revealedAnswer ? (
+            <>
+              {revealedAnswer.choiceId ? (
+                <p>
+                  <strong>Answer:</strong>{' '}
+                  {question.choices.find((c) => c.id === revealedAnswer.choiceId)
+                    ? pickText(
+                        question.choices.find((c) => c.id === revealedAnswer.choiceId)!.text,
+                        language,
+                      )
+                    : revealedAnswer.choiceId}
+                </p>
+              ) : null}
+              {revealedAnswer.expected && (revealedAnswer.expected.en || revealedAnswer.expected.te) ? (
+                <p>
+                  <strong>Expected:</strong> {pickText(revealedAnswer.expected, language)}
+                </p>
+              ) : null}
+              {revealedAnswer.rationale &&
+              (revealedAnswer.rationale.en || revealedAnswer.rationale.te) ? (
+                <p>{pickText(revealedAnswer.rationale, language)}</p>
+              ) : null}
+            </>
+          ) : (
+            <p>The answer is not available on this device.</p>
+          )}
+        </div>
+      ) : null}
+    </>
+  );
+}

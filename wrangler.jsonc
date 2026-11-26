@@ -1,0 +1,42 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "lessonwell",
+  "main": "worker/index.ts",
+  "compatibility_date": "2026-11-01",
+  "compatibility_flags": ["nodejs_compat"],
+
+  // Serve the built PWA from the same origin as /api. A single origin keeps the
+  // eventual Trusted Web Activity simple and removes CORS entirely (security check 27).
+  "assets": {
+    "directory": "./dist/client",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    // /api must reach the Worker even though an asset route could shadow it.
+    "run_worker_first": ["/api/*"]
+  },
+
+  "observability": {
+    "enabled": true,
+    "head_sampling_rate": 1
+  },
+
+  "vars": {
+    "APP_NAME": "LessonWell",
+    "SCHOOL_TIMEZONE": "Asia/Kolkata",
+    "AI_PROVIDER": "gemini",
+    "AI_MODEL": "gemini-2.5-flash",
+    "AI_ENABLED": "true",
+    "ENVIRONMENT": "production"
+  },
+
+  // Secrets are NEVER listed here. Set them with `wrangler secret put <NAME>`:
+  //   SUPABASE_URL, SUPABASE_ANON_KEY, SUPABASE_SERVICE_ROLE_KEY,
+  //   GEMINI_API_KEY, VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY, VAPID_SUBJECT
+  // See .dev.vars.example and docs/SECURITY.md §3.
+
+  "triggers": {
+    // Morning reminder sweep. Runs every 15 minutes; the handler decides which
+    // workspaces are due in their own timezone and dedupes by (date, subscription).
+    "crons": ["*/15 * * * *"]
+  }
+}

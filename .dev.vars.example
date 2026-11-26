@@ -1,0 +1,18 @@
+# Local Worker secrets for `wrangler dev`. Copy to `.dev.vars` (git-ignored).
+# In production these are set with `wrangler secret put <NAME>` — never in wrangler.jsonc.
+
+# --- Supabase (required) ---
+SUPABASE_URL="https://your-project-ref.supabase.co"
+SUPABASE_ANON_KEY="your-publishable-anon-key"
+# Server-only. Bypasses RLS. Used ONLY by the admin endpoints in worker/routes/admin.ts
+# and never forwarded to the browser. See docs/SECURITY.md §2.
+SUPABASE_SERVICE_ROLE_KEY="your-secret-service-role-key"
+
+# --- AI provider (optional; the app degrades gracefully when absent) ---
+GEMINI_API_KEY=""
+
+# --- Web Push (optional; reminders stay disabled until all three are set) ---
+# Generate with: node scripts/generate-vapid-keys.mjs
+VAPID_PUBLIC_KEY=""
+VAPID_PRIVATE_KEY=""
+VAPID_SUBJECT="mailto:admin@example.org"

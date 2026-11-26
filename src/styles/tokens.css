@@ -1,0 +1,169 @@
+/*
+ * Design tokens.
+ *
+ * Plain CSS custom properties rather than a utility framework: the app needs
+ * precise control over Telugu typography, print output and projector sizing, and a
+ * small token file is easier to keep coherent than utility classes scattered
+ * through markup. Every value a component uses comes from here.
+ *
+ * Colour choices are checked for contrast; see docs/DESIGN_SYSTEM.md §3 for the
+ * measured ratios.
+ */
+
+:root {
+  /* --- Colour ------------------------------------------------------------ */
+  /* A warm, low-glare paper tone. Classrooms are often brightly lit and a pure
+     white surface on a phone is tiring to read from across a school day. */
+  --c-bg: #faf9f7;
+  --c-surface: #ffffff;
+  --c-surface-sunken: #f3f1ed;
+  --c-surface-raised: #ffffff;
+
+  /* Deep green: calm, distinct from the red/blue of most school software. */
+  --c-primary: #1f5f4f;
+  --c-primary-hover: #19503f;
+  --c-primary-soft: #e7f0ec;
+  --c-primary-contrast: #ffffff;
+
+  --c-accent: #b4541f;
+  --c-accent-soft: #fbeee6;
+
+  --c-text: #1c1a17;          /* 14.8:1 on --c-bg */
+  --c-text-muted: #5c574f;    /*  6.9:1 on --c-bg — passes AA for body text */
+  --c-text-faint: #847d72;    /*  4.6:1 on --c-bg — large text and icons only */
+  --c-text-inverse: #ffffff;
+
+  --c-border: #ddd8d0;
+  --c-border-strong: #bdb6ab;
+  --c-focus: #1f5f4f;
+
+  --c-success: #246b45;
+  --c-success-soft: #e4f2ea;
+  --c-warning: #8a5a00;
+  --c-warning-soft: #fdf1da;
+  --c-danger: #a32b1c;
+  --c-danger-soft: #fbe9e6;
+  --c-info: #1f4f7a;
+  --c-info-soft: #e6eff7;
+
+  /* --- Type -------------------------------------------------------------- */
+  /*
+   * Telugu needs a font with real Telugu coverage; the Latin default stacks
+   * have none.
+   *
+   * CURRENT STATE, stated plainly: no Telugu webfont is bundled. The stack
+   * below names "Noto Sans Telugu" first, which resolves only if the device
+   * already has it, and then falls back to the system Telugu faces that
+   * Android, Windows and macOS ship. In practice Telugu renders on every
+   * target device, but the exact face — and therefore the metrics the spacing
+   * below was tuned against — is the device's choice, not ours.
+   *
+   * To make it deterministic: add a subset Noto Sans Telugu woff2 to
+   * public/fonts/, declare an @font-face in base.css with font-display: swap,
+   * and preload it from index.html. The CSP already allows font-src 'self',
+   * and the service worker precache glob already includes woff2, so a bundled
+   * font would work offline with no further change. It is not done here
+   * because a font file could not be fetched in the build environment.
+   *
+   * See docs/DESIGN_SYSTEM.md §4.
+   */
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto,
+    "Helvetica Neue", Arial, sans-serif;
+  --font-telugu: "Noto Sans Telugu", "Gautami", "Nirmala UI", "Telugu Sangam MN",
+    "Noto Sans", var(--font-sans);
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  --text-xs: 0.75rem;
+  --text-sm: 0.875rem;
+  --text-base: 1rem;
+  --text-lg: 1.125rem;
+  --text-xl: 1.375rem;
+  --text-2xl: 1.75rem;
+  --text-3xl: 2.25rem;
+
+  --leading-tight: 1.25;
+  --leading-normal: 1.55;
+  /* Telugu has tall ascenders and deep vowel signs; it needs more line height
+     than Latin or the lines collide. */
+  --leading-telugu: 1.85;
+
+  --weight-normal: 400;
+  --weight-medium: 500;
+  --weight-semibold: 600;
+  --weight-bold: 700;
+
+  /* --- Space ------------------------------------------------------------- */
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.5rem;
+  --space-6: 2rem;
+  --space-7: 3rem;
+  --space-8: 4rem;
+
+  /* --- Shape ------------------------------------------------------------- */
+  --radius-sm: 4px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-xl: 16px;
+  --radius-pill: 999px;
+
+  --shadow-sm: 0 1px 2px rgba(28, 26, 23, 0.06);
+  --shadow-md: 0 2px 8px rgba(28, 26, 23, 0.08);
+  --shadow-lg: 0 8px 24px rgba(28, 26, 23, 0.12);
+
+  /* --- Motion ------------------------------------------------------------ */
+  --duration-fast: 120ms;
+  --duration-normal: 200ms;
+  --ease: cubic-bezier(0.2, 0, 0.2, 1);
+
+  /* --- Layout ------------------------------------------------------------ */
+  --layout-max: 1180px;
+  --sidebar-width: 228px;
+  --header-height: 56px;
+  --tabbar-height: 60px;
+  /* Phones with a home indicator; keeps the bottom bar reachable and clear. */
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+
+  --z-sticky: 10;
+  --z-header: 20;
+  --z-overlay: 40;
+  --z-dialog: 50;
+  --z-toast: 60;
+}
+
+/*
+ * Reduced motion. The brief asks for it explicitly, and a teacher using the app
+ * between lessons does not need animation. Transitions are reduced to near zero
+ * rather than removed, so focus and state changes are still perceptible.
+ */
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --duration-fast: 1ms;
+    --duration-normal: 1ms;
+  }
+  *,
+  *::before,
+  *::after {
+    animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 1ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/*
+ * Class Mode overrides. A projector at the back of a classroom needs much larger
+ * type and higher contrast than a phone held at arm's length.
+ */
+.class-mode {
+  --text-base: 1.5rem;
+  --text-lg: 1.875rem;
+  --text-xl: 2.5rem;
+  --text-2xl: 3.25rem;
+  --text-3xl: 4rem;
+  --c-bg: #ffffff;
+  --c-text: #000000;
+  --c-text-muted: #333333;
+}

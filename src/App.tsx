@@ -1,0 +1,298 @@
+/**
+ * The application shell and route table.
+ *
+ * Navigation priority follows the brief: Today, Planner, Assistant, Resources and
+ * Review are the five primary destinations; everything administrative is behind
+ * a separate Admin area that only a Super Admin can see.
+ */
+
+import type { ReactNode } from 'react';
+import { useAppState } from './lib/app-state.js';
+import { matchPath, useRoute, Link, useNavigate } from './lib/router.js';
+import { Loading, Callout, Button } from './components/ui.js';
+import { SignInScreen } from './screens/SignIn.js';
+import { OnboardingScreen } from './screens/Onboarding.js';
+import { TodayScreen } from './screens/Today.js';
+import { PlannerScreen } from './screens/Planner.js';
+import { AssistantScreen } from './screens/Assistant.js';
+import { LessonEditorScreen } from './screens/LessonEditor.js';
+import { ClassModeScreen } from './screens/ClassMode.js';
+import { ResourcesScreen } from './screens/Resources.js';
+import { ReviewScreen } from './screens/Review.js';
+import { AfterClassScreen } from './screens/AfterClass.js';
+import { TasksScreen } from './screens/Tasks.js';
+import { DownloadsScreen } from './screens/Downloads.js';
+import { AdminScreen } from './screens/Admin.js';
+import { SettingsScreen } from './screens/Settings.js';
+import { WorksheetPrintScreen } from './screens/WorksheetPrint.js';
+
+const PRIMARY_NAV = [
+  { to: '/', label: 'Today', icon: '◉' },
+  { to: '/planner', label: 'Planner', icon: '▦' },
+  { to: '/assistant', label: 'Assistant', icon: '✎' },
+  { to: '/resources', label: 'Resources', icon: '▤' },
+  { to: '/review', label: 'Review', icon: '◪' },
+] as const;
+
+export function App(): ReactNode {
+  const { phase, errorMessage, refresh, online } = useAppState();
+  const route = useRoute();
+
+  if (phase === 'loading') {
+    return (
+      <div className="auth-screen">
+        <Loading label="Starting LessonWell" />
+      </div>
+    );
+  }
+
+  if (phase === 'unconfigured') {
+    return (
+      <div className="auth-screen">
+        <div className="auth-card stack">
+          <h1>LessonWell is not connected yet</h1>
+          <Callout tone="warning">
+            This deployment has no database configured. An administrator needs to set
+            <code> SUPABASE_URL </code> and <code> SUPABASE_ANON_KEY </code> as Worker secrets.
+            See <code>docs/DEPLOYMENT.md</code>.
+          </Callout>
+        </div>
+      </div>
+    );
+  }
+
+  if (phase === 'error') {
+    return (
+      <div className="auth-screen">
+        <div className="auth-card stack">
+          <h1>LessonWell could not start</h1>
+          <Callout tone="danger">{errorMessage ?? 'Something went wrong.'}</Callout>
+          <Button variant="primary" onClick={() => void refresh()}>
+            Try again
+          </Button>
+        </div>
+      </div>
+    );
+  }
+
+  if (phase === 'signed_out') return <SignInScreen />;
+
+  if (phase === 'suspended') {
+    return (
+      <div className="auth-screen">
+        <div className="auth-card stack">
+          <h1>Your account is suspended</h1>
+          <Callout tone="warning">
+            Your access to this school workspace has been paused. Please contact your school
+            administrator. Lessons you already downloaded to this device stay readable offline
+            until you sign out.
+          </Callout>
+          <SignOutButton />
+        </div>
+      </div>
+    );
+  }
+
+  if (phase === 'not_a_member') {
+    return (
+      <div className="auth-screen">
+        <div className="auth-card stack">
+          <h1>No workspace found</h1>
+          <Callout tone="warning">
+            This account is not a member of a school workspace. Ask your administrator to invite
+            this address.
+          </Callout>
+          <SignOutButton />
+        </div>
+      </div>
+    );
+  }
+
+  if (phase === 'needs_onboarding') return <OnboardingScreen />;
+
+  // Class Mode and the print views are full-screen: no shell, no navigation.
+  const classMode = matchPath('/class/:lessonId', route.path);
+  if (classMode) return <ClassModeScreen lessonId={classMode.lessonId!} />;
+
+  const worksheet = matchPath('/print/worksheet/:lessonId', route.path);
+  if (worksheet) return <WorksheetPrintScreen lessonId={worksheet.lessonId!} />;
+
+  return (
+    <div className="app-shell">
+      <a className="skip-link" href="#main">
+        Skip to content
+      </a>
+      <AppHeader />
+      {!online ? (
+        <div className="offline-banner" role="status">
+          <span aria-hidden="true">⦸</span>
+          You are offline. Downloaded lessons and quizzes still open; anything that needs the
+          internet is marked.
+        </div>
+      ) : null}
+      <div className="app-body">
+        <Sidebar />
+        <main className="app-main" id="main">
+          <Routes />
+        </main>
+      </div>
+      <TabBar />
+    </div>
+  );
+}
+
+function SignOutButton(): ReactNode {
+  const { signOut } = useAppState();
+  return (
+    <Button variant="secondary" onClick={() => void signOut()}>
+      Sign out
+    </Button>
+  );
+}
+
+function AppHeader(): ReactNode {
+  const { me, config } = useAppState();
+  const navigate = useNavigate();
+  const appName = config?.appName ?? 'LessonWell';
+
+  return (
+    <header className="app-header">
+      <Link to="/" className="app-brand" aria-label={`${appName} home`}>
+        <span className="app-brand-mark" aria-hidden="true">
+          L
+        </span>
+        <span>{appName}</span>
+      </Link>
+      <div className="row">
+        {me?.membership.role === 'super_admin' ? (
+          <Button size="sm" variant="ghost" onClick={() => navigate('/admin')}>
+            Admin
+          </Button>
+        ) : null}
+        <Button size="sm" variant="ghost" onClick={() => navigate('/settings')}>
+          Settings
+        </Button>
+      </div>
+    </header>
+  );
+}
+
+function Sidebar(): ReactNode {
+  const route = useRoute();
+  const { me } = useAppState();
+
+  return (
+    <nav className="app-sidebar" aria-label="Main">
+      {PRIMARY_NAV.map((item) => (
+        <Link
+          key={item.to}
+          to={item.to}
+          className="sidebar-item"
+          aria-current={isActive(item.to, route.path) ? 'page' : undefined}
+        >
+          <span aria-hidden="true">{item.icon}</span>
+          {item.label}
+        </Link>
+      ))}
+
+      <p className="sidebar-group-label">Your work</p>
+      <Link
+        to="/after-class"
+        className="sidebar-item"
+        aria-current={isActive('/after-class', route.path) ? 'page' : undefined}
+      >
+        <span aria-hidden="true">✓</span> After class
+      </Link>
+      <Link
+        to="/tasks"
+        className="sidebar-item"
+        aria-current={isActive('/tasks', route.path) ? 'page' : undefined}
+      >
+        <span aria-hidden="true">☑</span> Tasks
+      </Link>
+      <Link
+        to="/downloads"
+        className="sidebar-item"
+        aria-current={isActive('/downloads', route.path) ? 'page' : undefined}
+      >
+        <span aria-hidden="true">⬇</span> Downloads
+      </Link>
+
+      {me?.membership.role === 'super_admin' ? (
+        <>
+          <p className="sidebar-group-label">School</p>
+          <Link
+            to="/admin"
+            className="sidebar-item"
+            aria-current={isActive('/admin', route.path) ? 'page' : undefined}
+          >
+            <span aria-hidden="true">⚙</span> Administration
+          </Link>
+        </>
+      ) : null}
+    </nav>
+  );
+}
+
+function TabBar(): ReactNode {
+  const route = useRoute();
+  return (
+    <nav className="tabbar" aria-label="Main">
+      {PRIMARY_NAV.map((item) => (
+        <Link
+          key={item.to}
+          to={item.to}
+          className="tabbar-item"
+          aria-current={isActive(item.to, route.path) ? 'page' : undefined}
+        >
+          <span className="tabbar-icon" aria-hidden="true">
+            {item.icon}
+          </span>
+          {item.label}
+        </Link>
+      ))}
+    </nav>
+  );
+}
+
+function isActive(target: string, path: string): boolean {
+  if (target === '/') return path === '/';
+  return path === target || path.startsWith(`${target}/`);
+}
+
+function Routes(): ReactNode {
+  const route = useRoute();
+  const { me } = useAppState();
+
+  if (route.path === '/') return <TodayScreen />;
+  if (route.path === '/planner') return <PlannerScreen />;
+  if (route.path === '/assistant') return <AssistantScreen />;
+  if (route.path === '/resources') return <ResourcesScreen />;
+  if (route.path === '/review') return <ReviewScreen />;
+  if (route.path === '/after-class') return <AfterClassScreen />;
+  if (route.path === '/tasks') return <TasksScreen />;
+  if (route.path === '/downloads') return <DownloadsScreen />;
+  if (route.path === '/settings') return <SettingsScreen />;
+
+  const lesson = matchPath('/lessons/:id', route.path);
+  if (lesson) return <LessonEditorScreen lessonId={lesson.id!} />;
+
+  if (route.path.startsWith('/admin')) {
+    // Server-side authorization is what actually protects the admin API; this
+    // only avoids showing a teacher a screen that would fail every request.
+    if (me?.membership.role !== 'super_admin') {
+      return <Callout tone="warning">You do not have access to the administration area.</Callout>;
+    }
+    return <AdminScreen />;
+  }
+
+  return (
+    <div className="stack">
+      <h1>Page not found</h1>
+      <p className="text-muted">That address does not match anything in LessonWell.</p>
+      <Link to="/" className="btn btn-primary" style={{ alignSelf: 'flex-start' }}>
+        Go to Today
+      </Link>
+    </div>
+  );
+}
