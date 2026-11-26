@@ -23,39 +23,67 @@ number. Re-run the commands in the next section to re-establish both.
 
 | Status | Count | Checks |
 | --- | --- | --- |
-| **PASS** | 34 | 1, 2, 3, 4, 5, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 19, 20, 21, 22, 26, 27, 30, 35, 36, 37, 39, 40, 41, 45, 46, 51, 52, 53 |
-| **PARTIAL** | 14 | 6, 23, 24, 25, 28, 33, 34, 38, 42, 43, 44, 48, 49, 50 |
+| **PASS** | 36 | 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 19, 20, 21, 22, 26, 27, 28, 30, 35, 36, 37, 39, 40, 41, 45, 46, 51, 52, 53 |
+| **PARTIAL** | 12 | 23, 24, 25, 33, 34, 38, 42, 43, 44, 48, 49, 50 |
 | **N/A** | 6 | 18, 29, 31, 32, 47, 54 |
 | **FAIL** | 0 | — |
 | **UNKNOWN** | 0 | — |
 | **Total** | 54 | |
 
+**Changes in this revision (2026-11-27).** Checks **6** and **28** move PARTIAL → PASS:
+the shared-content leak is fixed in the database by
+`supabase/migrations/0009_shared_content_sanitised.sql` and covered by 11 new tests, and
+the rate limiter now fails closed on misconfiguration. Checks **33** and **34** stay
+PARTIAL: the reported defect — publishing a colleague's lesson or quiz — is fixed and
+tested, but verifying that fix surfaced a narrower instance of the same class
+(`attachment_id` is checked on insert and not on update), proven empirically rather than
+read off the policy. Checks **11**, **13**, **29**, **38** and **50** keep their status
+with materially stronger evidence, because the repository now has a CI pipeline and git
+history. Nothing was upgraded without a citation, and the two items the author said they
+had not addressed — `rejectUnauthorized: false` (check 48) and in-app MFA enforcement
+(checks 4, 25) — are unchanged.
+
 **On the absence of FAIL and UNKNOWN.** No check scored FAIL because in every area
 audited there is at least a partial, demonstrable control — not because the bar was
-lowered. The three most serious defects found (checks 6, 33 and 28) are genuine and
-exploitable; they are graded PARTIAL rather than FAIL because the surrounding control
-(row-level security, rate limiting) demonstrably exists and is tested, and the defect is
-a gap within it. Read the PARTIAL entries, not the count. No check scored UNKNOWN
-because every claim in this document is backed by a file in this repository; the
-production-only questions (Supabase Auth settings, encryption at rest, provider
-behaviour) are recorded as explicit scope limits inside the relevant PARTIAL entries
-rather than parked as unknowns.
+lowered. Read the PARTIAL entries, not the count: each names a realistic failure mode, the
+smallest fix and how to verify it. No check scored UNKNOWN because every claim here is
+backed by a file in this repository; the production-only questions (Supabase Auth
+settings, encryption at rest, branch protection, provider behaviour) are recorded as
+explicit scope limits inside the relevant entries rather than parked as unknowns.
 
-### The three defects to fix first
+### What to fix next
 
-1. **Check 6** — a shared quiz's answer key, and a shared lesson's `assessment` and
-   `teacher_notes` sections, are readable by every active member through PostgREST,
-   because RLS is row-level and the browser legitimately holds the anon key. The
-   project's own test (`tests/integration/rls.test.ts:261-337`) asserts the exposure and
-   argues the route is the right place to fix it; it is not, because PostgREST is
-   reachable without the route.
-2. **Check 33** — `resources_insert_own` does not verify that the `lesson_id` or
-   `quiz_id` a teacher publishes belongs to them, so a teacher who knows another
-   teacher's lesson UUID can share that lesson workspace-wide.
-3. **Check 28** — rate limiting fails open on any limiter error, including a missing
-   service-role key, removing all five limits including the pre-authentication IP limit.
+The three defects that led this document in its first revision — the shared-content leak
+(check 6), publishing a colleague's work (check 33) and the fail-open rate limiter
+(check 28) — have been fixed, verified against the code and tests, and re-graded. So has
+the `/api/claim-invitation` defect (check 5). What remains, in order of how much it
+matters:
 
----
+1. **A functional regression introduced by the check-6 fix, not yet noticed.** Dropping
+   `lessons_select_shared` and `quizzes_select_shared` made the raw rows unreadable to a
+   colleague — correct — but `GET /api/lessons/:id/presentation`
+   (`worker/routes/lessons.ts:128-149`) and `GET /api/quizzes/:id/presentation`
+   (`worker/routes/quizzes.ts:104-122`) still query those raw rows filtered by
+   `workspace_id` only, with no fallback to the sanitised RPC that
+   `GET /api/lessons/:id` and `GET /api/quizzes/:id` now use. A colleague therefore gets
+   `not_found` when trying to project a shared lesson or quiz in Class Mode. Verified
+   empirically: the exact query the route runs returns 0 rows for the colleague while
+   `app_shared_lesson()` returns 1. It fails closed, so this is availability and not
+   exposure — but it silently removes a feature of sharing, and no test covers either
+   presentation route's data access. Fix: fall back to `app_shared_lesson` /
+   `app_shared_quiz` in both handlers, exactly as the `:id` routes do, then build the
+   presentation from the already-sanitised body.
+2. **`attachment_id` is checked on insert but not on update** (checks 33, 34). Four lines
+   to close; proven exploitable in the limited sense described there.
+3. **The service-role key crosses an unauthenticated TLS connection** (check 48).
+   `ssl: { rejectUnauthorized: false }` in `scripts/lib/env.mjs:57` and
+   `scripts/db-migrate.mjs:38`. The author has confirmed this is not yet addressed. It is
+   the highest-impact unfixed item, because the credential it exposes is the one that
+   bypasses every control in this document.
+
+After those: no automated alerting (check 43), storage bytes absent from backups
+(check 44), MFA not enforceable in-app (checks 4, 25), and cross-workspace isolation
+asserted by reading rather than by test (check 49).
 
 ## How to re-run this audit
 
@@ -79,14 +107,35 @@ grep -roE 'eyJ[A-Za-z0-9_-]{20,}' dist/client             # expect no output
 git ls-files | grep -E '^\.(env|dev\.vars)$'              # expect no output
 ls -la .env .dev.vars                                     # expect "No such file"
 
-# 6. Re-read the three files that carry the access model, in this order.
+# 6. Re-read the files that carry the access model, in this order.
 #    supabase/migrations/0001_core.sql   (auth helper functions)
-#    supabase/migrations/0006_rls.sql    (every policy, in one file)
+#    supabase/migrations/0006_rls.sql    (the bulk of the policies, in one file)
+#    supabase/migrations/0008_invitation_claim.sql    (the pre-membership exception)
+#    supabase/migrations/0009_shared_content_sanitised.sql  (sanitised sharing; supersedes
+#                                                            two policies in 0006)
 #    worker/auth.ts                      (authenticate, then authorise)
 ```
 
-Results in this working tree at audit time: `npm test` → 10 files, 175 tests passed,
-exit 0. `npm audit --json` → 0 vulnerabilities across 639 resolved packages.
+Two findings in this revision were established by **running** the policies rather than
+reading them, which is worth repeating when a policy changes. The method: point a
+throwaway Vitest config's `include` at a probe file outside the repository, import
+`tests/support/db.ts` and `tests/support/fixtures.ts`, and run the exact SQL a handler
+runs as the relevant user —
+
+```ts
+const rows = await db.asUser(USERS.teacherB,
+  'select id,title,body from lessons where id = $1 and workspace_id = $2',
+  [ws.teacherALessonId, ws.id]);        // 0 rows: the presentation route cannot load it
+const rpc = await db.asUser(USERS.teacherB,
+  'select * from app_shared_lesson($1)', [ws.teacherALessonId]);   // 1 row
+```
+
+That is how the presentation-route regression and the `attachment_id` update gap were
+confirmed rather than inferred. Keep the probe outside `tests/` so it never joins the
+suite.
+
+Results in this working tree at the latest revision: `npm run verify` → exit 0, with
+`npm test` reporting 10 files and 184 tests passed. `npm audit --json` → 0 vulnerabilities across 639 resolved packages.
 `find dist -name '*.map'` → 0 files. All four bundle greps → no matches.
 `git ls-files` → 0 tracked files.
 
@@ -104,7 +153,7 @@ a test or a command in this section demonstrates it.
 | 3 | Hardcoded API keys | PASS |
 | 4 | Weak/missing authentication | PASS |
 | 5 | Missing server-side authorization | PASS |
-| 6 | Cross-user data access | **PARTIAL** |
+| 6 | Cross-user data access | PASS |
 | 7 | Open database permissions | PASS |
 | 8 | Misconfigured Supabase/storage rules | PASS |
 | 9 | Unprotected admin routes | PASS |
@@ -126,7 +175,7 @@ a test or a command in this section demonstrates it.
 | 25 | Weak session management | **PARTIAL** |
 | 26 | Weak/incorrectly validated JWTs | PASS |
 | 27 | Overly permissive CORS | PASS |
-| 28 | Missing rate limits | **PARTIAL** |
+| 28 | Missing rate limits | PASS |
 | 29 | Unprotected staging/test environments | N/A |
 | 30 | Default credentials | PASS |
 | 31 | Webhook signatures not verified | N/A |
@@ -257,98 +306,88 @@ another teacher's rows.
 isolation (`:39-90`), a user in no workspace sees nothing (`:92-98`), suspended blocked
 (`:100-131`), Super Admin boundary (`:133-171`).
 
-**The one route that authorises differently, and a defect in it.**
+**The one route that authorises differently.**
 `POST /api/claim-invitation` (`worker/routes/core.ts`) must run before the caller has any
 membership, so it calls `authenticate()` without `loadMembership()` and delegates the
 authorisation decision to `app_claim_invitation()`
-(`supabase/migrations/0008_invitation_claim.sql`). That delegation is sound: the function
+(`supabase/migrations/0008_invitation_claim.sql`). The delegation is sound: the function
 takes no arguments, derives the user from `auth.uid()` and the address from `auth.users`
 rather than from the caller, matches only an outstanding `invited` row for that exact
 verified address, is idempotent, and is revoked from `public` and `anon` and granted only
-to `authenticated` (lines 84-85). `tests/integration/rls.test.ts:376-431` proves an
-invitee can claim, a second call claims nothing, an outsider with no invitation claims
-nothing and still sees nothing, and an anonymous caller is refused.
+to `authenticated` (`:84-85`).
 
-The defect is in the handler, not the model: it invokes the function through
-`serviceClient(ctx.env)`, whose service-role key carries no `sub` claim, so `auth.uid()`
-is NULL, the function takes its `v_user is null` branch, and the route returns
-`claimed: false` on every call. **This does not weaken the grade** — it fails closed, and
-a NULL uid matches no invitation, so nobody can claim anybody's place. It is an
-availability and correctness defect: the teacher the route exists for stays stuck at
-"No workspace found". It is listed first in `docs/SECURITY.md` §11 because it is the
-cheapest real bug to fix here.
+The earlier defect here — the handler called the function through `serviceClient()`, whose
+service-role key carries no `sub` claim, so `auth.uid()` was NULL and the route returned
+`claimed: false` on every call — **is fixed**. `worker/supabase.ts:210-215` adds
+`preMembershipClient(token, env)`, which sends the user's own verified token with the anon
+key, and the route now uses it. The fix took the safe shape: the function still takes no
+arguments, so identity cannot be supplied by the caller. Had a user-id parameter been
+added instead, this would have become an impersonation endpoint;
+`worker/supabase.ts:199-209` and the comment in the handler both record that reasoning,
+and `preMembershipClient` carries an explicit warning not to reuse it elsewhere, because
+skipping the membership check is the whole point of it and that check is what makes
+suspension effective.
 
-*Why the tests did not catch it:* they call the function as the user (`db.asUser(...)`),
-which sets the JWT claim, so they prove the function and not the route — the same
-"comment and test are more confident than the wiring" pattern check 50 describes.
-
-*Smallest safe fix:* build a client that forwards the authenticated user's own token
-instead of the service-role key. Do **not** add a user-id parameter to the function: its
-entire security rests on identity coming from `auth.uid()`, so a parameter would make it
-an impersonation endpoint.
-
-*How to verify:* an integration test that drives the route with a real user token and
-asserts `claimed: true` for an invited address — or, manually, invite an address that
-already has an account, sign in as it, and confirm the workspace appears.
+**Test.** `tests/integration/rls.test.ts:492-552` — an invitee claims successfully and
+then sees the shared catalogue but still none of a colleague's private work; a second call
+claims nothing; an outsider with no invitation claims nothing and still sees nothing; and
+an anonymous caller is refused.
 
 ---
 
-## 6. Cross-user data access — PARTIAL
+## 6. Cross-user data access — PASS
 
-**Evidence for what works.** Owner-scoped policies for the fourteen teacher-owned tables
-are generated in a loop rather than retyped (`supabase/migrations/0006_rls.sql:139-171`),
-each requiring `owner_id = auth.uid()` on select, insert, update and delete.
-`force row level security` is set on `lessons`, `quizzes`, `class_logs`, `quiz_results`
-and `attachments` (`:55-59`). `profiles` is readable only as `id = auth.uid()` (`:79-80`),
-so a teacher cannot enumerate colleagues. `class_logs`, `quiz_results` and `attachments`
-have **no** share policy at all. A Super Admin cannot read teaching content
-(`tests/integration/rls.test.ts:138-142`). Sharing a lesson exposes the lesson row and
-nothing else (`:207-258`). IDOR by direct id returns zero rows (`:63-68`).
+*Re-graded from PARTIAL on 2026-11-27 after `supabase/migrations/0009_shared_content_sanitised.sql`.*
 
-**The gap.** RLS is row-level, not column-level, and the project now has a test that
-says so in as many words. `quizzes_select_shared`
-(`supabase/migrations/0006_rls.sql:216-226`) grants `SELECT` on the **entire** `quizzes`
-row to every active member once the quiz is shared, and the `body` column holds the
-answer key (`supabase/migrations/0004_content.sql:60-62`).
-`lessons_select_shared` (`:204-214`) does the same for `lessons.body`, which contains the
-two `teacherOnly` sections `assessment` and `teacher_notes`
-(`shared/lesson.ts:167-180`).
+**Evidence — owner isolation.** Owner-scoped policies for the fourteen teacher-owned
+tables are generated in a loop rather than retyped
+(`supabase/migrations/0006_rls.sql:139-171`), each requiring `owner_id = auth.uid()` on
+select, insert, update and delete. `force row level security` is set on `lessons`,
+`quizzes`, `class_logs`, `quiz_results` and `attachments` (`:55-59`). `profiles` is
+readable only as `id = auth.uid()` (`:79-80`), so a teacher cannot enumerate colleagues.
+`class_logs`, `quiz_results` and `attachments` have no share policy at all. A Super Admin
+cannot read teaching content (`tests/integration/rls.test.ts:138-142`). IDOR by direct id
+returns zero rows (`:63-68`).
 
-`tests/integration/rls.test.ts:261-337` — "a shared quiz does not expose its answer key"
-— asserts the exposure directly: a colleague reading the shared row gets
-`body.questions[0].answer` **defined** (`:317-321`). Its own comment states the position
-plainly: *"RLS deliberately allows a colleague to READ a shared quiz row — that is what
-sharing means — and the row contains `body`, which contains the answer key. The protection
-is therefore in the route, not in the policy."*
+**Evidence — the shared-content leak is closed.** The original finding was that
+`lessons_select_shared` and `quizzes_select_shared` granted `SELECT` on the whole row,
+and that `body` carries the answer key and the `assessment`/`teacher_notes` sections — so
+a teacher could read a colleague's answer key straight from PostgREST, bypassing the
+Worker's `owner_id` filter. Migration 0009 fixes this **at the database layer**, which is
+the only layer that is actually a boundary:
 
-**Why that position does not hold.** The route is not a boundary the attacker has to go
-through. `/api/config` hands the browser the Supabase URL and the anon key, and the
-teacher holds their own JWT, so PostgREST is directly reachable — the same request the
-test performs as `db.asUser(USERS.teacherB, 'select body from quizzes …')` is one `fetch`
-from any signed-in teacher's console. Putting the control in
-`worker/routes/quizzes.ts`'s `owner_id` filter protects only callers who choose to use
-the Worker. The test is therefore better read as a precise record of a live exposure than
-as a safety argument, and the grade stays PARTIAL on that basis.
+- Both share policies are dropped outright (`0009:29-30`). A colleague can no longer
+  read the raw row at all.
+- Shared content is exposed through two `security definer` functions with pinned
+  `search_path`: `app_shared_lesson(uuid)` (`0009:38-71`) strips `assessment` and
+  `teacher_notes` from `body.sections` and drops `assumptions`; `app_shared_quiz(uuid)`
+  (`0009:78-116`) removes the `answer` object from every question while preserving order
+  via `jsonb_agg(... order by ordinality)`. Both require
+  `app_is_active_member(workspace_id)` and an actual `resource_shares` join, so
+  suspension and unsharing both take effect immediately.
+- Both are revoked from `public` and `anon` and granted only to `authenticated`
+  (`0009:118-121`).
+- Because the redaction happens inside the database, a direct PostgREST call gets the
+  same payload the API returns. The migration header (`0009:11-18`) states this reasoning
+  and notes why column privileges could not express it: they are per-role, not per-row,
+  so revoking `SELECT (body)` would also stop the owner editing.
+- The routes fall back to those functions for a non-owner:
+  `worker/routes/lessons.ts:112` and `worker/routes/quizzes.ts:96`.
 
-**Realistic failure mode.** A teacher opens a colleague's shared quiz in the library and
-reads the full answer key — and their private teacher notes on a shared lesson — with a
-single direct PostgREST request, which the colleague has no way to detect.
+**Test.** `tests/integration/rls.test.ts:272-412`, "sharing does not expose answers or
+teacher notes", asserts all of it: a colleague cannot read the shared quiz row or the
+shared lesson row at all; the sanitised quiz keeps prompts and choices but
+`'answer' in question` is `false`; the sanitised lesson keeps `explanation` and
+`practice` but `'assessment' in sections` and `'teacher_notes' in sections` are both
+`false`; and — the strongest form — `JSON.stringify(shared)` does not contain the literal
+answer text or the teacher-note text. A non-member, a suspended teacher and an unshared
+lesson each get nothing.
 
-**Smallest safe fix.** Column-level, so that the policy and not the route is the
-boundary: `revoke select (body) on quizzes from authenticated;` and serve the body through
-a `security barrier` view or an RPC that returns the answer key only when
-`owner_id = auth.uid()` and the stripped presentation body otherwise. Apply the same
-treatment to `lessons.body`, or move `assessment` and `teacher_notes` into a separate
-owner-only table. If the schema change must wait, narrow `quizzes_select_shared` and
-`lessons_select_shared` to `owner_id = auth.uid()` and let the Worker serve shared content
-through the presentation routes only — the library becomes Worker-mediated, which is what
-the current comment already assumes.
-
-**How to verify.** The assertion already exists and currently passes *because* the key is
-exposed. Invert it: change `tests/integration/rls.test.ts:321` to
-`expect(row!.body.questions[0]?.answer).toBeUndefined()`, and add the lesson equivalent —
-`db.asUser(USERS.teacherB, "select body -> 'sections' -> 'teacher_notes' from lessons")`
-returns nothing. Both fail today and pass once the fix is in.
+**Residual, stated for completeness.** The redaction list in `app_shared_lesson` duplicates
+`SECTION_SPECS[kind].teacherOnly` in `shared/lesson.ts:167-180` rather than deriving from
+it, so adding a third teacher-only section means editing two places. The migration says so
+at `0009:34-37` and the test pins the current behaviour, which is the right mitigation
+available in SQL, but it remains a coupling a future change can break.
 
 ---
 
@@ -363,6 +402,11 @@ with a user token are revoked from `anon` and `authenticated` outright:
 `rate_limits`, `ai_requests`, `reminder_runs` (`supabase/migrations/0006_rls.sql:61-64`).
 `force row level security` on the five most sensitive tables (`:55-59`) means a future
 migration running as table owner cannot quietly bypass the model.
+
+Migration `0009_shared_content_sanitised.sql` tightens this further: it drops the two
+share policies that exposed whole rows and replaces them with `security definer`
+functions, so the privilege a colleague holds on `lessons` and `quizzes` is now
+*execute on a redacting function* rather than *select on a row* (check 6).
 
 **Test.** `tests/integration/rls.test.ts:31-37` — an anonymous session is denied on
 `lessons`, `quizzes`, `class_logs`, `subjects` and `memberships`. `:326-330` — the
@@ -452,10 +496,15 @@ the database URL before echoing the target. `worker/env.ts:91-106` reports probl
 variable name. `log.exception()` discards the message and stack and keeps only the
 error's constructor name (`worker/log.ts:107-113`).
 
-**Scope limit.** There is no CI pipeline in this repository, so there are no
-build logs on a shared system to inspect — see check 29. The controls above are what
-make a future pipeline safe; the grade reflects the code, not a pipeline that does not
-exist.
+**CI now exists, and it is clean by construction.** `.github/workflows/ci.yml` runs on
+every push to `main`, every pull request and manual dispatch. It declares
+`permissions: contents: read` (`:17-18`), consumes **no secrets at all** — the comment at
+`:44-46` notes the integration tests boot Postgres in WebAssembly so "no database service
+container is needed and no secret is required" — and therefore has nothing to leak into a
+log. It additionally greps the built bundle for `service_role`,
+`SUPABASE_SERVICE_ROLE_KEY` and `VAPID_PRIVATE_KEY` and fails on a match (`:67-74`), and
+fails if any `.map` file was published (`:77-84`). Build logs are public on a public
+repository, so a workflow that holds no secret is the strongest form of this control.
 
 ---
 
@@ -481,25 +530,34 @@ An unhandled exception becomes `internal_error` with no detail
 
 ## 13. Secrets in Git history — PASS
 
-**Evidence.** **The repository has no commits yet.** `git log` returns
-*"your current branch 'main' does not have any commits yet"*, and `git ls-files` returns
-0 tracked files — every path is currently untracked. There is therefore no history in
-which a secret could be embedded.
+*Re-verified on 2026-11-27: the repository now has history, where at the time of the
+original audit it had none.*
 
-Nothing that would need scrubbing is present to be staged: `.env` and `.dev.vars` do not
-exist in the working tree, and `.gitignore:9-35` excludes `.env`, `.env.*`, `.dev.vars`,
-`.dev.vars.*`, `*.pem`, `*.key`, `*.keystore`, `*.jks`, `android.keystore`,
-`public/.well-known/assetlinks.json`, `assetlinks.json`, the Bubblewrap/TWA packaging
-output, `backups/`, `*.dump` and `*.sql.gz` — with `.env.example`, `.dev.vars.example`
-and `public/.well-known/assetlinks.example.json` negated back in. The two example files
-contain placeholders only.
+**Evidence.** There are now two commits (`dc70828` "Build LessonWell…" and `f324d41`
+"Fix security and correctness defects found in review") and 153 tracked files. The history
+was scanned rather than assumed:
 
-**Note for the first commit.** This grade is a statement about an empty history, not a
-guarantee about a future one. Before the first push, run `git status --short` and confirm
-no `.env`, `.dev.vars`, `backups/` or key file appears, and keep the pre-commit habit of
-`git ls-files | grep -E '\.(env|dev\.vars|pem|key)$'` returning nothing.
+- `git ls-files` filtered for `.env`, `.dev.vars`, `*.pem`, `*.key`, `*.keystore`,
+  `*.jks`, `assetlinks.json`, `backups/`, `*.dump` and `*.sql.gz` returns **only**
+  `.env.example` and `.dev.vars.example` — both placeholder templates whose opening lines
+  say what they are. `public/.well-known/assetlinks.example.json` is the third tracked
+  example file.
+- `git grep` across **every** reachable commit (`git rev-list --all`) for
+  `eyJhbGciOi…` JWT literals, `AIza…` Google key shapes, `sk-…` prefixes and
+  `SERVICE_ROLE_KEY=` assignments returns no secret material. The only `service_role`
+  matches are the Postgres **role name** in `GRANT` statements
+  (`supabase/migrations/0005_operations.sql:374-378`, `supabase/seed/*.sql`), a prose
+  warning in `scripts/bootstrap-super-admin.mjs:31`, the test harness comment in
+  `tests/support/db.ts:17`, and the CI step that greps the bundle for that very string
+  (`.github/workflows/ci.yml:70`).
+- `.env` and `.dev.vars` do not exist in the working tree, and `.gitignore:9-35` excludes
+  them along with key material, backups and the TWA packaging output, with the three
+  `.example` files negated back in.
 
----
+**Standing control.** CI greps the built bundle for `service_role`,
+`SUPABASE_SERVICE_ROLE_KEY` and `VAPID_PRIVATE_KEY` on every push and pull request and
+fails the run on a match (`.github/workflows/ci.yml:67-74`). That catches a secret
+reaching the client, which is the most likely way one would enter history here.
 
 ## 14. Secrets in frontend JavaScript — PASS
 
@@ -519,6 +577,10 @@ runtime from `/api/config`, not at build time — `src/lib/auth.ts:40-55`).
 
 No file under `src/` references `SUPABASE_SERVICE_ROLE_KEY`, `GEMINI_API_KEY` or
 `VAPID_PRIVATE_KEY`.
+
+**Standing control.** This is no longer a one-off check: CI greps `dist/client` for
+`service_role`, `SUPABASE_SERVICE_ROLE_KEY` and `VAPID_PRIVATE_KEY` after every build and
+fails the run on a match (`.github/workflows/ci.yml:67-74`).
 
 ---
 
@@ -896,52 +958,57 @@ and the AI provider origin is deliberately **absent**, since the browser never c
 
 ---
 
-## 28. Missing rate limits — PARTIAL
+## 28. Missing rate limits — PASS
 
-**Evidence for what works.** Five named buckets exist with real numbers
-(`RATE_LIMITS`, `worker/ratelimit.ts:24-35`): `api` 240/60s, `write` 90/60s, `admin`
-30/60s, `ai` 10/60s, `upload` 12/300s. They are applied at the right points:
-an IP-keyed `api` limit **before** any token work, so JWT verification cannot be used as
-a cost amplifier (`worker/index.ts:129`); a user-keyed limit chosen by method and path
-immediately after authentication (`:132-137`, `limitFor` at `:54-57`); and explicit
+*Re-graded from PARTIAL on 2026-11-27 after the fail-closed fix in `worker/ratelimit.ts`.*
+
+**Evidence.** Five named buckets with real numbers (`RATE_LIMITS`,
+`worker/ratelimit.ts:24-35`): `api` 240/60s, `write` 90/60s, `admin` 30/60s, `ai` 10/60s,
+`upload` 12/300s. They are applied at the right points: an IP-keyed `api` limit **before**
+any token work, so JWT verification cannot be used as a cost amplifier by an
+unauthenticated flood (`worker/index.ts:129`); a user-keyed limit chosen by method and
+path immediately after authentication (`:132-137`, `limitFor` at `:54-57`); and explicit
 in-handler limits for `ai` (`worker/routes/ai.ts:180`, `:311`, `:404`), `upload`
-(`worker/routes/resources.ts:220`, `worker/routes/imports.ts:232`) and `admin`
-(`worker/routes/admin.ts:63`, `:185`, `:271`).
+(`worker/routes/resources.ts:220`, `worker/routes/imports.ts:232`), `admin`
+(`worker/routes/admin.ts:63`, `:185`, `:271`) and the invitation claim
+(`worker/routes/core.ts`, keyed `claim:<userId>`).
 
 The counter is atomic: `app_rate_limit_hit` increments and reads in one
-`INSERT … ON CONFLICT DO UPDATE … RETURNING` (`supabase/migrations/0005_operations.sql:155-181`),
-so two concurrent callers cannot both see the same pre-increment count. The IP comes from
-`CF-Connecting-IP`, which a client cannot forge; `X-Forwarded-For` is deliberately not
-consulted (`worker/ratelimit.ts:8-11`, `:39-41`). Refusals return `429` with
-`Retry-After: 60` (`worker/http.ts:28`). AI quota is a separate, lock-serialised control
-(check 40).
+`INSERT … ON CONFLICT DO UPDATE … RETURNING`
+(`supabase/migrations/0005_operations.sql:155-181`), so two concurrent callers cannot both
+see the same pre-increment count. The IP comes from `CF-Connecting-IP`, which a client
+cannot forge; `X-Forwarded-For` is deliberately not consulted
+(`worker/ratelimit.ts:39-41`). Refusals return `429` with `Retry-After: 60`
+(`worker/http.ts:28`).
+
+**Misconfiguration now fails closed.** The original finding was that `enforceRateLimit`
+caught every error — including the `feature_not_configured` thrown by `serviceClient()`
+when `SUPABASE_SERVICE_ROLE_KEY` was absent — and allowed the request, so a deployment
+missing that one secret ran with no rate limiting anywhere. The presence check now happens
+**before** the `try`, logs at `error` level and throws
+(`worker/ratelimit.ts:71-77`). A genuine network or timeout failure still fails open, and
+the comment at `:43-59` sets out both cases and why they are treated differently.
+
+The two failure modes are now distinguishable in the logs, which is what makes check 43's
+alerting actionable: misconfiguration emits `error` with
+`note: 'service role key missing; refusing to run without rate limiting'`, while a
+transient outage emits the `limiter unavailable, allowing` exception line (`:88`).
+
+Operationally this fails closed without locking an operator out of diagnosis: the
+dispatcher matches the public router at `worker/index.ts:97-99`, **before** the
+`capabilities.database` check (`:123`) and the first `enforceRateLimit` call (`:129`), so
+`/api/health` and `/api/config` keep answering and still report which capabilities are
+missing.
 
 **Test.** `tests/integration/quota.test.ts:275-301` — the limiter allows up to the limit
 and refuses beyond it, and separate buckets stay independent.
 
-**The gap.** `enforceRateLimit()` **fails open**. Its `try` block constructs
-`serviceClient(env)` and calls the RPC; the `catch` logs and `return`s, allowing the
-request (`worker/ratelimit.ts:57-68`). `serviceClient()` throws
-`feature_not_configured` when `SUPABASE_SERVICE_ROLE_KEY` is absent
-(`worker/supabase.ts:204-206`), and that throw is caught here too — so a deployment that
-simply forgot to set that one secret has **no rate limiting at all**, including the
-pre-authentication IP limit, while otherwise appearing to work. Nothing alerts; the only
-signal is one `warn` line.
-
-**Realistic failure mode.** A missing service-role key or a brief Postgres outage silently
-removes every limit, and an unauthenticated flood then drives JWKS fetches and signature
-verification at full rate until someone reads the logs.
-
-**Smallest safe fix.** Separate "cannot configure" from "cannot reach". In
-`worker/ratelimit.ts`, check for the service-role key before the `try` and throw
-`feature_not_configured` if it is absent — a misconfiguration should fail closed. Keep
-fail-open only for a genuine network or timeout error, and raise its log level to `error`
-so check 43's alerting has something unambiguous to fire on.
-
-**How to verify.** Add a unit test that calls `enforceRateLimit` with an `Env` lacking
-`SUPABASE_SERVICE_ROLE_KEY` and asserts it throws rather than returning. Then, against a
-local `wrangler dev` with the key unset, confirm `/api/health` still answers while an
-authenticated route returns `feature_not_configured` instead of succeeding unlimited.
+**Not covered by a test:** the fail-closed branch itself. A search of `tests/` for
+`enforceRateLimit` and `feature_not_configured` returns nothing, so the new behaviour is
+evidenced by code and comment only. It is three lines and reads unambiguously, which is
+why this is graded PASS rather than PARTIAL — but a unit test calling `enforceRateLimit`
+with an `Env` lacking the key and asserting it throws would cost almost nothing and is
+worth adding.
 
 ---
 
@@ -949,14 +1016,18 @@ authenticated route returns `feature_not_configured` instead of succeeding unlim
 
 **Why.** **There is no deployed staging environment yet.** `wrangler.jsonc` declares a
 single Worker named `lessonwell` with no `env.*` blocks, so there is no second deployment,
-no preview alias and no staging hostname in existence to be left unprotected. There is
-also no CI pipeline in the repository, so no ephemeral preview environments are created.
+no preview alias and no staging hostname in existence to be left unprotected. The CI
+pipeline that now exists creates no ephemeral preview environments and deploys nothing.
 
 What exists instead, and is accounted for: the Vite dev server with an `/api` proxy to
 `wrangler dev` (`vite.config.ts:56-63`), which runs on `localhost` only and is not part
-of the built output; and the test database, which is PGlite — Postgres compiled to
+of the built output; the test database, which is PGlite — Postgres compiled to
 WebAssembly, created fresh in-process per test run and never listening on a socket
-(`tests/support/db.ts:149`). Neither is reachable from the network.
+(`tests/support/db.ts:149`); and, since 2026-11-27, a CI pipeline
+(`.github/workflows/ci.yml`). None of the three is a deployed environment: CI holds no
+secrets and no credentials (`:44-46`), has `contents: read` only (`:17-18`), and deploys
+nothing — `wrangler deploy` is reached only through `npm run deploy` from an operator's
+machine. So there is still no network-reachable non-production instance to protect.
 
 **When this stops being N/A.** The moment a staging Worker is deployed, it needs the same
 treatment as production — its own Supabase project (never the production one), its own
@@ -1036,104 +1107,116 @@ under concurrency is documented under check 40.
 
 ## 33. IDOR/BOLA — PARTIAL
 
-**Evidence for what works.** Object-level authorisation is enforced in the database, not
-by the Worker's lookups. Every owner-scoped table carries
+*The reported defect is fixed and tested. One narrower instance of the same class
+remains, newly found while verifying the fix.*
+
+**Evidence.** Object-level authorisation is enforced in the database, not by the Worker's
+lookups. Every owner-scoped table carries
 `using (app_is_active_member(workspace_id) and owner_id = auth.uid())` on select, update
-and delete (`supabase/migrations/0006_rls.sql:149-168`), so naming another teacher's row
+and delete (`supabase/migrations/0006_rls.sql:139-171`), so naming another teacher's row
 id returns nothing rather than returning the row. Worker handlers additionally filter by
-`workspace_id` and usually `owner_id` before acting
-(for example `worker/routes/quizzes.ts:116-122`,
-`worker/routes/resources.ts:295-303`, `worker/routes/imports.ts:285-296`), and route
-parameters must be UUID-shaped before any query runs (`requireUuid`,
-`worker/http.ts:243-249`). `quiz_question_results` is reachable only through a
-`quiz_results` row the caller owns (`supabase/migrations/0006_rls.sql:254-280`).
+`workspace_id` and usually `owner_id` before acting (for example
+`worker/routes/quizzes.ts:76-81`, `worker/routes/resources.ts:295-303`,
+`worker/routes/imports.ts:285-296`), and route parameters must be UUID-shaped before any
+query runs (`requireUuid`, `worker/http.ts:243-249`). `quiz_question_results` is reachable
+only through a `quiz_results` row the caller owns
+(`supabase/migrations/0006_rls.sql:254-280`).
 
-**Test.** `tests/integration/rls.test.ts:63-68` — "teacher B cannot reach teacher A
-content by naming its id directly (IDOR)" returns zero rows. `:51-61` — cross-teacher
-update and delete have no effect. `:70-89` — a teacher cannot create a row owned by
-someone else, nor move their own row into another teacher's ownership.
+**The reported defect is closed.** `resources_insert_own` previously checked only
+`owner_id = auth.uid()` and never that the referenced `lesson_id`/`quiz_id` belonged to
+the caller, so a teacher who learned a colleague's lesson UUID could publish and share it
+workspace-wide. Migration 0009 replaces both the insert and the update policy with
+versions that additionally require ownership of any referenced row
+(`0009:135-188`), and adds the missing `resources_attachment_fk` foreign key
+(`0009:193-195`) so a `file` resource can no longer outlive the object it names.
 
-**The gap.** One object reference is accepted without an ownership check. The generated
-`resources_insert_own` policy requires only
-`app_is_active_member(workspace_id) and owner_id = auth.uid()`
-(`supabase/migrations/0006_rls.sql:154-157`). It does **not** verify that the
-`lesson_id`, `quiz_id` or `attachment_id` named in the new row belongs to the inserter —
-and `resources.attachment_id` has no foreign key at all
-(`supabase/migrations/0004_content.sql:186`). Because `lessons_select_shared` (`:204-214`)
-grants a read on any lesson referenced by a shared resource, with no link between the
-resource's owner and the lesson's owner, a teacher can insert a `resources` row pointing
-at another teacher's lesson, share it, and make that lesson readable workspace-wide. The
-Worker's own publish route does check ownership
-(`worker/routes/resources.ts:130-139`) — but PostgREST is reachable directly with the
-anon key from `/api/config` and the teacher's own JWT, so the Worker check is not the
-boundary.
+**Test.** `tests/integration/rls.test.ts:413-458`, "publishing someone else's work": a
+teacher cannot create a resource pointing at a colleague's lesson, cannot repoint their
+own resource at one, and can still publish their own. Plus the pre-existing
+`:63-68` (IDOR by direct id), `:51-61` (cross-teacher update and delete have no effect)
+and `:70-89` (cannot plant or move ownership).
 
-**Realistic failure mode.** A teacher who learns a colleague's lesson or quiz UUID — from
-a previously shared-then-unshared resource, a screen share, or a copied link — republishes
-it under their own name and exposes it to the whole staff, including the teacher-only
-sections described in check 6.
+**The remaining gap — `attachment_id` is checked on insert but not on update.**
+`resources_insert_own` tests all three referenced ids, including `attachment_id`
+(`0009:156-162`). `resources_update_own` tests only `lesson_id` and `quiz_id`
+(`0009:174-187`) — the `attachment_id` branch is absent. Verified empirically against the
+real policies in PGlite: teacher B creating a `file` resource that points at teacher A's
+attachment is **denied**, but teacher B creating a `link` resource and then
+`UPDATE resources SET kind='file', attachment_id=<A's attachment>` **succeeds**, leaving
+B's resource pointing at A's attachment.
 
-**Smallest safe fix.** Replace the generated `resources` insert and update policies with
-explicit ones that require the referenced row to be owned by the caller, mirroring the
-pattern already used correctly for `resource_shares`
-(`supabase/migrations/0006_rls.sql:190-198`): add
-`and (lesson_id is null or exists (select 1 from lessons l where l.id = lesson_id and l.owner_id = auth.uid()))`
-and the equivalent for `quiz_id` and `attachment_id`, and add a foreign key on
-`attachment_id`.
+**Realistic failure mode.** A teacher repoints their own library entry at a colleague's
+private attachment, disclosing that attachment's UUID to everyone who can see the shared
+resource row, and creating a library entry nobody but the owner can actually open.
 
-**How to verify.** Add to `tests/integration/rls.test.ts`: as teacher B, insert a
-`resources` row with `lesson_id = ws.teacherALessonId` and assert it is denied. Today that
-insert succeeds, and sharing it raises teacher B's visible `lessons` count to 1.
+**Why the impact is limited.** The file itself stays unreachable: `attachments` has no
+share policy, `/api/attachments/:id/url` filters by `owner_id = caller`
+(`worker/routes/resources.ts:295-303`), and the storage policies re-derive the owner from
+the path and compare it with `auth.uid()`
+(`supabase/migrations/0007_storage.sql:53-84`). So this is UUID disclosure plus a broken
+library row, not data access — but it is still a user-controlled id trusted without a
+check, which by the governing rule of this audit cannot be graded PASS.
+
+**Smallest safe fix.** Copy the `attachment_id` block from the insert policy into the
+update policy's `WITH CHECK` — the four lines at `0009:156-162`.
+
+**How to verify.** Add a third case to the "publishing someone else's work" block:
+teacher B inserts a `link` resource, then
+`update resources set kind='file', url=null, attachment_id=$1` with teacher A's
+attachment id, and assert `isPermissionDenied`. It passes today and should not.
 
 ---
 
 ## 34. APIs trusting user-controlled roles/IDs — PARTIAL
 
-**Evidence for what works — roles.** No role or status value is ever read from a request.
+*Roles are PASS-grade and unchanged. The id-trust gap narrowed from lessons and quizzes to
+`attachment_id` on update only.*
+
+**Evidence — roles.** No role or status value is ever read from a request.
 `InviteTeacherSchema` accepts only `email` and `displayName`
 (`shared/api.ts:371-376`), and the handler hard-codes `role: 'teacher'`
 (`worker/routes/admin.ts:85`). `SetMembershipStatusSchema` accepts a status but the
 handler is behind `requireSuperAdmin()`, refuses self-suspension and protects the last
 admin (`worker/routes/admin.ts:204-219`). There is no role-change endpoint at all. The
-database makes role escalation structurally impossible: `memberships` has no write policy
-for any user token (`supabase/migrations/0006_rls.sql:86-98`), and the authoritative role
-for a request comes from `loadMembership()` reading that table, not from the token or the
-body (`worker/auth.ts:302`, `worker/index.ts:131`).
+database makes escalation structurally impossible: `memberships` has no write policy for
+any user token (`supabase/migrations/0006_rls.sql:86-98`), and the authoritative role
+comes from `loadMembership()` reading that table, not from the token or the body
+(`worker/auth.ts:302`, `worker/index.ts:131`).
 
-**Evidence for what works — ownership ids.** Ownership-bearing fields are absent from
-every write schema, and `shared/api.ts:10-13` states the rule: the server derives
-`workspace_id` and `owner_id` from the authenticated session. Each insert supplies them
-from the principal (for example `worker/routes/quizzes.ts:136-138`,
-`worker/routes/resources.ts:99-100`). RLS pins them again with `WITH CHECK`
-(`supabase/migrations/0006_rls.sql`, invariant 2), including on `subjects`, where
-`visibility = 'private'` is forced so a `"visibility": "shared"` body cannot create a
-catalogue entry (`:112-117`).
+`app_claim_invitation()` is worth naming here because it is the one function that turns an
+unprivileged caller into a member: it takes **no arguments**, derives the user from
+`auth.uid()` and the address from `auth.users`, and so cannot be steered by a
+caller-supplied id (`supabase/migrations/0008_invitation_claim.sql:28-45`). The handler now
+forwards the user's own token via `preMembershipClient`
+(`worker/supabase.ts:210-215`) rather than the service-role key, which is what makes
+`auth.uid()` meaningful — see check 5.
+
+**Evidence — ownership ids.** Ownership-bearing fields are absent from every write schema,
+and `shared/api.ts:10-13` states the rule: the server derives `workspace_id` and
+`owner_id` from the authenticated session. Each insert supplies them from the principal
+(for example `worker/routes/quizzes.ts:148-166`, `worker/routes/resources.ts:97-108`). RLS
+pins them again with `WITH CHECK` (`supabase/migrations/0006_rls.sql`, invariant 2),
+including on `subjects`, where `visibility = 'private'` is forced so a
+`"visibility": "shared"` body cannot create a catalogue entry (`:112-117`). Since
+migration 0009, referenced `lesson_id` and `quiz_id` must also be the caller's own on both
+insert and update (`0009:135-188`).
 
 **Test.** `tests/integration/rls.test.ts:154-170` (no self-promotion), `:70-89` (cannot
-plant or move ownership), `:173-190` (cannot forge a shared catalogue subject).
+plant or move ownership), `:173-190` (cannot forge a shared catalogue subject),
+`:413-458` (cannot publish a colleague's lesson or repoint a resource at one),
+`:492-552` (the invitation claim cannot be used to join a workspace nobody invited you
+to).
 
-**The gap.** Role handling is PASS-grade; one class of user-controlled **id** is not
-re-checked. The `lesson_id`, `quiz_id` and `attachment_id` a client supplies when creating
-a `resources` row are trusted by RLS without an ownership test — the same defect analysed
-under check 33, and it belongs to this check too because it is precisely an API trusting a
-user-controlled identifier. A second, benign instance: `/api/resources/:id/share` parses
-`ShareResourceSchema.partial().strict()` and then discards the result
-(`worker/routes/resources.ts:163`), so the `resourceType` and `shareWith` a client sends
-are validated but ignored and the server uses the path id — correct behaviour, but the
-dead parse invites a future change that starts trusting those fields.
-
-**Realistic failure mode.** As check 33: a supplied `lesson_id` is accepted at face value
-and becomes a workspace-wide read grant for a row the caller never owned.
-
-**Smallest safe fix.** Apply the check-33 fix (ownership predicates in the `resources`
-write policies). Separately, either use the parsed `ShareResourceSchema` result in the
-share handler or replace it with a bare body-shape check, so no schema is parsed and
-thrown away.
-
-**How to verify.** The check-33 test. Additionally, assert that
-`POST /api/resources/:id/share` with `{"resourceType":"file","shareWith":"workspace"}` on
-a lesson resource still shares the lesson named by the path and not something derived from
-the body.
+**The remaining gap.** One user-controlled id is still trusted without a check:
+`attachment_id` on `UPDATE resources`, because `resources_update_own` omits the
+`attachment_id` branch that `resources_insert_own` has. This is the same finding as
+check 33 — see there for the empirical verification, the limited impact, the four-line
+fix and how to verify it. A second, benign instance remains:
+`/api/resources/:id/share` parses `ShareResourceSchema.partial().strict()` and discards
+the result (`worker/routes/resources.ts:163`), so the `resourceType` and `shareWith` a
+client sends are validated and then ignored while the server uses the path id — correct
+today, but a parsed-and-discarded schema invites a future change that starts trusting
+those fields.
 
 ---
 
@@ -1180,6 +1263,12 @@ Verified in this working tree: `find dist -name '*.map'` returns **0 files**, an
 icons, two hashed JS bundles and one hashed CSS bundle — no map, no `.ts` source, no
 `.env`, no README.
 
+CI now enforces this on every push and pull request: the workflow fails if
+`find dist/client -name '*.map'` matches anything (`.github/workflows/ci.yml:77-84`), with
+the reason in the step's own comment — "Source maps would expose the full source of a
+private school workspace." A separate step asserts the service worker's precache manifest
+contains the app shell (`:57-63`).
+
 The precache manifest is bounded so the build fails rather than silently shipping an
 unbounded cache (`maximumFileSizeToCacheInBytes: 3 * 1024 * 1024`,
 `vite.config.ts:27`), and glob patterns are restricted to
@@ -1208,6 +1297,10 @@ advisories, and the packages depending on them had not moved their own ranges fo
 The override forces one fixed version across the whole tree rather than waiting for each
 dependent to release.
 
+`npm audit --audit-level=moderate` now runs as its own CI job on every push and pull
+request (`.github/workflows/ci.yml:86-99`), so a moderate advisory or worse fails the
+build rather than waiting to be noticed.
+
 The production dependency surface is deliberately tiny — five entries:
 `@supabase/supabase-js`, `fflate`, `react`/`react-dom`, `zod`. Four libraries that would
 normally appear are written instead, each with the reasoning recorded in the file that
@@ -1232,28 +1325,36 @@ known-good versions. `npm audit` is clean. Nothing in the repository runs an ins
 script of its own, and no dependency is pulled from a git URL, a tarball URL or a private
 registry — every entry in `package.json` is a plain semver range.
 
-**The gap.** No control detects a *compromised* release of a package that is otherwise
-legitimate. Specifically: every dependency range is a caret range, so `npm install`
-resolves forward to new minor and patch versions; there is no `npm ci` in any documented
-workflow and no CI to run it, so the committed lockfile is not actually enforced at
-install time; there is no provenance or signature verification
-(`npm audit signatures`); no minimum-release-age or quarantine policy; and no
-`ignore-scripts` setting, so a malicious `postinstall` in any of the 639 packages would
-execute on a developer machine with that developer's privileges.
+**Two of the three original gaps are now closed.** `.github/workflows/ci.yml` uses
+`npm ci` in both jobs (`:36`, `:96`), so the committed lockfile — and its registry
+integrity hashes — is authoritative at install time rather than advisory, with the comment
+at `:34` stating exactly that. The second job runs
+`npm audit --audit-level=moderate` (`:99`), so a moderate advisory or worse now fails the
+build instead of waiting for someone to run it by hand.
+
+**The gap that remains.** Nothing detects a compromised release of a package that is
+otherwise legitimate. There is still no provenance or signature verification
+(`npm audit signatures` is not in the workflow), no minimum-release-age or quarantine
+policy, and no `ignore-scripts` setting — so a malicious `postinstall` in any of the 639
+packages would execute both in CI and on a developer machine, and on the developer machine
+that is the one holding `DATABASE_URL` and the service-role key. The workflow's own
+actions are pinned by major tag (`actions/checkout@v5`, `actions/setup-node@v5`,
+`:27`, `:29`) rather than by commit SHA, so a compromised tag would execute in CI as
+well.
 
 **Realistic failure mode.** A maintainer account on one of the 625 development
 dependencies is compromised, a patch release ships a `postinstall` script, and the next
-`npm install` on the machine that holds `DATABASE_URL` and the service-role key exfiltrates
-them.
+`npm install` on the machine that holds `DATABASE_URL` and the service-role key
+exfiltrates them — `npm ci` in CI does not help there, because the exposure is on the
+developer's machine.
 
-**Smallest safe fix.** Three one-line changes, in order of value: add
-`ignore-scripts=true` to an `.npmrc` (and run any genuinely needed build script
-explicitly); use `npm ci` rather than `npm install` in every documented workflow so the
-lockfile is authoritative; and add `npm audit signatures` beside `npm audit` in the verify
-gate.
+**Smallest safe fix.** Two remaining one-line changes: add `ignore-scripts=true` to an
+`.npmrc` (and run any genuinely needed build script explicitly), and add
+`npm audit signatures` beside the existing `npm audit` step. Pinning the two GitHub
+Actions to commit SHAs is a third, cheap step.
 
-**How to verify.** `npm ci` succeeds from a clean checkout with no lockfile changes;
-`npm audit signatures` reports verified provenance for the registry-backed packages;
+**How to verify.** CI already proves the first part on every run. For the rest:
+`npm audit signatures` reports verified provenance for the registry-backed packages, and
 `git diff --stat package-lock.json` is empty after an install.
 
 ---
@@ -1342,7 +1443,10 @@ membership writes (`worker/routes/admin.ts:67`, `:146`, `:190`), audit writes
 (`worker/audit.ts:82`), rate-limit counters (`worker/ratelimit.ts:59`), AI quota
 (`worker/ai/service.ts:98`, `:249`), the cron sweep (`worker/scheduled.ts:60`, `:71`) and
 Storage URL signing (`worker/routes/resources.ts:263`, `:311`, `:350`) and the invitation
-claim (`worker/routes/core.ts`). Notably, the admin
+claim (`worker/routes/core.ts`). A third client, `preMembershipClient`
+(`worker/supabase.ts:210-215`), sends the user's own token with the anon key for the one
+pre-membership path; it holds no elevated privilege and its comment forbids reuse
+elsewhere. Notably, the admin
 **read** endpoints use `userClient()` even though they could use the service role, because
 the `memberships_select_admin` policy already scopes them correctly
 (`worker/routes/admin.ts:46-48`, `:258`, `:323`, `:337`).
@@ -1507,9 +1611,9 @@ bytes — so a restore from a backup alone yields a database referencing attachm
 no longer exist. The byte-copying procedure exists but is manual, depends on `jq`, and is
 labelled "Owner-run, unverified" in `docs/BACKUP_RESTORE.md` §2.3, which also warns that
 `storage-manifest.json` may record only top-level prefixes rather than every object and
-tells the reader to use `attachments.json` instead. Second, nothing is automated: there is
-no cron and no CI job, so both the backup and the rehearsal happen only when a person
-remembers, and `tests/integration/backup.test.ts:11-12` states its own limits — no live
+tells the reader to use `attachments.json` instead. Second, nothing is automated: no cron and no scheduled
+workflow runs a backup — CI only builds and tests — so both the backup and the rehearsal
+happen only when a person remembers, and `tests/integration/backup.test.ts:11-12` states its own limits — no live
 Supabase connection, no storage bytes. Third, backups are written unencrypted to
 `backups/` (git-ignored) and the encryption in §3 is a separate manual command nothing
 enforces. The required rehearsal also needs a second Supabase project, and there is none
@@ -1725,37 +1829,55 @@ build, and `npm run deploy` runs it first so a deploy cannot skip it
 escalates the mistakes that matter here — `no-floating-promises` and
 `no-misused-promises` as errors, with the reason stated in a comment
 (`eslint.config.js:34-37`). Most importantly, the security-critical claims are tested
-rather than asserted: 175 tests passed at the time of this audit, including
+rather than asserted: 184 tests passed at the latest revision, including
 access-control and quota tests executed
 against **real Postgres** via PGlite rather than a mock — `tests/support/db.ts:1-22`
 explains precisely why a hand-written fake of RLS "would only ever confirm its own
 author's assumptions".
 
-**The gap.** The verification is real but unenforced and unrecorded. There is no CI
-pipeline, so `npm run verify` runs on a developer's machine by choice. The repository has
-**no commits** (check 13), so there is no diff history, no review record and no evidence
-that any human read any particular file. There is no recorded security review and no
-threat model document. And the audit above found three defects of exactly the kind
-generated code produces — plausible-looking controls with a missing predicate: a comment
-in `worker/routes/quizzes.ts:109-111` that confidently claims a shared quiz's answer key is
-not readable when RLS makes it readable (check 6); a missing ownership check on a
-published resource id (check 33); and a fail-open `catch` that swallows a configuration
-error as though it were a network blip (check 28). In each case the prose was more
-confident than the code.
+**The gate is now enforced, and the loop closed once.** `.github/workflows/ci.yml` runs
+lint, typecheck, tests and build on every push and pull request, plus independent
+artefact checks for the app shell, bundle secrets and source maps, and a second job
+running `npm audit --audit-level=moderate`. The repository now has history (two commits),
+so changes are reviewable. More tellingly, the three defects this audit found were all
+fixed at the layer the ADRs name as the boundary rather than patched at the API: migration
+`0009_shared_content_sanitised.sql` removes the leaking policies instead of filtering in
+the handler, and its header argues explicitly that a route-level fix "inverted" ADR-002.
+That is the behaviour this check is looking for.
+
+**The gap that remains.** The audit found four real defects of exactly the kind generated
+code produces — plausible-looking controls with a missing predicate, and prose more
+confident than the code:
+
+- a comment claiming a shared quiz's answer key was unreadable when RLS made it readable
+  (check 6);
+- a missing ownership check on a published resource id (check 33);
+- a fail-open `catch` that swallowed a configuration error as though it were a network
+  blip (check 28);
+- a route calling an `auth.uid()`-keyed function with the service-role key, so it could
+  never succeed (check 5).
+
+Three more remain open after the fixes, and two were found *while verifying them*: the
+`attachment_id` branch missing from the new update policy (check 33), and the
+presentation routes still querying raw rows that migration 0009 made unreadable to a
+colleague (check 6's residual, recorded in `docs/SECURITY.md` §11). That is the signature
+of the risk: each fix was correct in itself, and each left an adjacent path unexamined.
+There is still no recorded human security review, no threat model document, and no
+evidence in the tree of branch protection requiring CI to pass.
 
 **Realistic failure mode.** A reader trusts a file-header comment that states a guarantee
-the code does not implement, and ships on that basis — which is how checks 6 and 33 would
-have reached production.
+the code does not implement, and ships on that basis — which is how checks 6 and 33 nearly
+did reach production, and how the two residuals found during verification still could.
 
-**Smallest safe fix.** Make the existing gate binding rather than voluntary: commit the
-work, protect the default branch, and add a CI workflow that runs
-`npm ci && npm run verify && npm audit`. Then adopt one review rule aimed at this specific
+**Smallest safe fix.** The CI half is done. What is left is procedural: turn on branch
+protection so CI must pass before merge, and adopt one review rule aimed at this specific
 failure — **every comment that states a security guarantee must name the test that proves
-it** — and apply it first to the three comments listed above.
+it**. Applying that rule mechanically would have caught all four defects above, because in
+each case the comment asserted a property no test covered.
 
-**How to verify.** A pull request with a deliberately failing test cannot merge. Each
-security-claiming comment in `worker/`, `shared/` and `supabase/migrations/` cites a test
-file and line, and that test exists.
+**How to verify.** A pull request with a deliberately failing test cannot merge (needs
+branch protection; CI already fails the run). Each security-claiming comment in `worker/`,
+`shared/` and `supabase/migrations/` cites a test file, and that test exists.
 
 ---
 

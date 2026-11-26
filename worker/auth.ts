@@ -161,10 +161,24 @@ async function verifySignature(
   }
 
   if (alg === 'HS256') {
-    // Legacy symmetric project secret. Supported so a project that has not migrated
-    // to asymmetric signing keys still works, but it is not the preferred path.
-    const secret = env.SUPABASE_ANON_KEY;
-    if (!secret) throw new ApiError('unauthenticated', { detail: 'no hs256 secret' });
+    /*
+     * Legacy symmetric signing.
+     *
+     * Supabase signs an HS256 token with the project's JWT SECRET, which is a
+     * distinct value from the anon key — an earlier version of this code
+     * verified against the anon key, which could never succeed.
+     *
+     * It is opt-in: without SUPABASE_JWT_SECRET configured, an HS256 token is
+     * refused outright rather than silently accepted or silently failing.
+     * Projects created today publish an asymmetric JWKS and never take this
+     * path; it exists only for a project that has not migrated.
+     */
+    const secret = env.SUPABASE_JWT_SECRET;
+    if (!secret) {
+      throw new ApiError('unauthenticated', {
+        detail: 'hs256 token received but SUPABASE_JWT_SECRET is not configured',
+      });
+    }
     const key = await crypto.subtle.importKey(
       'raw',
       new TextEncoder().encode(secret),

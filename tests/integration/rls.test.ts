@@ -396,6 +396,48 @@ describe('sharing does not expose answers or teacher notes', () => {
     expect(rows).toHaveLength(0);
   });
 
+  it('a colleague can still PROJECT a shared lesson, via the sanitised function', async () => {
+    /*
+     * Regression guard. Removing the share policies made the raw row
+     * owner-only, which silently broke Class Mode for shared content: the
+     * presentation route selected the raw row and got nothing. It fails
+     * closed, so it was lost functionality rather than exposure — and nothing
+     * caught it, because no test covered that route's data access.
+     *
+     * This asserts both halves: the raw query a colleague would make returns
+     * nothing, and the path the route now takes returns the lesson.
+     */
+    const raw = await db.asUser(
+      USERS.teacherB,
+      'select id, title, body from lessons where id = $1 and workspace_id = $2',
+      [sharedLessonId, ws.id],
+    );
+    expect(raw).toHaveLength(0);
+
+    const [viaFunction] = await db.asUser<{ title: string }>(
+      USERS.teacherB,
+      'select title from app_shared_lesson($1)',
+      [sharedLessonId],
+    );
+    expect(viaFunction?.title).toBe('Multiplication as repeated addition');
+  });
+
+  it('a colleague can still PROJECT a shared quiz, via the sanitised function', async () => {
+    const raw = await db.asUser(
+      USERS.teacherB,
+      'select id from quizzes where id = $1 and workspace_id = $2',
+      [sharedQuizId, ws.id],
+    );
+    expect(raw).toHaveLength(0);
+
+    const [viaFunction] = await db.asUser<{ title: string }>(
+      USERS.teacherB,
+      'select title from app_shared_quiz($1)',
+      [sharedQuizId],
+    );
+    expect(viaFunction?.title).toBe('Shared starter quiz');
+  });
+
   it('an unshared lesson is not reachable through the function', async () => {
     const [unshared] = await db.asService<{ id: string }>(
       `insert into lessons (workspace_id, owner_id, subject_id, title, body)
@@ -438,6 +480,36 @@ describe('publishing someone else\'s work', () => {
       ]),
     ).rejects.toSatisfy(isPermissionDenied);
     await db.asService('delete from resources where id = $1', [mine!.id]);
+  });
+
+  it('cannot repoint a resource at a colleague attachment on UPDATE either', async () => {
+    // The insert policy checked all three referenced ids; the update policy
+    // originally omitted attachment_id, so a link could be created and then
+    // converted into a file pointing at someone else's upload.
+    const path = `${ws.id}/${USERS.teacherA}/${crypto.randomUUID()}`;
+    const [theirs] = await db.asService<{ id: string }>(
+      `insert into attachments (workspace_id, owner_id, storage_path, content_type, size_bytes)
+       values ($1, $2, $3, 'application/pdf', 1024) returning id`,
+      [ws.id, USERS.teacherA, path],
+    );
+
+    const [mine] = await db.asUser<{ id: string }>(
+      USERS.teacherB,
+      `insert into resources (workspace_id, owner_id, kind, title, url)
+       values ($1, $2, 'link', 'Innocent link', 'https://example.test') returning id`,
+      [ws.id, USERS.teacherB],
+    );
+
+    await expect(
+      db.asUser(
+        USERS.teacherB,
+        `update resources set kind = 'file', attachment_id = $1 where id = $2`,
+        [theirs!.id, mine!.id],
+      ),
+    ).rejects.toSatisfy(isPermissionDenied);
+
+    await db.asService('delete from resources where id = $1', [mine!.id]);
+    await db.asService('delete from attachments where id = $1', [theirs!.id]);
   });
 
   it('a teacher can still publish their own lesson', async () => {

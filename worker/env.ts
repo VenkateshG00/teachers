@@ -27,6 +27,12 @@ export interface Env {
   readonly SUPABASE_ANON_KEY?: string;
   /** Bypasses RLS. Confined to the admin and system paths. Never sent to a client. */
   readonly SUPABASE_SERVICE_ROLE_KEY?: string;
+  /**
+   * Only needed by a legacy project that signs tokens with HS256. Projects
+   * created today publish an asymmetric JWKS and verify without it. Leaving it
+   * unset means an HS256 token is refused, which is the safe default.
+   */
+  readonly SUPABASE_JWT_SECRET?: string;
   readonly GEMINI_API_KEY?: string;
   readonly VAPID_PUBLIC_KEY?: string;
   readonly VAPID_PRIVATE_KEY?: string;

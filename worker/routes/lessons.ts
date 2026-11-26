@@ -136,10 +136,28 @@ export function registerLessonRoutes(router: Router<AuthedContext>): void {
       ],
       limit: 1,
     });
-    if (!row) throw new ApiError('not_found');
+    /*
+     * Fall back to the shared, sanitised copy.
+     *
+     * Migration 0009 made the raw row owner-only, so without this a colleague
+     * projecting a lesson someone shared with them would get a 404 — and
+     * sharing is advertised as including Class Mode. The sanitised body has
+     * already had the teacher-only sections removed inside the database, and
+     * toPresentation() removes them again from its own allowlist, so the two
+     * agree regardless of which path produced the body.
+     */
+    const source =
+      row ??
+      (
+        await db.rpc<{ id: string; title: string; body: unknown }[]>('app_shared_lesson', {
+          p_lesson: id,
+        })
+      )[0];
 
-    const body = LessonBodySchema.parse(row.body);
-    const presentation = toPresentation(row.title, body);
+    if (!source) throw new ApiError('not_found');
+
+    const body = LessonBodySchema.parse(source.body);
+    const presentation = toPresentation(source.title, body);
 
     // Belt and braces: if a future change widens the projection, this throws here
     // rather than putting an answer on a projector.

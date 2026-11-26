@@ -197,12 +197,30 @@ describe('algorithm attacks', () => {
     await expectRejected(token, 'unauthenticated');
   });
 
-  it('does not accept a key published for ES256 under a different algorithm', async () => {
-    // Algorithm confusion: present an HS256 token while the project publishes an
-    // EC verification key. The HS256 branch verifies against the anon key, which
-    // is not the signing secret, so this must still fail.
+  it('refuses an HS256 token when no JWT secret is configured', async () => {
+    // Algorithm confusion: present an HS256 token while the project publishes
+    // an EC verification key. HS256 is opt-in and this env has no
+    // SUPABASE_JWT_SECRET, so the token is refused outright.
     const token = await signHs256(validClaims(), 'not-the-right-secret');
     await expectRejected(token, 'unauthenticated');
+  });
+
+  it('verifies an HS256 token against the JWT secret when one IS configured', async () => {
+    const legacyEnv = {
+      SUPABASE_URL,
+      SUPABASE_ANON_KEY: 'test-anon-key',
+      SUPABASE_JWT_SECRET: 'the-real-project-jwt-secret',
+    } as unknown as Env;
+
+    stubJwks();
+    const good = await signHs256(validClaims(), 'the-real-project-jwt-secret');
+    const user = await authenticate(request(good), legacyEnv);
+    expect(user.userId).toBe(USER_ID);
+
+    // And a token signed with the anon key — what the previous implementation
+    // compared against — is correctly rejected.
+    const wrong = await signHs256(validClaims(), 'test-anon-key');
+    await expect(authenticate(request(wrong), legacyEnv)).rejects.toThrow(ApiError);
   });
 });
 

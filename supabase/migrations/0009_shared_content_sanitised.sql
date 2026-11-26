@@ -185,6 +185,15 @@ create policy resources_update_own on resources for update to authenticated
         where q.id = quiz_id and q.owner_id = auth.uid() and q.workspace_id = workspace_id
       )
     )
+    -- The insert policy checks this too. Omitting it here would let a resource
+    -- be created as a link and then repointed at a colleague's attachment.
+    and (
+      attachment_id is null
+      or exists (
+        select 1 from attachments a
+        where a.id = attachment_id and a.owner_id = auth.uid() and a.workspace_id = workspace_id
+      )
+    )
   );
 
 -- `attachment_id` had no foreign key, so a 'file' resource could outlive the

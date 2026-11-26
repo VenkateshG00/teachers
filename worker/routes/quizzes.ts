@@ -112,13 +112,25 @@ export function registerQuizRoutes(router: Router<AuthedContext>): void {
       ],
       limit: 1,
     });
-    if (!row) throw new ApiError('not_found');
+    // Same shared fallback as the lesson presentation route: the raw row is
+    // owner-only since migration 0009, and a colleague must still be able to
+    // project a quiz that was shared with them. The sanitised copy already has
+    // every `answer` stripped in SQL.
+    const source =
+      row ??
+      (
+        await db.rpc<{ id: string; title: string; body: unknown }[]>('app_shared_quiz', {
+          p_quiz: id,
+        })
+      )[0];
 
-    const body = QuizBodySchema.parse(row.body);
+    if (!source) throw new ApiError('not_found');
+
+    const body = QuizBodySchema.parse(source.body);
     const presentation = toPresentationQuiz(body);
     assertNoTeacherContent(presentation);
 
-    return json({ title: row.title, presentation });
+    return json({ title: source.title, presentation });
   });
 
   /**
