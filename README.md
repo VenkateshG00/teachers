@@ -140,7 +140,10 @@ drift apart.
   evidence, including what is *not* covered
 
 [CHANGEBOOK.md](CHANGEBOOK.md) is the version history.
-[AGENTS.md](AGENTS.md) tells an AI coding agent how to work in this repository.
+[AGENTS.md](AGENTS.md) tells an AI coding agent how to work in this repository,
+and [CLAUDE.md](CLAUDE.md) holds the rules that must not be broken — including
+that pages are written as `.html` files in this repository, never published as
+Artifacts.
 
 ## Things worth knowing before you change anything
 
