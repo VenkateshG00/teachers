@@ -99,19 +99,19 @@ grant all on auth.users to service_role;
 grant all on storage.objects, storage.buckets to authenticated, service_role;
 `;
 
-/** Grants PostgREST applies to application tables; RLS then narrows them to rows. */
-const POSTGREST_GRANTS = `
-do $$
-declare t record;
-begin
-  for t in select tablename from pg_tables where schemaname = 'public' loop
-    execute format('grant select, insert, update, delete on public.%I to authenticated', t.tablename);
-    execute format('grant all on public.%I to service_role', t.tablename);
-  end loop;
-end;
-$$;
-grant usage on all sequences in schema public to authenticated, service_role;
-`;
+/*
+ * NOTE: there is deliberately no simulated grant block here any more.
+ *
+ * This harness used to grant SELECT/INSERT/UPDATE/DELETE to `authenticated` on
+ * every table, on the assumption that PostgREST or Supabase would have done so.
+ * Supabase does not: its default privileges give only REFERENCES, TRIGGER and
+ * TRUNCATE. The invented grants made every test pass while the real database
+ * refused every query with "permission denied", and the gap was only found by
+ * connecting to a live project.
+ *
+ * Privileges now come from `supabase/migrations/0010_grants.sql` like everything
+ * else, so a test exercises the same privilege model production has.
+ */
 
 export function migrationFiles(): string[] {
   return readdirSync(MIGRATIONS_DIR)
@@ -128,21 +128,6 @@ export function seedFiles(): string[] {
   return readdirSync(SEED_DIR)
     .filter((f) => f.endsWith('.sql'))
     .sort();
-}
-
-/**
- * Re-executes every `revoke ...;` statement declared in the migrations. Supabase
- * applies table grants automatically on creation, so a migration's revoke is what
- * actually removes them in production; replaying them here keeps the harness honest.
- */
-async function replayRevokes(pg: PGlite): Promise<void> {
-  for (const file of migrationFiles()) {
-    const sql = readFileSync(join(MIGRATIONS_DIR, file), 'utf8');
-    const statements = sql.match(/^\s*revoke\s[^;]+;/gim) ?? [];
-    for (const statement of statements) {
-      await pg.exec(statement);
-    }
-  }
 }
 
 export async function createTestDb(): Promise<TestDb> {
@@ -167,13 +152,7 @@ export async function createTestDb(): Promise<TestDb> {
     }
   }
 
-  // Supabase's default privileges grant new public tables to anon/authenticated at
-  // creation time, so the grants must be applied BEFORE the migrations' explicit
-  // REVOKEs are honoured. Applying them afterwards and then replaying only the
-  // REVOKE statements reproduces the deployed privilege set without duplicating the
-  // list of protected tables here — the migrations stay the single source of truth.
-  await pg.exec(POSTGREST_GRANTS);
-  await replayRevokes(pg);
+  // Privileges come from migration 0010, which has already run above.
 
   /**
    * One request, run the way PostgREST runs it: set the role, set the JWT claim,

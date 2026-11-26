@@ -37,11 +37,26 @@ actual quota functions applied. They are not mocks. See
 [TESTING.md](TESTING.md) for what the harness is faithful about and what it
 stubs.
 
+### Verified against a LIVE Supabase project
+
+Applied to a real hosted project on 2026-11-27 (`ap-south-1`, Postgres 17):
+
+- All 10 migrations applied cleanly: 30 tables, 88 policies, 19 functions,
+  9 enums, RLS enabled on 29 tables, private `attachments` bucket.
+- Bootstrap created the workspace, the Super Admin membership and the synthetic
+  demo content.
+- **Row-level security re-verified against the real database**, not only PGlite:
+  the Super Admin reads their own content; a signed-in user who belongs to no
+  workspace reads zero rows from every table; an anonymous visitor is refused
+  outright; a self-promotion to `super_admin` is rejected by policy; and an
+  attempt to forge an audit event is rejected.
+
+This found a defect that would have broken the application completely — see
+migration 0010 in §8.
+
 ### What has NOT been run
 
-- No deployment to Cloudflare. The Worker has never served a request in production.
-- No Supabase project connected. The migrations have never been applied to a
-  hosted Postgres, only to PGlite.
+- No deployment to Cloudflare. The Worker has never served a production request.
 - No live Gemini call. The provider adapter has never spoken to Google.
 - No invitation email sent.
 - No push notification delivered.
