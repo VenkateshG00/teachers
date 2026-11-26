@@ -20,8 +20,9 @@
 
 import { build } from 'vite';
 import { injectManifest } from 'workbox-build';
-import { readFileSync, rmSync, existsSync } from 'node:fs';
+import { readFileSync, writeFileSync, rmSync, existsSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { renderHeadersFile } from '../shared/security-headers.mjs';
 
 const OUT_DIR = resolve('dist/client');
 const TEMP_DIR = resolve('dist/.sw-build');
@@ -89,3 +90,25 @@ if (count < 3) {
 
 rmSync(TEMP_DIR, { recursive: true, force: true });
 console.log(`build-sw: precached ${count} files (${(size / 1024).toFixed(1)} KiB).`);
+
+/*
+ * 4. Write the `_headers` file.
+ *
+ * Static assets bypass the Worker, so without this the HTML ships with no
+ * Content-Security-Policy. Generated from the same definition the Worker uses,
+ * so the two cannot drift.
+ */
+const headersFile = resolve(OUT_DIR, '_headers');
+writeFileSync(
+  headersFile,
+  renderHeadersFile(process.env.SUPABASE_URL ?? process.env.VITE_SUPABASE_URL, true),
+);
+
+const written = readFileSync(headersFile, 'utf8');
+for (const required of ['content-security-policy', 'x-content-type-options', 'x-frame-options']) {
+  if (!written.includes(required)) {
+    console.error(`build-sw: _headers is missing ${required}.`);
+    process.exit(1);
+  }
+}
+console.log('build-sw: wrote _headers with the security policy.');

@@ -99,7 +99,7 @@ export default tseslint.config(
   // not part of any tsconfig, so type-aware rules are switched off for them
   // rather than inventing a project just to satisfy the parser.
   {
-    files: ['scripts/**/*.mjs', '*.config.js', 'eslint.config.js'],
+    files: ['scripts/**/*.mjs', 'shared/**/*.mjs', '*.config.js', 'eslint.config.js'],
     ...tseslint.configs.disableTypeChecked,
     languageOptions: {
       globals: { ...globals.node },

@@ -87,9 +87,33 @@ export function registerPublicRoutes(router: Router<PublicContext>): void {
      */
     let database: 'unknown' | 'reachable' | 'unreachable' = 'unknown';
     if (ctx.url.searchParams.get('deep') === '1' && ctx.config.capabilities.database) {
+      /*
+       * Probe choice matters, and an earlier version got it wrong.
+       *
+       * It called `/rest/v1/` with the anon key. That endpoint accepts only the
+       * service role, so it answered 401 and the check reported "unreachable"
+       * against a database that was demonstrably up — a false alarm, which is
+       * worse than no alarm.
+       *
+       * `/auth/v1/settings` is the right probe for the anon path: it is served
+       * by the project, accepts the publishable or anon key, and returns 200
+       * while the project is awake. When a service-role key is present we use
+       * PostgREST instead, which exercises the database itself rather than
+       * only the auth service.
+       */
+      const useServiceRole = Boolean(ctx.env.SUPABASE_SERVICE_ROLE_KEY);
+      const url = useServiceRole
+        ? `${ctx.env.SUPABASE_URL}/rest/v1/`
+        : `${ctx.env.SUPABASE_URL}/auth/v1/settings`;
+      const key = useServiceRole
+        ? (ctx.env.SUPABASE_SERVICE_ROLE_KEY ?? '')
+        : (ctx.env.SUPABASE_ANON_KEY ?? '');
+
       try {
-        const response = await fetch(`${ctx.env.SUPABASE_URL}/rest/v1/`, {
-          headers: { apikey: ctx.env.SUPABASE_ANON_KEY ?? '' },
+        const response = await fetch(url, {
+          headers: useServiceRole
+            ? { apikey: key, authorization: `Bearer ${key}` }
+            : { apikey: key },
           signal: AbortSignal.timeout(5000),
         });
         database = response.ok ? 'reachable' : 'unreachable';

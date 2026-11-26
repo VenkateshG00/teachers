@@ -62,6 +62,18 @@ jobs:
           grep -q '\.css' dist/client/sw.js
           echo "App shell is present in the service worker precache manifest."
 
+      # Static assets bypass the Worker, so their security headers come from a
+      # generated _headers file. The app once shipped HTML with no CSP at all
+      # because nothing checked this.
+      - name: Verify the security headers file was generated
+        run: |
+          set -euo pipefail
+          test -f dist/client/_headers
+          grep -q 'content-security-policy' dist/client/_headers
+          grep -q 'x-frame-options: DENY' dist/client/_headers
+          grep -q 'x-content-type-options: nosniff' dist/client/_headers
+          echo "Security headers are present in the build output."
+
       # Nothing secret may reach the browser bundle. This looks for the shape of
       # a Supabase service-role key and for stray private VAPID material.
       - name: Check the bundle for secrets

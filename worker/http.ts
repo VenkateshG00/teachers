@@ -5,6 +5,7 @@
 
 import { z } from 'zod';
 import { ApiError } from '../shared/errors.js';
+import { securityHeaders } from '../shared/security-headers.mjs';
 import type { ApiErrorBody } from '../shared/errors.js';
 
 /* ------------------------------------------------------------------- responses */
@@ -31,59 +32,16 @@ export function errorResponse(error: ApiError, requestId: string): Response {
 }
 
 /**
- * Security headers (check 46), applied to every response including static assets.
+ * Security headers (check 46).
  *
- * The CSP is strict and self-only. There is no `unsafe-inline` for scripts; Vite
- * emits external modules, so nothing needs it. `connect-src` is 'self' plus the
- * Supabase origin, because the browser talks directly to Supabase Auth for sign-in
- * and to Storage for signed-URL downloads — the AI provider is never contacted from
- * the browser, so it is deliberately absent.
+ * Applied by the Worker to every `/api` response. Static assets do NOT pass
+ * through the Worker — `run_worker_first` in wrangler.jsonc lists only
+ * `/api/*` — so they are covered by the `_headers` file that
+ * `scripts/build-sw.mjs` writes from this same definition. An earlier version
+ * of this comment claimed assets were covered here; they were not, and the
+ * HTML was served with no Content-Security-Policy at all.
  */
-export function securityHeaders(supabaseUrl: string | undefined, isProduction: boolean): Record<string, string> {
-  const supabaseOrigin = (() => {
-    if (!supabaseUrl) return '';
-    try {
-      return new URL(supabaseUrl).origin;
-    } catch {
-      return '';
-    }
-  })();
-
-  const connect = ["'self'", supabaseOrigin, supabaseOrigin.replace('https://', 'wss://')]
-    .filter(Boolean)
-    .join(' ');
-
-  const csp = [
-    "default-src 'self'",
-    "base-uri 'self'",
-    "object-src 'none'",
-    "frame-ancestors 'none'",
-    "form-action 'self'",
-    "script-src 'self'",
-    // Style attributes are used for diagram geometry computed from validated
-    // numbers; no stylesheet or style element is ever built from user input.
-    "style-src 'self' 'unsafe-inline'",
-    "img-src 'self' data: blob:",
-    "font-src 'self'",
-    `connect-src ${connect}`,
-    "manifest-src 'self'",
-    "worker-src 'self'",
-    ...(isProduction ? ['upgrade-insecure-requests'] : []),
-  ].join('; ');
-
-  return {
-    'content-security-policy': csp,
-    'x-content-type-options': 'nosniff',
-    'referrer-policy': 'strict-origin-when-cross-origin',
-    'x-frame-options': 'DENY',
-    'permissions-policy': 'camera=(), microphone=(), geolocation=(), interest-cohort=()',
-    'cross-origin-opener-policy': 'same-origin',
-    'cross-origin-resource-policy': 'same-origin',
-    ...(isProduction
-      ? { 'strict-transport-security': 'max-age=31536000; includeSubDomains' }
-      : {}),
-  };
-}
+export { securityHeaders };
 
 export function withHeaders(response: Response, headers: Record<string, string>): Response {
   const merged = new Headers(response.headers);
