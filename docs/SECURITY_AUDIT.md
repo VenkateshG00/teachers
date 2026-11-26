@@ -12,6 +12,11 @@ UNKNOWN and the reason is given.
 Audit date: 2026-11-27. Working tree state: no git commits, 0 tracked files.
 Companion document: `docs/SECURITY.md`.
 
+**On citations.** Line numbers are accurate as of the audit date against a working tree
+that was being actively edited. Where a line has since moved, the symbol, policy or route
+name given alongside it is the stable anchor — search for that rather than trusting the
+number. Re-run the commands in the next section to re-establish both.
+
 ---
 
 ## Summary by status
@@ -40,7 +45,10 @@ rather than parked as unknowns.
 
 1. **Check 6** — a shared quiz's answer key, and a shared lesson's `assessment` and
    `teacher_notes` sections, are readable by every active member through PostgREST,
-   because RLS is row-level and the browser legitimately holds the anon key.
+   because RLS is row-level and the browser legitimately holds the anon key. The
+   project's own test (`tests/integration/rls.test.ts:261-337`) asserts the exposure and
+   argues the route is the right place to fix it; it is not, because PostgREST is
+   reachable without the route.
 2. **Check 33** — `resources_insert_own` does not verify that the `lesson_id` or
    `quiz_id` a teacher publishes belongs to them, so a teacher who knows another
    teacher's lesson UUID can share that lesson workspace-wide.
@@ -52,7 +60,7 @@ rather than parked as unknowns.
 ## How to re-run this audit
 
 ```bash
-# 1. The project's own gate: lint (0 warnings), two typecheck passes, 170 tests, build.
+# 1. The project's own gate: lint (0 warnings), two typecheck passes, tests, build.
 npm run verify
 
 # 2. Access control and quota, against real Postgres via PGlite.
@@ -77,7 +85,7 @@ ls -la .env .dev.vars                                     # expect "No such file
 #    worker/auth.ts                      (authenticate, then authorise)
 ```
 
-Results in this working tree at audit time: `npm test` → 10 files, 170 tests passed,
+Results in this working tree at audit time: `npm test` → 10 files, 175 tests passed,
 exit 0. `npm audit --json` → 0 vulnerabilities across 639 resolved packages.
 `find dist -name '*.map'` → 0 files. All four bundle greps → no matches.
 `git ls-files` → 0 tracked files.
@@ -297,39 +305,50 @@ have **no** share policy at all. A Super Admin cannot read teaching content
 (`tests/integration/rls.test.ts:138-142`). Sharing a lesson exposes the lesson row and
 nothing else (`:207-258`). IDOR by direct id returns zero rows (`:63-68`).
 
-**The gap.** RLS is row-level, not column-level. `quizzes_select_shared`
+**The gap.** RLS is row-level, not column-level, and the project now has a test that
+says so in as many words. `quizzes_select_shared`
 (`supabase/migrations/0006_rls.sql:216-226`) grants `SELECT` on the **entire** `quizzes`
 row to every active member once the quiz is shared, and the `body` column holds the
-answer key (`supabase/migrations/0004_content.sql:60-62`). `lessons_select_shared`
-(`:204-214`) does the same for `lessons.body`, which contains the two `teacherOnly`
-sections `assessment` and `teacher_notes` (`shared/lesson.ts:167-180`). The Worker's
-`/api/quizzes/:id/answers` correctly requires `owner_id = auth.uid()`
-(`worker/routes/quizzes.ts:112-130`) and `shared/present.ts` strips teacher-only content
-from presentation payloads — but neither is the boundary, because the browser is given
-the Supabase URL and anon key by `/api/config` (`worker/routes/core.ts`, the `/api/config` handler) and holds
-its own JWT, so it can query PostgREST directly and bypass the Worker entirely. No test
-covers this: `tests/integration/rls.test.ts:231-234` counts `class_logs`,
-`quiz_results` and `attachments` after a share, but never inspects the shared row's
-`body`.
+answer key (`supabase/migrations/0004_content.sql:60-62`).
+`lessons_select_shared` (`:204-214`) does the same for `lessons.body`, which contains the
+two `teacherOnly` sections `assessment` and `teacher_notes`
+(`shared/lesson.ts:167-180`).
+
+`tests/integration/rls.test.ts:261-337` — "a shared quiz does not expose its answer key"
+— asserts the exposure directly: a colleague reading the shared row gets
+`body.questions[0].answer` **defined** (`:317-321`). Its own comment states the position
+plainly: *"RLS deliberately allows a colleague to READ a shared quiz row — that is what
+sharing means — and the row contains `body`, which contains the answer key. The protection
+is therefore in the route, not in the policy."*
+
+**Why that position does not hold.** The route is not a boundary the attacker has to go
+through. `/api/config` hands the browser the Supabase URL and the anon key, and the
+teacher holds their own JWT, so PostgREST is directly reachable — the same request the
+test performs as `db.asUser(USERS.teacherB, 'select body from quizzes …')` is one `fetch`
+from any signed-in teacher's console. Putting the control in
+`worker/routes/quizzes.ts`'s `owner_id` filter protects only callers who choose to use
+the Worker. The test is therefore better read as a precise record of a live exposure than
+as a safety argument, and the grade stays PARTIAL on that basis.
 
 **Realistic failure mode.** A teacher opens a colleague's shared quiz in the library and
 reads the full answer key — and their private teacher notes on a shared lesson — with a
 single direct PostgREST request, which the colleague has no way to detect.
 
-**Smallest safe fix.** Column-level: `revoke select (body) on quizzes from authenticated;`
-and serve the quiz body through a `security barrier` view (or an RPC) that returns the
-answer key only when `owner_id = auth.uid()` and the stripped presentation body
-otherwise. Apply the same treatment to `lessons.body`, or move the two `teacherOnly`
-sections into a separate owner-only table. The stop-gap, if the schema change must wait,
-is to narrow `quizzes_select_shared` and `lessons_select_shared` to
-`owner_id = auth.uid()` and let the Worker serve shared content through the presentation
-routes only — this reduces the library to Worker-mediated reads.
+**Smallest safe fix.** Column-level, so that the policy and not the route is the
+boundary: `revoke select (body) on quizzes from authenticated;` and serve the body through
+a `security barrier` view or an RPC that returns the answer key only when
+`owner_id = auth.uid()` and the stripped presentation body otherwise. Apply the same
+treatment to `lessons.body`, or move `assessment` and `teacher_notes` into a separate
+owner-only table. If the schema change must wait, narrow `quizzes_select_shared` and
+`lessons_select_shared` to `owner_id = auth.uid()` and let the Worker serve shared content
+through the presentation routes only — the library becomes Worker-mediated, which is what
+the current comment already assumes.
 
-**How to verify.** Add to `tests/integration/rls.test.ts`, inside the existing
-`explicit sharing` block, after the share is created: assert that
-`db.asUser(USERS.teacherB, "select body -> 'questions' from quizzes")` returns no answer
-key, and that `db.asUser(USERS.teacherB, "select body -> 'sections' -> 'teacher_notes' from lessons")`
-returns nothing. Both assertions fail against the current policies.
+**How to verify.** The assertion already exists and currently passes *because* the key is
+exposed. Invert it: change `tests/integration/rls.test.ts:321` to
+`expect(row!.body.questions[0]?.answer).toBeUndefined()`, and add the lesson equivalent —
+`db.asUser(USERS.teacherB, "select body -> 'sections' -> 'teacher_notes' from lessons")`
+returns nothing. Both fail today and pass once the fix is in.
 
 ---
 
@@ -1706,7 +1725,8 @@ build, and `npm run deploy` runs it first so a deploy cannot skip it
 escalates the mistakes that matter here — `no-floating-promises` and
 `no-misused-promises` as errors, with the reason stated in a comment
 (`eslint.config.js:34-37`). Most importantly, the security-critical claims are tested
-rather than asserted: 170 tests pass, including access-control and quota tests executed
+rather than asserted: 175 tests passed at the time of this audit, including
+access-control and quota tests executed
 against **real Postgres** via PGlite rather than a mock — `tests/support/db.ts:1-22`
 explains precisely why a hand-written fake of RLS "would only ever confirm its own
 author's assumptions".

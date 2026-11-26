@@ -89,8 +89,36 @@ export function registerLessonRoutes(router: Router<AuthedContext>): void {
     // RLS returning no row and the row not existing are indistinguishable to the
     // caller, which is intentional: a 404 here must not confirm that an id exists
     // for someone else (security check 33).
-    if (!row) throw new ApiError('not_found');
-    return json({ lesson: row });
+    if (row) return json({ lesson: row, shared: false });
+
+    /*
+     * Not the caller's own lesson. It may still be one a colleague shared.
+     *
+     * Migration 0009 removed the row-level share policy, because it exposed
+     * `body` — which holds the assessment guidance and teacher notes — to every
+     * active member. Shared content now comes back from a SECURITY DEFINER
+     * function that strips those sections inside the database, so a direct
+     * PostgREST call gets the same redacted payload this route returns.
+     */
+    const [shared] = await db.rpc<
+      {
+        id: string;
+        title: string;
+        subject_id: string;
+        body: unknown;
+        shared_by: string;
+        updated_at: string;
+      }[]
+    >('app_shared_lesson', { p_lesson: id });
+
+    if (!shared) throw new ApiError('not_found');
+
+    return json({
+      lesson: { ...shared, status: 'approved', version: 0, class_id: null, topic_id: null },
+      // The client uses this to present the lesson read-only and to explain
+      // why the teacher-only sections are absent.
+      shared: true,
+    });
   });
 
   /**

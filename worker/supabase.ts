@@ -197,6 +197,24 @@ export function userClient(principal: Principal, env: Env): SupabaseClient {
 }
 
 /**
+ * A client for an authenticated user who is NOT yet a workspace member.
+ *
+ * `userClient` needs a Principal, which requires membership — but the
+ * invitation-claim path runs precisely when membership does not exist yet. This
+ * sends the user's own verified token, so `auth.uid()` is their id and RLS
+ * applies to them as it always would.
+ *
+ * It must NOT be used as a convenience elsewhere: skipping the membership check
+ * is the whole point of it, and that check is what makes suspension effective.
+ */
+export function preMembershipClient(token: string, env: Env): SupabaseClient {
+  if (!env.SUPABASE_URL || !env.SUPABASE_ANON_KEY) {
+    throw new ApiError('feature_not_configured', { detail: 'supabase not configured' });
+  }
+  return createClient(env.SUPABASE_URL, env.SUPABASE_ANON_KEY, token);
+}
+
+/**
  * BYPASSES RLS. Every call site must have already established that the caller is
  * permitted, and must scope its own queries by workspace_id.
  */

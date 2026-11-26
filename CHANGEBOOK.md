@@ -117,18 +117,38 @@ A structured review of the finished code found these. Listed in full because an
 honest changelog is more useful than a short one, and because each says
 something about where this codebase is fragile.
 
-- **A shared quiz exposed its answer key.** `GET /api/quizzes/:id` returned the
-  whole quiz body, and row-level security grants a colleague read access to a
-  quiz shared into the library — so sharing a quiz handed over its answers and
-  defeated the separate owner-only `/answers` endpoint entirely. Now filtered by
-  owner, with a regression test that pins the policy behaviour making the filter
-  necessary.
+- **Sharing exposed answer keys and teacher notes, at the database layer.**
+  The share policies granted SELECT on the whole `lessons` / `quizzes` row, and
+  those rows hold the answer key, the assessment guidance and the teacher's
+  private notes. A first attempt fixed this with an owner filter in the route —
+  which was wrong, because `/api/config` necessarily gives the browser the
+  Supabase URL and anon key, so a teacher can query PostgREST directly and the
+  route is not the boundary. ADR-002 says the database is, and the first fix
+  inverted that. Now corrected properly: the row-level share policies are gone,
+  and shared content is served by `app_shared_lesson()` / `app_shared_quiz()`,
+  which strip the teacher-only sections and every `answer` **inside the
+  database**, so a direct query returns the same redacted payload.
+- **A teacher could publish and share a colleague's lesson.** The resource
+  policy checked who owned the new row but never who owned the lesson or quiz it
+  pointed at, so knowing a colleague's lesson id was enough to publish their work
+  to the whole school. The policy now verifies the referenced row is the
+  inserter's own, on insert and on update, and the missing `attachment_id`
+  foreign key was added.
+- **Rate limiting failed open on misconfiguration.** A deployment missing the
+  service-role key had no rate limiting at all — including the pre-authentication
+  IP limit — because the client constructor threw and the catch-all allowed the
+  request. Misconfiguration now fails closed and loudly; genuine network errors
+  still fail open, which is the deliberate availability trade.
 - **An invited teacher with an existing account could never join.** The
-  invitation was claimed by a trigger on account *creation*, so anyone who
+  invitation was claimed by a trigger on account _creation_, so anyone who
   already had an account stayed at "No workspace found" with no self-service
   route, because public registration is disabled. Added
   `app_claim_invitation()` and a `POST /api/claim-invitation` endpoint the
-  client attempts automatically.
+  client attempts automatically. The first version of that endpoint did not
+  work: it called the function with the service-role key, which carries no
+  subject claim, so `auth.uid()` was null and it always reported nothing to
+  claim. It now forwards the user's own verified token — deliberately not a
+  user-id parameter, which would have made it an impersonation endpoint.
 - **The assistant's quiz mode crashed.** The server returns a quiz body; the
   screen read lesson sections from it and then tried to save it as a lesson.
   Quiz drafts now have their own state, review UI and save path.
@@ -152,7 +172,7 @@ something about where this codebase is fragile.
   outage a free Supabase project is most likely to have. Added an opt-in deep
   check that returns 503.
 - **Nothing in the UI wrote class logs, results or carry-forwards**, so the
-  weekly review could only ever render its empty state. Added an *After class*
+  weekly review could only ever render its empty state. Added an _After class_
   screen.
 - **A comment claimed the Telugu font was self-hosted; none is bundled.**
   Corrected, with the steps to bundle one.

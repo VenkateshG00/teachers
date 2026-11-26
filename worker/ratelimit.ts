@@ -41,9 +41,21 @@ export function clientIp(request: Request): string {
 }
 
 /**
- * Consumes one unit, or throws. A failure to REACH the limiter does not block the
- * request: the database being briefly unavailable should degrade rate limiting, not
- * the whole application. The event is logged so a sustained outage is visible.
+ * Consumes one unit, or throws.
+ *
+ * Two failure modes, treated differently on purpose:
+ *
+ *  - MISCONFIGURATION fails CLOSED. If the service-role key is missing there is
+ *    no limiter at all, and silently allowing every request would mean a
+ *    deployment that forgot one secret runs with no rate limiting anywhere —
+ *    including the pre-authentication IP limit that stops a flood from being
+ *    amplified into signature verification work. That is a deployment error,
+ *    and it should be loud.
+ *
+ *  - A TRANSIENT failure to reach the limiter fails OPEN. The database being
+ *    briefly unavailable should degrade rate limiting, not take the whole
+ *    application down, and an unreachable database already disables most of
+ *    the API anyway. The event is logged so a sustained outage is visible.
  */
 export async function enforceRateLimit(
   env: Env,
@@ -53,6 +65,16 @@ export async function enforceRateLimit(
 ): Promise<void> {
   const rule = RATE_LIMITS[name];
   const bucket = `${name}:${subject}`.slice(0, 160);
+
+  // Checked before the try, so a configuration fault cannot be swallowed by the
+  // transient-failure path below.
+  if (!env.SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY) {
+    log.error({
+      code: `ratelimit.${name}`,
+      note: 'service role key missing; refusing to run without rate limiting',
+    });
+    throw new ApiError('feature_not_configured', { detail: 'rate limiter not configured' });
+  }
 
   let allowed: boolean;
   try {

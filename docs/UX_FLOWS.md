@@ -4,26 +4,26 @@ Each journey below is written from the implementation, step by step, with the lo
 error, offline and success states that actually exist. Where a step has no implementation, it
 says so rather than describing an intention.
 
-The screens are the product. The route table is in [src/App.tsx](src/App.tsx); the shared state
+The screens are the product. The route table is in [src/App.tsx](../src/App.tsx); the shared state
 vocabulary (`Loading`, `SkeletonLines`, `EmptyState`, `ErrorState`, `Callout`, `SaveStatus`,
-`Dialog`) is in [src/components/ui.tsx](src/components/ui.tsx).
+`Dialog`) is in [src/components/ui.tsx](../src/components/ui.tsx).
 
 ---
 
 ## 0. The shell every journey sits inside
 
-[src/App.tsx](src/App.tsx) resolves one of eight session phases from
-[src/lib/app-state.tsx](src/lib/app-state.tsx) before any screen renders.
+[src/App.tsx](../src/App.tsx) resolves one of eight session phases from
+[src/lib/app-state.tsx](../src/lib/app-state.tsx) before any screen renders.
 
 | Phase | What the teacher sees |
 |---|---|
 | `loading` | A centred `Loading` with the label "Starting LessonWell" |
 | `unconfigured` | "LessonWell is not connected yet" and a warning callout naming the two Worker secrets an administrator must set |
 | `error` | "LessonWell could not start", the error message in a danger callout, and a `Try again` button that re-runs the load |
-| `signed_out` | [src/screens/SignIn.tsx](src/screens/SignIn.tsx) |
+| `signed_out` | [src/screens/SignIn.tsx](../src/screens/SignIn.tsx) |
 | `not_a_member` | "No workspace found", with advice to ask the administrator, plus `Sign out` |
 | `suspended` | "Your account is suspended" (see journey 10) |
-| `needs_onboarding` | [src/screens/Onboarding.tsx](src/screens/Onboarding.tsx) |
+| `needs_onboarding` | [src/screens/Onboarding.tsx](../src/screens/Onboarding.tsx) |
 | `ready` | The full shell |
 
 The ready shell contains, in order: a skip link (`Skip to content`, targeting `#main`), the
@@ -50,7 +50,7 @@ LessonWell", and a primary `Go to Today` link.
 ### 1a. Bootstrap (outside the app)
 
 There is no screen for this and no endpoint that can create a Super Admin. The owner runs
-[scripts/bootstrap-super-admin.mjs](scripts/bootstrap-super-admin.mjs) on their own machine:
+[scripts/bootstrap-super-admin.mjs](../scripts/bootstrap-super-admin.mjs) on their own machine:
 
 ```
 node scripts/bootstrap-super-admin.mjs --email you@school.example --school "Your School"
@@ -69,7 +69,7 @@ app renders the `unconfigured` screen naming `SUPABASE_URL` and `SUPABASE_ANON_K
 
 ### 1b. The Super Admin invites the teacher
 
-[src/screens/Admin.tsx](src/screens/Admin.tsx), `TeachersPanel`.
+[src/screens/Admin.tsx](../src/screens/Admin.tsx), `TeachersPanel`.
 
 1. Header `Admin` button, or sidebar `Administration` → `/admin` → the `Teachers` panel is
    selected by default.
@@ -99,7 +99,7 @@ area; nothing here is cached.
 
 ### 1c. The teacher signs in
 
-[src/screens/SignIn.tsx](src/screens/SignIn.tsx).
+[src/screens/SignIn.tsx](../src/screens/SignIn.tsx).
 
 1. The screen shows the configured app name, "Sign in to plan your classes.", a card, and the
    standing note: "LessonWell is invite-only. If you do not have an account yet, ask your school
@@ -124,7 +124,7 @@ area; nothing here is cached.
 
 ## 2. Teacher onboarding — the four-step wizard
 
-[src/screens/Onboarding.tsx](src/screens/Onboarding.tsx). Steps: `You`, `Subjects`,
+[src/screens/Onboarding.tsx](../src/screens/Onboarding.tsx). Steps: `You`, `Subjects`,
 `A class`, `Timetable`. Progress is four bars (`.step-dot`, amber-free: grey, primary for the
 current step, green for completed) plus the text "Step N of 4: <label>" — the bars are
 `aria-hidden` because the text carries the same information.
@@ -167,7 +167,7 @@ Today's empty state (journey 3).
 
 ## 3. The core daily loop — Today → next period → Class Mode
 
-[src/screens/Today.tsx](src/screens/Today.tsx) → [src/screens/ClassMode.tsx](src/screens/ClassMode.tsx).
+[src/screens/Today.tsx](../src/screens/Today.tsx) → [src/screens/ClassMode.tsx](../src/screens/ClassMode.tsx).
 
 ### Loading
 
@@ -223,7 +223,7 @@ The relative time stays accurate without a reload: a 60-second interval re-rende
 
 `Open Class Mode` navigates to `/class/:lessonId`, which bypasses the shell entirely — the
 `.class-mode` layer is fixed, full-screen, white with black text and a much larger type scale
-(see [docs/DESIGN_SYSTEM.md](docs/DESIGN_SYSTEM.md) §16).
+(see [docs/DESIGN_SYSTEM.md](DESIGN_SYSTEM.md) §16).
 
 1. **Loading.** The class-mode stage with `Loading` labelled "Opening lesson".
 2. **Online.** `GET /api/lessons/:id/presentation` returns the allowlisted payload — no teacher
@@ -258,7 +258,7 @@ callout plus a primary `Back to Today`.
 
 ## 4. Plan tomorrow's lesson with the assistant (including an exhausted quota)
 
-[src/screens/Assistant.tsx](src/screens/Assistant.tsx).
+[src/screens/Assistant.tsx](../src/screens/Assistant.tsx).
 
 ### Arriving
 
@@ -357,13 +357,13 @@ This is the designed-for case, not an edge case.
 The quota is reserved inside a per-workspace Postgres lock, and usage is recorded only when the
 provider actually answered, so two simultaneous requests cannot both pass the limit and a
 timeout does not consume the teacher's allowance
-([worker/ai/service.ts](worker/ai/service.ts)).
+([worker/ai/service.ts](../worker/ai/service.ts)).
 
 ---
 
 ## 5. Edit and approve a lesson, including regenerating one section
 
-[src/screens/LessonEditor.tsx](src/screens/LessonEditor.tsx), route `/lessons/:id`.
+[src/screens/LessonEditor.tsx](../src/screens/LessonEditor.tsx), route `/lessons/:id`.
 
 ### Loading
 
@@ -462,7 +462,7 @@ route (journey 7).
 
 ## 6. Save a lesson for offline, then open it in airplane mode
 
-[src/lib/offline.ts](src/lib/offline.ts), [src/screens/Downloads.tsx](src/screens/Downloads.tsx).
+[src/lib/offline.ts](../src/lib/offline.ts), [src/screens/Downloads.tsx](../src/screens/Downloads.tsx).
 
 ### Saving
 
@@ -531,7 +531,7 @@ so a shared staffroom phone leaves nothing behind.
 
 ## 7. Print a pupil worksheet
 
-[src/screens/WorksheetPrint.tsx](src/screens/WorksheetPrint.tsx), route
+[src/screens/WorksheetPrint.tsx](../src/screens/WorksheetPrint.tsx), route
 `/print/worksheet/:lessonId`, rendered full screen with no shell.
 
 1. **Loading.** `Loading` labelled "Preparing the worksheet".
@@ -556,7 +556,7 @@ currently uses it.
 
 ## 8. Run a quiz in Class Mode and reveal an answer
 
-[src/screens/ClassMode.tsx](src/screens/ClassMode.tsx).
+[src/screens/ClassMode.tsx](../src/screens/ClassMode.tsx).
 
 1. The teacher is on a section stage. The bar shows `Add quiz` while no quiz is loaded.
 2. `Add quiz` tries the device copy first, so this works in airplane mode. If nothing is cached
@@ -597,20 +597,20 @@ as a flow, because the Review screen depends on it.
 What exists:
 
 - `POST /api/class-logs` with `CreateClassLogSchema` — what was taught, what worked, common
-  mistakes, next step ([shared/api.ts](shared/api.ts),
-  [worker/routes/work.ts](worker/routes/work.ts)).
+  mistakes, next step ([shared/api.ts](../shared/api.ts),
+  [worker/routes/work.ts](../worker/routes/work.ts)).
 - `POST /api/quiz-results` with `RecordQuizResultSchema` — pupils present, optional class
   average, optional per-question correct/incorrect counts, validated so aggregates cannot exceed
-  the roll ([worker/routes/quizzes.ts](worker/routes/quizzes.ts)).
+  the roll ([worker/routes/quizzes.ts](../worker/routes/quizzes.ts)).
 - `POST /api/carry-forward` with `CarryForwardSchema` — topic, from-date, to-date, to-period and
   a reason of `not_covered`, `ran_out_of_time`, `class_cancelled` or `needs_revision`
-  ([worker/routes/lessons.ts](worker/routes/lessons.ts)). A carry-forward is deliberately an
+  ([worker/routes/lessons.ts](../worker/routes/lessons.ts)). A carry-forward is deliberately an
   explicit record rather than a queue remap, so the original date and the reason survive
-  ([docs/REFERENCES.md](docs/REFERENCES.md) §2).
+  ([docs/REFERENCES.md](REFERENCES.md) §2).
 - `GET /api/review` which reads all three and builds coverage, results and evidence-linked
   suggestions.
 
-What a teacher can do today, on [src/screens/Review.tsx](src/screens/Review.tsx):
+What a teacher can do today, on [src/screens/Review.tsx](../src/screens/Review.tsx):
 
 1. **Loading.** A card of `SkeletonLines count={5}` while the review and subject list load.
 2. **Week navigation.** `‹ Previous`, `This week`, `Next ›`, with the Monday-to-Sunday range
@@ -640,8 +640,8 @@ What a teacher can do today, on [src/screens/Review.tsx](src/screens/Review.tsx)
 
 ## 10. Import a timetable spreadsheet: preview → confirm → idempotent commit
 
-[src/screens/Planner.tsx](src/screens/Planner.tsx) plus
-[worker/routes/imports.ts](worker/routes/imports.ts).
+[src/screens/Planner.tsx](../src/screens/Planner.tsx) plus
+[worker/routes/imports.ts](../worker/routes/imports.ts).
 
 1. Planner → `Import a timetable` opens a dialog (focus trapped, Escape closes, focus restored).
 2. **Before a file is chosen.** "Use the LessonWell template so the columns are recognised.
@@ -690,8 +690,8 @@ seconds so a slow browser does not have the download cancelled underneath it.
 
 ## 11. Share a resource, and what a colleague can and cannot see
 
-[src/screens/Resources.tsx](src/screens/Resources.tsx),
-[worker/routes/resources.ts](worker/routes/resources.ts).
+[src/screens/Resources.tsx](../src/screens/Resources.tsx),
+[worker/routes/resources.ts](../worker/routes/resources.ts).
 
 ### Sharing
 
@@ -735,7 +735,7 @@ seconds so a slow browser does not have the download cancelled underneath it.
 
 ### The Super Admin's side
 
-[src/screens/Admin.tsx](src/screens/Admin.tsx).
+[src/screens/Admin.tsx](../src/screens/Admin.tsx).
 
 1. `Teachers` → an `active` row's action is `Suspend`.
 2. A dialog titled "Suspend this teacher?" states the consequence: "They lose access
@@ -766,7 +766,7 @@ seconds so a slow browser does not have the download cancelled underneath it.
 3. No navigation, no Today, no editor, no Administration.
 4. **Reminders stop too.** The reminder sweep excludes a suspended teacher's subscriptions
    through the membership join, so suspension silences notifications as well as access
-   ([worker/scheduled.ts](worker/scheduled.ts)).
+   ([worker/scheduled.ts](../worker/scheduled.ts)).
 5. **Offline nuance, stated honestly in the UI.** The suspension takes effect on the next
    *request*. A device that is offline makes no request, so lessons already in IndexedDB remain
    readable until the teacher comes back online or signs out — which is why both the suspension
@@ -798,7 +798,7 @@ found", the advice to ask an administrator to invite the address, and `Sign out`
 ## 14. State vocabulary used across every journey
 
 Consistency is the point of having a shared component set, so these behave identically wherever
-they appear ([src/components/ui.tsx](src/components/ui.tsx)).
+they appear ([src/components/ui.tsx](../src/components/ui.tsx)).
 
 | State | Component | Behaviour |
 |---|---|---|

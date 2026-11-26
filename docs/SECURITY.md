@@ -15,6 +15,10 @@ The governing rule for both documents: **if the code, setting, configuration, te
 log that proves a guardrail exists cannot be pointed at, the guardrail is treated as
 missing.**
 
+Line numbers are accurate as of 2026-11-27 against a working tree that was being actively
+edited. Where a line has moved, the symbol, policy or route name beside it is the stable
+anchor — search for that rather than trusting the number.
+
 ---
 
 ## 1. Authentication
@@ -857,7 +861,8 @@ as a clean "quota exhausted" state with a usable fallback message, not an error
 
 Much of this codebase was written with AI assistance. The guardrails are `npm run
 verify` (lint with `--max-warnings=0`, two typecheck passes, the full test suite, and a
-production build), 170 passing tests including access-control tests against real
+production build), 175 passing tests at the time of this audit — `npm test` prints the
+current figure — including access-control tests against real
 Postgres, and the architecture decision records in `docs/adr/`. What does not yet exist
 is a CI pipeline that enforces that gate or a recorded human security review — see §11
 and `docs/SECURITY_AUDIT.md` check 50.
@@ -924,17 +929,20 @@ Each item names the file and the realistic consequence.
    the function as the user rather than through the route. The fix is to forward the
    user's own token, never to add a user-id parameter (see §2).
 2. **Shared quizzes expose the answer key at the database layer.**
-   `worker/routes/quizzes.ts:109-123` requires `owner_id = auth.uid()` for
-   `/api/quizzes/:id/answers`, and the comment above it claims a shared quiz's answer key
-   is not readable. That claim does not hold outside the Worker. The browser legitimately
-   holds the Supabase URL and anon key (`/api/config`) plus the teacher's own JWT, so it
-   can query PostgREST directly; `quizzes_select_shared`
-   (`supabase/migrations/0006_rls.sql:216-226`) grants `SELECT` on the **whole row**,
-   including the `body` column that contains the answer key, to every active member. The
-   same applies to the `assessment` and `teacher_notes` sections inside a shared lesson's
-   `body`. RLS is row-level, not column-level, and `shared/present.ts` only shapes the
-   Worker's own responses. The fix is column-level: move answers and teacher-only
-   sections out of the shared row, or revoke `SELECT (body)` and serve it through a view.
+   `quizzes_select_shared` (`supabase/migrations/0006_rls.sql:216-226`) grants `SELECT`
+   on the whole `quizzes` row — including the `body` column that holds the answer key —
+   to every active member once the quiz is shared, and `lessons_select_shared` does the
+   same for `lessons.body`, which contains the `assessment` and `teacher_notes` sections.
+   `tests/integration/rls.test.ts:261-337` asserts this directly: a colleague reading a
+   shared quiz gets `body.questions[0].answer` defined. That test's comment argues the
+   protection belongs in the route rather than the policy, and
+   `worker/routes/quizzes.ts:112-130` does filter by `owner_id` — but the route is not
+   the boundary. `/api/config` gives the browser the Supabase URL and anon key, and the
+   teacher holds their own JWT, so the same query runs straight against PostgREST. The
+   fix is column-level: revoke `SELECT (body)` and serve it through a view or RPC that
+   returns the key only to the owner, or move the teacher-only sections into their own
+   table.
+
 3. **A teacher can publish another teacher's lesson or quiz by id.**
    `resources_insert_own` (generated at `supabase/migrations/0006_rls.sql:154-157`)
    requires only `owner_id = auth.uid()` and active membership. It does **not** check
@@ -1016,12 +1024,12 @@ Each item names the file and the realistic consequence.
 ## Verifying this document
 
 ```bash
-npm run verify     # lint (0 warnings) + typecheck + 170 tests + production build
+npm run verify     # lint (0 warnings) + typecheck + full test suite + production build
 npm audit          # expect 0 vulnerabilities
 npm run test:rls   # access-control and quota tests, verbose
 ```
 
-Last verified in this working tree: `npm test` → 10 files, 170 tests passed;
+Last verified in this working tree: `npm test` → 10 files, 175 tests passed;
 `npm audit --json` → 0 vulnerabilities across 639 packages; `dist/client` contains no
 `.map` files and no secret literals.
 

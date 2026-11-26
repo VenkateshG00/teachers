@@ -7,7 +7,7 @@ import { ApiError } from '../../shared/errors.js';
 import { PushSubscribeSchema } from '../../shared/api.js';
 import { LANGUAGES } from '../../shared/constants.js';
 import { json, noContent, readJson, Router } from '../http.js';
-import { userClient, serviceClient } from '../supabase.js';
+import { userClient, preMembershipClient } from '../supabase.js';
 import { authenticate } from '../auth.js';
 import { enforceRateLimit } from '../ratelimit.js';
 import type { AuthedContext, PublicContext } from '../context.js';
@@ -41,7 +41,18 @@ export function registerPublicRoutes(router: Router<PublicContext>): void {
     const user = await authenticate(ctx.request, ctx.env);
     await enforceRateLimit(ctx.env, ctx.log, 'admin', `claim:${user.userId}`);
 
-    const db = serviceClient(ctx.env);
+    /*
+     * The user's OWN token, not the service role.
+     *
+     * `app_claim_invitation()` derives identity from `auth.uid()`. The
+     * service-role key carries no `sub` claim, so calling it that way made
+     * auth.uid() NULL, the function took its null branch, and the endpoint
+     * returned `claimed: false` every time — the teacher it exists for stayed
+     * stuck. Forwarding the user's token is also the only safe shape: passing a
+     * user id as a parameter instead would turn this into an impersonation
+     * endpoint.
+     */
+    const db = preMembershipClient(user.token, ctx.env);
     const rows = await db.rpc<{ claimed: boolean; workspace_id: string | null }[]>(
       'app_claim_invitation',
       {},

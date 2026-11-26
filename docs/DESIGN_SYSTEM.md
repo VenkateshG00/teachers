@@ -1,13 +1,13 @@
 # LessonWell — Design system
 
 This document records the design system as implemented. Every value below is taken from
-[src/styles/tokens.css](src/styles/tokens.css), [src/styles/base.css](src/styles/base.css),
-[src/styles/app.css](src/styles/app.css) and [src/styles/print.css](src/styles/print.css), and
-every component behaviour from [src/components/ui.tsx](src/components/ui.tsx) and
-[src/components/Diagram.tsx](src/components/Diagram.tsx). Where something is defined but not
+[src/styles/tokens.css](../src/styles/tokens.css), [src/styles/base.css](../src/styles/base.css),
+[src/styles/app.css](../src/styles/app.css) and [src/styles/print.css](../src/styles/print.css), and
+every component behaviour from [src/components/ui.tsx](../src/components/ui.tsx) and
+[src/components/Diagram.tsx](../src/components/Diagram.tsx). Where something is defined but not
 yet used, it says so.
 
-The four stylesheets are imported in order by [src/main.tsx](src/main.tsx): tokens, then base,
+The four stylesheets are imported in order by [src/main.tsx](../src/main.tsx): tokens, then base,
 then app, then print.
 
 ---
@@ -22,7 +22,7 @@ classes scattered through markup. Every value a component uses comes from the to
 The principles the code actually enforces:
 
 1. **One component vocabulary.** Every screen is built from the set in
-   [src/components/ui.tsx](src/components/ui.tsx), so loading, empty, error and saved states
+   [src/components/ui.tsx](../src/components/ui.tsx), so loading, empty, error and saved states
    look and behave the same everywhere. That is the stated point of having a design system.
 2. **Semantic HTML underneath.** Each component is a thin wrapper over a real element with token
    classes applied; none of them hides a `<div>` behind a fake button. Tappable timetable rows
@@ -47,17 +47,17 @@ The principles the code actually enforces:
 ## 2. Brand
 
 - **Name.** Configurable. `VITE_APP_NAME` is baked into the PWA manifest at build time
-  ([vite.config.ts](vite.config.ts)), `APP_NAME` is a Worker var
-  ([wrangler.jsonc](wrangler.jsonc)), and the header and sign-in screen read the name from the
+  ([vite.config.ts](../vite.config.ts)), `APP_NAME` is a Worker var
+  ([wrangler.jsonc](../wrangler.jsonc)), and the header and sign-in screen read the name from the
   public config with `LessonWell` as the fallback.
 - **Mark.** A 26×26px rounded square (`--radius-sm`) in `--c-primary` with the letter `L` in
   white at `--text-sm`, centred with `display: grid; place-items: center`. It is `aria-hidden`;
   the accessible name comes from the link's `aria-label` ("<app name> home"). There is no logo
   asset.
 - **Icons.** `/icons/icon-192.png`, `/icons/icon-512.png` and
-  `/icons/icon-maskable-512.png` in [public/icons/](public/icons/), referenced by the manifest
+  `/icons/icon-maskable-512.png` in [public/icons/](../public/icons/), referenced by the manifest
   and by `<link rel="icon">` and `<link rel="apple-touch-icon">` in
-  [index.html](index.html).
+  [index.html](../index.html).
 - **Theme colour.** `#1f5f4f` in both the document meta and the manifest; the manifest
   background colour is `#faf9f7`, matching `--c-bg`.
 - **Colour meaning.** Deep green was chosen as calm and distinct from the red and blue of most
@@ -74,7 +74,7 @@ The principles the code actually enforces:
 ## 3. Colour palette
 
 Every value is a custom property on `:root` in
-[src/styles/tokens.css](src/styles/tokens.css). The contrast figures are the ones recorded in
+[src/styles/tokens.css](../src/styles/tokens.css). The contrast figures are the ones recorded in
 the token comments.
 
 ### Surfaces
@@ -294,7 +294,7 @@ available without being the default.
 
 ## 8. Buttons
 
-[src/components/ui.tsx](src/components/ui.tsx) `Button` composes
+[src/components/ui.tsx](../src/components/ui.tsx) `Button` composes
 `btn btn-<variant> [btn-<size>] [btn-block]`.
 
 ### The base
@@ -582,7 +582,7 @@ sync — at the cost of the glyphs rendering slightly differently per platform. 
 they are sized by `.tabbar-icon` (1.25rem, `line-height: 1`); elsewhere they inherit.
 
 **Diagrams** are the one piece of real vector work.
-[src/components/Diagram.tsx](src/components/Diagram.tsx) renders eight validated diagram kinds —
+[src/components/Diagram.tsx](../src/components/Diagram.tsx) renders eight validated diagram kinds —
 `groups`, `array`, `number_line`, `fraction_bar`, `bar_chart`, `labeled_diagram`, `timeline`,
 `comparison` — as inline SVG from bounded numeric data. There is no
 `dangerouslySetInnerHTML` anywhere, so markup from a model cannot reach the DOM. The components
@@ -679,7 +679,7 @@ there is no bare `outline: none` anywhere in the stylesheets.
 .skip-link:focus { transform: translateY(0); }
 ```
 
-Rendered as the first element in the shell in [src/App.tsx](src/App.tsx), reading "Skip to
+Rendered as the first element in the shell in [src/App.tsx](../src/App.tsx), reading "Skip to
 content" and targeting `#main`, which is the `id` on `<main className="app-main">`. It is moved
 off-screen with a transform rather than `display: none`, so it is still in the tab order, and it
 sits at the toast layer so nothing can cover it when focused.
@@ -771,7 +771,7 @@ of a room loses contrast. In print, text becomes `#000000` and borders `#999999`
   carried in the adjacent text "Step N of 4: <label>".
 - A `.sr-only` utility exists (clipped, 1px, still focusable) but is not currently used by any
   component.
-- `<noscript>` in [index.html](index.html) explains that JavaScript is required.
+- `<noscript>` in [index.html](../index.html) explains that JavaScript is required.
 
 ---
 
@@ -821,7 +821,7 @@ Layout, from `app.css`:
 - `.class-mode .diagram-caption` grows from `--text-sm`/muted to `--text-base`/`--c-text`.
 
 What Class Mode deliberately does **not** do is hide anything with CSS. The payload it renders
-is built from an allowlist in [shared/present.ts](shared/present.ts) and contains no teacher
+is built from an allowlist in [shared/present.ts](../shared/present.ts) and contains no teacher
 notes, no assessment guidance and no answers. The styling is about legibility; the privacy is
 structural.
 
@@ -831,7 +831,7 @@ structural.
 
 ## 17. Print
 
-[src/styles/print.css](src/styles/print.css), entirely inside `@media print` apart from the
+[src/styles/print.css](../src/styles/print.css), entirely inside `@media print` apart from the
 single `.print-only { display: none }` default.
 
 ### Why it exists
@@ -911,7 +911,7 @@ it.
 "Generous enough to actually write in." 28pt is roughly 10mm of clear height with a ruled line
 beneath it, and the asymmetric margin (6pt above, 12pt below) separates one question's answer
 space from the next question's text.
-[src/screens/WorksheetPrint.tsx](src/screens/WorksheetPrint.tsx) emits one
+[src/screens/WorksheetPrint.tsx](../src/screens/WorksheetPrint.tsx) emits one
 `<span className="answer-space print-only" aria-hidden="true" />` per practice item — so it is
 invisible on screen, present on paper, and never announced to a screen reader.
 

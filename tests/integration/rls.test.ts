@@ -205,7 +205,7 @@ describe('custom subjects', () => {
 });
 
 describe('explicit sharing', () => {
-  it('a shared lesson becomes readable, and nothing else does', async () => {
+  it('a shared lesson becomes discoverable, and nothing else does', async () => {
     const [resource] = await db.asUser<{ id: string }>(
       USERS.teacherA,
       `insert into resources (workspace_id, owner_id, kind, title, lesson_id)
@@ -224,8 +224,19 @@ describe('explicit sharing', () => {
       [ws.id, resource!.id, USERS.teacherA],
     );
 
+    // The resource becomes visible — that is what sharing means.
     expect(await countAs(USERS.teacherB, 'resources')).toBe(1);
-    expect(await countAs(USERS.teacherB, 'lessons')).toBe(1);
+
+    // But the lesson ROW stays unreadable. Since migration 0009 the content
+    // comes only from `app_shared_lesson()`, which strips the assessment and
+    // teacher-notes sections inside the database. Reading the row directly
+    // would have handed over both.
+    expect(await countAs(USERS.teacherB, 'lessons')).toBe(0);
+
+    const sanitised = await db.asUser(USERS.teacherB, 'select id from app_shared_lesson($1)', [
+      ws.teacherALessonId,
+    ]);
+    expect(sanitised).toHaveLength(1);
 
     // The brief's explicit requirement: the share must not reach anything else.
     expect(await countAs(USERS.teacherB, 'class_logs')).toBe(0);
@@ -258,14 +269,20 @@ describe('explicit sharing', () => {
   });
 });
 
-describe('a shared quiz does not expose its answer key', () => {
-  it('RLS grants a colleague read on a shared quiz, which is why the route filters by owner', async () => {
-    // This records the reason GET /api/quizzes/:id carries an explicit
-    // owner_id filter. RLS deliberately allows a colleague to READ a shared
-    // quiz row — that is what sharing means — and the row contains `body`,
-    // which contains the answer key. The protection is therefore in the route,
-    // not in the policy, and this test pins the policy behaviour that makes
-    // that filter necessary. Removing the filter would reintroduce the leak.
+describe('sharing does not expose answers or teacher notes', () => {
+  /*
+   * The important property: this is enforced in the DATABASE, not in the route.
+   *
+   * `GET /api/config` hands the browser the Supabase URL and anon key, because
+   * the client talks to Supabase Auth directly. A teacher can therefore query
+   * PostgREST themselves. An owner filter in a route handler would not stop
+   * them; only RLS and the sanitising functions do. These tests query the
+   * database the way that teacher would.
+   */
+  let sharedQuizId: string;
+  let sharedLessonId: string;
+
+  beforeAll(async () => {
     const [quiz] = await db.asService<{ id: string }>(
       `insert into quizzes (workspace_id, owner_id, subject_id, title, status, body)
        values ($1, $2, $3, 'Shared starter quiz', 'approved', $4::jsonb) returning id`,
@@ -288,52 +305,154 @@ describe('a shared quiz does not expose its answer key', () => {
               ],
               diagrams: [],
               points: 1,
-              answer: { choiceId: 'b', expected: null, rationale: null, criteria: [] },
+              answer: {
+                choiceId: 'b',
+                expected: null,
+                rationale: { en: 'Three groups of four.', te: '' },
+                criteria: [],
+              },
             },
           ],
         }),
       ],
     );
+    sharedQuizId = quiz!.id;
+    sharedLessonId = ws.teacherALessonId;
 
-    const [resource] = await db.asService<{ id: string }>(
-      `insert into resources (workspace_id, owner_id, kind, title, quiz_id)
-       values ($1, $2, 'quiz', 'Shared starter quiz', $3) returning id`,
-      [ws.id, USERS.teacherA, quiz!.id],
-    );
-    await db.asService(
-      `insert into resource_shares (workspace_id, resource_id, shared_by) values ($1, $2, $3)`,
-      [ws.id, resource!.id, USERS.teacherA],
-    );
+    for (const [kind, column, id] of [
+      ['quiz', 'quiz_id', sharedQuizId],
+      ['lesson', 'lesson_id', sharedLessonId],
+    ] as const) {
+      const [resource] = await db.asService<{ id: string }>(
+        `insert into resources (workspace_id, owner_id, kind, title, ${column})
+         values ($1, $2, $3, 'Shared item', $4) returning id`,
+        [ws.id, USERS.teacherA, kind, id],
+      );
+      await db.asService(
+        `insert into resource_shares (workspace_id, resource_id, shared_by) values ($1, $2, $3)`,
+        [ws.id, resource!.id, USERS.teacherA],
+      );
+    }
+  });
 
-    // The colleague CAN see the row — sharing works.
-    const visible = await db.asUser<{ id: string }>(
+  it('a colleague cannot read the shared quiz row at all', async () => {
+    // The row-level share policy was removed precisely so that `body` — which
+    // holds the answer key — is unreachable however the query is made.
+    const rows = await db.asUser(USERS.teacherB, 'select * from quizzes where id = $1', [
+      sharedQuizId,
+    ]);
+    expect(rows).toHaveLength(0);
+  });
+
+  it('a colleague cannot read the shared lesson row at all', async () => {
+    const rows = await db.asUser(USERS.teacherB, 'select * from lessons where id = $1', [
+      sharedLessonId,
+    ]);
+    expect(rows).toHaveLength(0);
+  });
+
+  it('the sanitised quiz function returns the questions without any answer', async () => {
+    const [shared] = await db.asUser<{ title: string; body: { questions: Record<string, unknown>[] } }>(
       USERS.teacherB,
-      'select id from quizzes where id = $1',
-      [quiz!.id],
+      'select title, body from app_shared_quiz($1)',
+      [sharedQuizId],
     );
-    expect(visible).toHaveLength(1);
+    expect(shared!.title).toBe('Shared starter quiz');
+    expect(shared!.body.questions).toHaveLength(1);
+    // The question and its choices survive; the key does not.
+    expect(shared!.body.questions[0]!.prompt).toBeDefined();
+    expect(shared!.body.questions[0]!.choices).toBeDefined();
+    expect('answer' in shared!.body.questions[0]!).toBe(false);
+    expect(JSON.stringify(shared)).not.toContain('Three groups of four');
+  });
 
-    // And the row they can see does contain the key, which is exactly why the
-    // API must not hand this row back to a non-owner.
-    const [row] = await db.asUser<{ body: { questions: { answer?: unknown }[] } }>(
+  it('the sanitised lesson function strips assessment and teacher notes', async () => {
+    const [shared] = await db.asUser<{ body: { sections: Record<string, unknown> } }>(
       USERS.teacherB,
-      'select body from quizzes where id = $1',
-      [quiz!.id],
+      'select body from app_shared_lesson($1)',
+      [sharedLessonId],
     );
-    expect(row!.body.questions[0]?.answer).toBeDefined();
+    const sections = shared!.body.sections;
+    expect(sections.explanation).toBeDefined();
+    expect(sections.practice).toBeDefined();
+    // The two teacher-only sections are gone, matching shared/present.ts.
+    expect('assessment' in sections).toBe(false);
+    expect('teacher_notes' in sections).toBe(false);
+    // And the marking guidance really is absent from the payload.
+    expect(JSON.stringify(shared)).not.toContain('accept a drawing of two groups');
+  });
 
-    // The owner-scoped query the route actually performs returns nothing for
-    // the colleague.
-    const ownerScoped = await db.asUser(
+  it('a teacher who is not a member of the workspace gets nothing', async () => {
+    const rows = await db.asUser(USERS.outsider, 'select * from app_shared_quiz($1)', [
+      sharedQuizId,
+    ]);
+    expect(rows).toHaveLength(0);
+  });
+
+  it('a suspended teacher gets nothing from the sanitised functions either', async () => {
+    const rows = await db.asUser(USERS.suspended, 'select * from app_shared_lesson($1)', [
+      sharedLessonId,
+    ]);
+    expect(rows).toHaveLength(0);
+  });
+
+  it('an unshared lesson is not reachable through the function', async () => {
+    const [unshared] = await db.asService<{ id: string }>(
+      `insert into lessons (workspace_id, owner_id, subject_id, title, body)
+       values ($1, $2, $3, 'Private lesson', $4::jsonb) returning id`,
+      [ws.id, USERS.teacherA, ws.subjects.maths, JSON.stringify({ version: 1, language: 'en', sections: {}, sources: [], assumptions: [] })],
+    );
+    const rows = await db.asUser(USERS.teacherB, 'select * from app_shared_lesson($1)', [
+      unshared!.id,
+    ]);
+    expect(rows).toHaveLength(0);
+    await db.asService('delete from lessons where id = $1', [unshared!.id]);
+  });
+});
+
+describe('publishing someone else\'s work', () => {
+  it('a teacher cannot create a resource pointing at a colleague lesson', async () => {
+    // Without the ownership check in resources_insert_own, a teacher who knew a
+    // colleague's lesson id could publish and share it workspace-wide.
+    await expect(
+      db.asUser(
+        USERS.teacherB,
+        `insert into resources (workspace_id, owner_id, kind, title, lesson_id)
+         values ($1, $2, 'lesson', 'Not mine', $3)`,
+        [ws.id, USERS.teacherB, ws.teacherALessonId],
+      ),
+    ).rejects.toSatisfy(isPermissionDenied);
+  });
+
+  it('a teacher cannot repoint their own resource at a colleague lesson', async () => {
+    const [mine] = await db.asUser<{ id: string }>(
       USERS.teacherB,
-      'select id from quizzes where id = $1 and owner_id = $2',
-      [quiz!.id, USERS.teacherB],
+      `insert into resources (workspace_id, owner_id, kind, title, url)
+       values ($1, $2, 'link', 'My link', 'https://example.test') returning id`,
+      [ws.id, USERS.teacherB],
     );
-    expect(ownerScoped).toHaveLength(0);
+    await expect(
+      db.asUser(USERS.teacherB, `update resources set kind = 'lesson', lesson_id = $1 where id = $2`, [
+        ws.teacherALessonId,
+        mine!.id,
+      ]),
+    ).rejects.toSatisfy(isPermissionDenied);
+    await db.asService('delete from resources where id = $1', [mine!.id]);
+  });
 
-    await db.asService('delete from resource_shares where resource_id = $1', [resource!.id]);
-    await db.asService('delete from resources where id = $1', [resource!.id]);
-    await db.asService('delete from quizzes where id = $1', [quiz!.id]);
+  it('a teacher can still publish their own lesson', async () => {
+    const [own] = await db.asService<{ id: string }>(
+      `insert into lessons (workspace_id, owner_id, subject_id, title, body)
+       values ($1, $2, $3, 'Teacher B lesson', $4::jsonb) returning id`,
+      [ws.id, USERS.teacherB, ws.subjects.maths, JSON.stringify({ version: 1, language: 'en', sections: {}, sources: [], assumptions: [] })],
+    );
+    const created = await db.asUser(
+      USERS.teacherB,
+      `insert into resources (workspace_id, owner_id, kind, title, lesson_id)
+       values ($1, $2, 'lesson', 'Mine', $3) returning id`,
+      [ws.id, USERS.teacherB, own!.id],
+    );
+    expect(created).toHaveLength(1);
   });
 });
 

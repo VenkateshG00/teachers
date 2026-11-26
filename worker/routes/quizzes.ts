@@ -80,8 +80,24 @@ export function registerQuizRoutes(router: Router<AuthedContext>): void {
       ],
       limit: 1,
     });
-    if (!row) throw new ApiError('not_found');
-    return json({ quiz: row });
+    if (row) return json({ quiz: row, shared: false });
+
+    // A quiz shared by a colleague, with every `answer` stripped inside the
+    // database. See migration 0009.
+    const [shared] = await db.rpc<
+      {
+        id: string;
+        title: string;
+        subject_id: string;
+        body: unknown;
+        shared_by: string;
+        updated_at: string;
+      }[]
+    >('app_shared_quiz', { p_quiz: id });
+
+    if (!shared) throw new ApiError('not_found');
+
+    return json({ quiz: { ...shared, status: 'approved', version: 0 }, shared: true });
   });
 
   /** Student-facing. Contains no answers at all. */

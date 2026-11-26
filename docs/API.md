@@ -59,12 +59,12 @@ suspended teacher's next request without any session-invalidation step.
 
 **Permission levels** used in this document:
 
-| Level | Meaning |
-| --- | --- |
-| *Public* | no token |
-| *Active member* | a verified token plus an `active` membership — the default for every authenticated route |
-| *Owner* | additionally, the handler or an RLS policy restricts the row to `owner_id = auth.uid()` |
-| *Super Admin* | additionally, `requireSuperAdmin(ctx.principal)` passes, i.e. `role = 'super_admin'` |
+| Level           | Meaning                                                                                  |
+| --------------- | ---------------------------------------------------------------------------------------- |
+| _Public_        | no token                                                                                 |
+| _Active member_ | a verified token plus an `active` membership — the default for every authenticated route |
+| _Owner_         | additionally, the handler or an RLS policy restricts the row to `owner_id = auth.uid()`  |
+| _Super Admin_   | additionally, `requireSuperAdmin(ctx.principal)` passes, i.e. `role = 'super_admin'`     |
 
 Where "Owner" is listed, the enforcement mechanism is named: either an explicit
 `owner_id` filter in the handler, or the RLS policies in
@@ -97,29 +97,29 @@ code**, so a route cannot answer `200` with an error body. An `ApiError`'s inter
 
 Full code table from `ERROR_CODES` and `ERROR_MESSAGES`:
 
-| Code | Status | Message shown to the teacher |
-| --- | --- | --- |
-| `invalid_request` | 400 | That request could not be understood. |
-| `validation_failed` | 400 | Some of the information provided is not valid. |
-| `payload_too_large` | 413 | That is larger than the allowed size. |
-| `unsupported_media_type` | 415 | That file type is not accepted. |
-| `unauthenticated` | 401 | Please sign in to continue. |
-| `session_expired` | 401 | Your session has expired. Please sign in again. |
-| `forbidden` | 403 | You do not have access to this. |
-| `account_suspended` | 403 | This account is suspended. Please contact your school administrator. |
-| `not_a_member` | 403 | This account is not a member of the school workspace. |
-| `mfa_required` | 403 | Confirm your identity to make this change. |
-| `not_found` | 404 | That item could not be found. |
-| `conflict` | 409 | That change conflicts with the current version. Reload and try again. |
-| `already_exists` | 409 | That already exists. |
-| `rate_limited` | 429 | Too many requests. Please wait a moment and try again. |
-| `ai_quota_exhausted` | 429 | The free daily AI limit has been reached. Planning, editing and saved lessons still work. |
-| `internal_error` | 500 | Something went wrong. Please try again. |
-| `ai_invalid_output` | 502 | The AI returned something unusable. Try again or write the section yourself. |
-| `ai_unavailable` | 503 | The AI assistant is unavailable right now. You can still write the lesson yourself. |
-| `upstream_unavailable` | 503 | A service this depends on is unavailable. Please try again shortly. |
-| `feature_not_configured` | 503 | This feature has not been configured by your administrator. |
-| `ai_timeout` | 504 | The AI took too long to respond. Try a shorter request. |
+| Code                     | Status | Message shown to the teacher                                                              |
+| ------------------------ | ------ | ----------------------------------------------------------------------------------------- |
+| `invalid_request`        | 400    | That request could not be understood.                                                     |
+| `validation_failed`      | 400    | Some of the information provided is not valid.                                            |
+| `payload_too_large`      | 413    | That is larger than the allowed size.                                                     |
+| `unsupported_media_type` | 415    | That file type is not accepted.                                                           |
+| `unauthenticated`        | 401    | Please sign in to continue.                                                               |
+| `session_expired`        | 401    | Your session has expired. Please sign in again.                                           |
+| `forbidden`              | 403    | You do not have access to this.                                                           |
+| `account_suspended`      | 403    | This account is suspended. Please contact your school administrator.                      |
+| `not_a_member`           | 403    | This account is not a member of the school workspace.                                     |
+| `mfa_required`           | 403    | Confirm your identity to make this change.                                                |
+| `not_found`              | 404    | That item could not be found.                                                             |
+| `conflict`               | 409    | That change conflicts with the current version. Reload and try again.                     |
+| `already_exists`         | 409    | That already exists.                                                                      |
+| `rate_limited`           | 429    | Too many requests. Please wait a moment and try again.                                    |
+| `ai_quota_exhausted`     | 429    | The free daily AI limit has been reached. Planning, editing and saved lessons still work. |
+| `internal_error`         | 500    | Something went wrong. Please try again.                                                   |
+| `ai_invalid_output`      | 502    | The AI returned something unusable. Try again or write the section yourself.              |
+| `ai_unavailable`         | 503    | The AI assistant is unavailable right now. You can still write the lesson yourself.       |
+| `upstream_unavailable`   | 503    | A service this depends on is unavailable. Please try again shortly.                       |
+| `feature_not_configured` | 503    | This feature has not been configured by your administrator.                               |
+| `ai_timeout`             | 504    | The AI took too long to respond. Try a shorter request.                                   |
 
 `mfa_required` is declared in the error vocabulary but **no code path throws it**; there
 is no MFA step in this implementation.
@@ -165,16 +165,16 @@ database call.
 **Pagination.** `ListQuerySchema` ([shared/api.ts](../shared/api.ts)) is `.strict()` and
 accepts:
 
-| Parameter | Type | Default | Bound |
-| --- | --- | --- | --- |
-| `limit` | coerced integer | 50 | 1 – 100 (`LIMITS.pageSize`) |
-| `offset` | coerced integer | 0 | 0 – 100 000 |
-| `subjectId`, `classId`, `termId` | uuid | — | optional |
-| `grade` | string | — | max 20 |
-| `language` | `en` \| `te` \| `both` | — | optional |
-| `status` | `draft` \| `approved` \| `archived` | — | optional |
-| `search` | string | — | max 120 |
-| `scope` | `mine` \| `shared` \| `all` | `mine` | — |
+| Parameter                        | Type                                | Default | Bound                       |
+| -------------------------------- | ----------------------------------- | ------- | --------------------------- |
+| `limit`                          | coerced integer                     | 50      | 1 – 100 (`LIMITS.pageSize`) |
+| `offset`                         | coerced integer                     | 0       | 0 – 100 000                 |
+| `subjectId`, `classId`, `termId` | uuid                                | —       | optional                    |
+| `grade`                          | string                              | —       | max 20                      |
+| `language`                       | `en` \| `te` \| `both`              | —       | optional                    |
+| `status`                         | `draft` \| `approved` \| `archived` | —       | optional                    |
+| `search`                         | string                              | —       | max 120                     |
+| `scope`                          | `mine` \| `shared` \| `all`         | `mine`  | —                           |
 
 Because the schema is strict, **sending an unrecognised query parameter to any endpoint
 that uses `ListQuerySchema` is a `400 validation_failed`**, and so is sending a
@@ -197,13 +197,13 @@ No list response is wrapped in a pagination envelope: there is no total count, n
 Fixed-window counters in Postgres, from `RATE_LIMITS` in
 [worker/ratelimit.ts](../worker/ratelimit.ts):
 
-| Bucket | Limit | Window | Applied to |
-| --- | --- | --- | --- |
-| `api` | 240 | 60 s | by **IP** before any token work on every authenticated request; then by **user id** for every `GET` |
-| `write` | 90 | 60 s | by user id for `POST`, `PATCH` and `DELETE` outside `/api/admin/` |
-| `admin` | 30 | 60 s | by user id for every path under `/api/admin/`, of any method |
-| `ai` | 10 | 60 s | by user id, additionally, inside `/api/ai/generate`, `/api/ai/regenerate` and `/api/ai/translate` |
-| `upload` | 12 | 300 s | by user id, additionally, inside `/api/attachments/upload-url` and `/api/imports/timetable/preview` |
+| Bucket   | Limit | Window | Applied to                                                                                          |
+| -------- | ----- | ------ | --------------------------------------------------------------------------------------------------- |
+| `api`    | 240   | 60 s   | by **IP** before any token work on every authenticated request; then by **user id** for every `GET` |
+| `write`  | 90    | 60 s   | by user id for `POST`, `PATCH` and `DELETE` outside `/api/admin/`                                   |
+| `admin`  | 30    | 60 s   | by user id for every path under `/api/admin/`, of any method                                        |
+| `ai`     | 10    | 60 s   | by user id, additionally, inside `/api/ai/generate`, `/api/ai/regenerate` and `/api/ai/translate`   |
+| `upload` | 12    | 300 s  | by user id, additionally, inside `/api/attachments/upload-url` and `/api/imports/timetable/preview` |
 
 The IP comes from `CF-Connecting-IP`, which Cloudflare sets and a client cannot forge;
 `X-Forwarded-For` is deliberately not consulted, because it is attacker-controlled and
@@ -229,7 +229,7 @@ effective limit of 15 per minute for them.
 
 - **AI endpoints** require an `idempotencyKey` in the body (8–128 characters). The same
   key with the same request fingerprint returns the stored response with
-  `replayed: true` and spends no quota. The same key with a *different* fingerprint is
+  `replayed: true` and spends no quota. The same key with a _different_ fingerprint is
   refused as `400 invalid_request`. A key whose request is still running returns
   `409 conflict`. See `app_ai_reserve` in [docs/DATABASE.md](DATABASE.md) §12.3.
 - **`POST /api/push/subscribe`** is idempotent by endpoint: an existing row is updated
@@ -247,7 +247,7 @@ effective limit of 15 per minute for them.
   (`/api/lessons/:id`, `/api/quizzes/:id`, `/api/slots/:id`, `/api/exceptions/:id`,
   `/api/push/subscribe`, `/api/resources/:id/share`). Those that read first return `404`
   on a second call (`/api/attachments/:id`, `/api/admin/invites/:id`). `DELETE
-  /api/classes/:id` and `DELETE /api/tasks/:id` return `404` once the row no longer
+/api/classes/:id` and `DELETE /api/tasks/:id` return `404` once the row no longer
   matches.
 
 ---
@@ -257,6 +257,27 @@ effective limit of 15 per minute for them.
 Registered by `registerPublicRoutes` in
 [worker/routes/core.ts](../worker/routes/core.ts) on the public router, which is matched
 **before** any authentication work.
+
+### `POST /api/claim-invitation`
+
+- **Purpose.** Links an outstanding invitation to the signed-in user's own account.
+- **Permission.** Authenticated, but deliberately **not** a member — this is registered
+  on the public router because the caller is in the one state `requirePrincipal` rejects.
+  The bearer token is still fully verified; only the membership requirement is skipped.
+- **Why it exists.** `app_handle_new_user` claims an invitation on a trigger attached to
+  INSERT on `auth.users`, so it can only ever fire for a _new_ account. An invited
+  teacher who already had an account would otherwise remain at "No workspace found"
+  permanently, with no self-service route, because public registration is disabled.
+- **Request body.** None (`{}`).
+- **Response `200`.** `{ claimed: boolean, workspaceId: string | null }`.
+- **Side effects.** On success, sets `memberships.user_id`, `status = 'active'` and
+  `activated_at`, clears `invited_email`, and creates a `profiles` row.
+- **Idempotency.** Safe to call repeatedly. A second call returns
+  `{ claimed: false, workspaceId }` for an existing member and
+  `{ claimed: false, workspaceId: null }` when there is nothing to claim.
+- **Security.** The email is read from `auth.users` inside the database function, never
+  from the request, so a caller cannot claim an invitation addressed to anyone else.
+  Rate limited on the `admin` bucket.
 
 ### `GET /api/health`
 
@@ -330,8 +351,8 @@ Registered by `registerMeRoutes` in
   both an explicit filter and the `profiles_select` policy; the workspace read by
   `workspaces_select`.
 - **Response `200`.** `{ user: { id, email, displayName, preferredLanguage, onboarded },
-  membership: { workspaceId, role, status }, workspace: { id, name, timezone,
-  teaching_days, default_language } | null, capabilities }`. `onboarded` is
+membership: { workspaceId, role, status }, workspace: { id, name, timezone,
+teaching_days, default_language } | null, capabilities }`. `onboarded` is
   `Boolean(profile.onboarded_at)`. `email` comes from the verified JWT, not the
   database. If the profile row is missing, `displayName` falls back to `''` and
   `preferredLanguage` to `'en'` rather than erroring.
@@ -346,14 +367,14 @@ Registered by `registerMeRoutes` in
 - **Request body.** `UpdateProfileSchema`, declared inline in
   [worker/routes/core.ts](../worker/routes/core.ts) (not in `shared/api.ts`):
   `{ displayName?: string (1–120, trimmed), preferredLanguage?: 'en'|'te'|'both',
-  onboarded?: boolean }`, `.strict()`.
+onboarded?: boolean }`, `.strict()`.
 - **Response `200`.** `{ profile: { id, display_name, preferred_language, onboarded_at } }`.
 - **Errors.** `400 invalid_request` when the body parses but yields an empty patch.
   `400 validation_failed` on a bad field or an unknown key.
 - **Side effects.** `onboarded: true` sets `onboarded_at` to the current timestamp;
   `false` sets it to `null`. The `profiles_touch` trigger updates `updated_at`.
 - **Idempotency.** Idempotent for `displayName` and `preferredLanguage`; `onboarded:
-  true` rewrites the timestamp on each call.
+true` rewrites the timestamp on each call.
 
 ### `POST /api/push/subscribe`
 
@@ -361,7 +382,7 @@ Registered by `registerMeRoutes` in
 - **Permission.** Active member; the row is pinned to `user_id = auth.uid()` by
   `push_write`.
 - **Request body.** `PushSubscribeSchema`: `{ endpoint: url (max 1000), keys: { p256dh:
-  1–200, auth: 1–100 }, reminderTime?: 'HH:MM' (default '07:00') }`, `.strict()`.
+1–200, auth: 1–100 }, reminderTime?: 'HH:MM' (default '07:00') }`, `.strict()`.
 - **Validation.** Beyond the schema, the handler re-parses `endpoint` as a URL and
   requires `https:`, so the scheduled sender cannot be pointed at an arbitrary or
   plaintext host.
@@ -376,6 +397,10 @@ Registered by `registerMeRoutes` in
   `push_subscriptions_unique (endpoint)`.
 
 ### `DELETE /api/push/subscribe`
+
+- **Query.** `endpoint=<push endpoint>` removes just that device. Without it, **every**
+  device belonging to the caller is unsubscribed. The client always sends the endpoint,
+  so that turning reminders off on a phone does not also turn them off elsewhere.
 
 - **Purpose.** Remove **all** of the caller's push subscriptions.
 - **Permission.** Owner — filtered on `user_id = auth.uid()`.
@@ -393,7 +418,7 @@ Registered by `registerMeRoutes` in
 - **Response `200`.** `{ available: false, subscriptions: [] }` when
   `capabilities.push` is false — a normal `200`, not an error. Otherwise
   `{ available: true, subscriptions: [{ id, reminder_time, enabled, failure_count,
-  last_success_at, created_at }] }`, capped at 10 rows. The `endpoint`, `p256dh` and
+last_success_at, created_at }] }`, capped at 10 rows. The `endpoint`, `p256dh` and
   `auth` values are **not** selected, so the per-browser secrets never return to the
   client.
 
@@ -427,7 +452,7 @@ about shape.
   `?status=archived` is the only way to include archived rows, and it includes
   non-archived ones too.
 - **Response `200`.** `{ subjects: [{ id, code, name, name_te, colour, visibility,
-  owner_id, archived }] }`, ordered `name.asc`.
+owner_id, archived }] }`, ordered `name.asc`.
 
 ### `POST /api/subjects`
 
@@ -438,8 +463,8 @@ about shape.
   handler gives a clear message, and `subjects_insert_own` / `subjects_admin_all` enforce
   it in the database regardless.
 - **Request body.** `CreateSubjectSchema`: `{ name: 1–80, nameTe?: ≤80 (default ''),
-  code: 2–40 lowercased, `^[a-z0-9][a-z0-9_-]*$`, visibility?: 'private'|'shared'
-  (default 'private'), colour?: '#rrggbb' (default '#1f5f4f') }`, `.strict()`.
+code: 2–40 lowercased, `^[a-z0-9][a-z0-9_-]*$`, visibility?: 'private'|'shared'
+(default 'private'), colour?: '#rrggbb' (default '#1f5f4f') }`, `.strict()`.
 - **Response `201`.** `{ subject: { …SUBJECT_FIELDS } }`.
 - **Errors.** `403 forbidden` when a non-admin requests `visibility: 'shared'`.
   `409 already_exists` when the code is taken (`subjects_code_unique`).
@@ -480,7 +505,7 @@ about shape.
 ### `POST /api/classes`
 
 - **Request body.** `CreateClassSchema`: `{ name: 1–80, grade: 1–20, section?: ≤20
-  (default ''), subjectId: uuid }`, `.strict()`.
+(default ''), subjectId: uuid }`, `.strict()`.
 - **Response `201`.** `{ class: { … } }`.
 - **Errors.** `409 already_exists` on `classes_unique`.
   `500 internal_error` if `subjectId` names a subject the caller cannot see — the foreign
@@ -511,7 +536,7 @@ about shape.
   Note that it uses `userClient`, not the service role, so the policy is the real
   boundary.
 - **Request body.** `CreateTermSchema`: `{ name: 1–60, startDate: 'YYYY-MM-DD',
-  endDate: 'YYYY-MM-DD' }`, `.strict()`, refined so `startDate <= endDate` (error on
+endDate: 'YYYY-MM-DD' }`, `.strict()`, refined so `startDate <= endDate` (error on
   `endDate`: "the term must not end before it starts"). The database repeats the rule as
   `terms_order`.
 - **Response `201`.** `{ term: { id, name, start_date, end_date } }`.
@@ -525,13 +550,13 @@ about shape.
 - **Query.** `ListQuerySchema`; uses `subjectId`, `classId`, `termId`, `limit`,
   `offset`.
 - **Response `200`.** `{ topics: [{ id, subject_id, class_id, term_id, unit, title,
-  title_te, objectives, sequence, status }] }`, ordered `sequence.asc,title.asc`.
+title_te, objectives, sequence, status }] }`, ordered `sequence.asc,title.asc`.
 
 ### `POST /api/topics`
 
 - **Request body.** `CreateTopicSchema`: `{ subjectId: uuid, classId?: uuid|null,
-  termId?: uuid|null, unit?: ≤120, title: 1–200, titleTe?: ≤200, objectives?: string[]
-  (≤10 entries, each ≤300), sequence?: 0–999 }`, `.strict()`.
+termId?: uuid|null, unit?: ≤120, title: 1–200, titleTe?: ≤200, objectives?: string[]
+(≤10 entries, each ≤300), sequence?: 0–999 }`, `.strict()`.
 - **Response `201`.** `{ topic: { … } }`.
 - **Validation.** The 10-objective bound is enforced by Zod and again by
   `topics_objectives_bounded`; `topics_objectives_array` guards the `jsonb` type.
@@ -543,7 +568,7 @@ about shape.
 - **Purpose.** Move a topic through its teaching status.
 - **Permission.** Owner — `syllabus_topics_update_own`.
 - **Request body.** `UpdateTopicProgressSchema`: `{ status: 'not_started' |
-  'in_progress' | 'taught' | 'needs_revision' }`, `.strict()`.
+'in_progress' | 'taught' | 'needs_revision' }`, `.strict()`.
 - **Response `200`.** `{ topic: { … } }`.
 - **Errors.** `404 not_found` when no row matched.
 - **Idempotency.** Idempotent.
@@ -575,7 +600,7 @@ agree on what "the periods on this date" means; the collapsing itself is the pur
     dueTasks: [...], toPrepare: [periodKey] }
   ```
   `TeachingDay` is `{ date, weekday, timeZone, calendarDay, isTeachingDay, periods[],
-  cancelled[] }`. `phase` is one of `upcoming`, `starting_soon` (within 15 minutes),
+cancelled[] }`. `phase` is one of `upcoming`, `starting_soon` (within 15 minutes),
   `in_progress`, `finished`, derived from the clock and never stored. Each period's
   `plan.offlineReady` is **always `false`** from the server: offline readiness is a
   device-local fact the client overlays from IndexedDB. `dueTasks` are incomplete tasks
@@ -604,14 +629,14 @@ agree on what "the periods on this date" means; the collapsing itself is the pur
 - **Permission.** Owner — `schedule_slots_select_own`.
 - **Query.** None. Fixed `limit: 500`, ordered `weekday.asc,start_time.asc`.
 - **Response `200`.** `{ slots: [{ id, weekday, start_time, end_time, class_id,
-  subject_id, period_label, room, active_from, active_until }] }`, with the times
+subject_id, period_label, room, active_from, active_until }] }`, with the times
   truncated from `HH:MM:SS` to `HH:MM`.
 
 ### `POST /api/slots`
 
 - **Request body.** `CreateSlotSchema`: `{ weekday, startTime: 'HH:MM', endTime:
-  'HH:MM', classId: uuid, subjectId: uuid, periodLabel?: ≤40, room?: ≤40|null,
-  activeFrom?: date|null, activeUntil?: date|null }`, `.strict()`, refined so
+'HH:MM', classId: uuid, subjectId: uuid, periodLabel?: ≤40, room?: ≤40|null,
+activeFrom?: date|null, activeUntil?: date|null }`, `.strict()`, refined so
   `startTime < endTime`.
 - **Response `201`.** `{ slot: { … } }`.
 - **Errors.** `409 already_exists` on `slots_no_duplicate` — one teacher cannot be in two
@@ -632,12 +657,12 @@ agree on what "the periods on this date" means; the collapsing itself is the pur
 - **Purpose.** Cancel, move or replace one period on one date.
 - **Permission.** Owner — `period_exceptions_insert_own`.
 - **Request body.** `CreateExceptionSchema`: `{ slotId: uuid, originalDate: date, kind:
-  'cancelled'|'moved'|'replaced', movedToDate?: date|null, movedToStartTime?:
-  'HH:MM'|null, movedToEndTime?: 'HH:MM'|null, replacementSubjectId?: uuid|null, note?:
-  ≤300|null }`, `.strict()`, with refinements requiring `movedToDate` for `moved` and
+'cancelled'|'moved'|'replaced', movedToDate?: date|null, movedToStartTime?:
+'HH:MM'|null, movedToEndTime?: 'HH:MM'|null, replacementSubjectId?: uuid|null, note?:
+≤300|null }`, `.strict()`, with refinements requiring `movedToDate` for `moved` and
   `replacementSubjectId` for `replaced`.
 - **Response `201`.** `{ exception: { id, slot_id, original_date, kind, moved_to_date,
-  note } }`.
+note } }`.
 - **Errors.** `409 already_exists` on `exceptions_unique (slot_id, original_date)`. The
   comment in the handler is explicit that surfacing this as a conflict lets the client
   offer "replace the existing change?" rather than silently stacking exceptions.
@@ -662,7 +687,7 @@ agree on what "the periods on this date" means; the collapsing itself is the pur
 
 - **Permission.** **Super Admin** — `requireSuperAdmin`, then `calendar_days_admin_write`.
 - **Request body.** `CreateCalendarDaySchema`: `{ date: 'YYYY-MM-DD', kind:
-  'holiday'|'non_teaching'|'event', label: 1–120 }`, `.strict()`.
+'holiday'|'non_teaching'|'event', label: 1–120 }`, `.strict()`.
 - **Response `201`.** `{ day: { id, date, kind, label } }`.
 - **Errors.** `403 forbidden` for a teacher. `409 already_exists` on
   `calendar_days_unique (workspace_id, date)` — one entry per date, so changing a day's
@@ -689,7 +714,7 @@ Registered by `registerLessonRoutes` in
   `search`, `limit`, `offset`. `scope=mine` (the default) adds
   `owner_id = auth.uid()`. `search` becomes a PostgREST `title=ilike.*<term>*`.
 - **Response `200`.** `{ lessons: [{ id, title, subject_id, class_id, topic_id, term_id,
-  period_key, period_date, duration_minutes, status, version, updated_at }] }`, ordered
+period_key, period_date, duration_minutes, status, version, updated_at }] }`, ordered
   `updated_at.desc`. **The `body` is not included** in the list projection.
 
 ### `GET /api/lessons/:id`
@@ -706,7 +731,7 @@ Registered by `registerLessonRoutes` in
 - **Purpose.** The Class Mode payload.
 - **Permission.** Owner, or any active member if shared.
 - **Response `200`.** `{ presentation: { title, language, sections: [{ kind, label,
-  body, items, diagrams }] } }`.
+body, items, diagrams }] } }`.
 - **Validation and guarantees.** The stored body is re-parsed with
   `LessonBodySchema.parse` (so a row that fails validation raises, rather than
   rendering wrongly), projected by `toPresentation`
@@ -722,8 +747,8 @@ Registered by `registerLessonRoutes` in
 ### `POST /api/lessons`
 
 - **Request body.** `CreateLessonSchema`: `{ title: 1–200, subjectId: uuid, classId?:
-  uuid|null, topicId?: uuid|null, termId?: uuid|null, periodKey?: ≤120|null,
-  periodDate?: date|null, durationMinutes?: 5–240 (default 40), body: LessonBodySchema }`,
+uuid|null, topicId?: uuid|null, termId?: uuid|null, periodKey?: ≤120|null,
+periodDate?: date|null, durationMinutes?: 5–240 (default 40), body: LessonBodySchema }`,
   `.strict()`.
 - **Response `201`.** `{ lesson: { …LESSON_FIELDS } }`.
 - **Side effects.** `status` is forced to `'draft'`; it is not accepted from the body.
@@ -744,10 +769,10 @@ Registered by `registerLessonRoutes` in
 ### `PATCH /api/lessons/:id`
 
 - **Purpose.** Save an edit, or approve or archive a lesson.
-- **Permission.** Owner — `lessons_update_own`. Note that a *shared* lesson is readable
+- **Permission.** Owner — `lessons_update_own`. Note that a _shared_ lesson is readable
   by other members but not writable: the update policy pins `owner_id = auth.uid()`.
 - **Request body.** `UpdateLessonSchema`: `{ title?, body?, status?, topicId?,
-  periodKey?, periodDate?, durationMinutes?, expectedVersion: integer >= 0 }`,
+periodKey?, periodDate?, durationMinutes?, expectedVersion: integer >= 0 }`,
   `.strict()`. `expectedVersion` is **required**.
 - **Response `200`.** `{ lesson: { … } }` with the incremented `version`.
 - **Errors.**
@@ -779,8 +804,8 @@ Registered by `registerLessonRoutes` in
 - **Permission.** Reads the source under RLS (so a shared lesson can be copied); the copy
   is created with the caller as `owner_id`.
 - **Request body.** `CopyLessonSchema`: `{ targetClassId?: uuid|null, targetTermId?:
-  uuid|null, targetPeriodKey?: ≤120|null, targetPeriodDate?: date|null, newTitle?:
-  1–200 }`, `.strict()`.
+uuid|null, targetPeriodKey?: ≤120|null, targetPeriodDate?: date|null, newTitle?:
+1–200 }`, `.strict()`.
 - **Response `201`.** `{ lesson: { … } }`.
 - **Side effects.** The copy's `subject_id`, `topic_id`, `duration_minutes` and `body`
   come from the source; `class_id` and `term_id` fall back to the source when the target
@@ -796,16 +821,16 @@ Registered by `registerLessonRoutes` in
 - **Permission.** Owner — `carry_forwards_insert_own` and
   `syllabus_topics_update_own`.
 - **Request body.** `CarryForwardSchema`: `{ topicId: uuid, fromPeriodDate: date,
-  toPeriodDate: date, toPeriodKey: ≤120, reason: 'not_covered'|'ran_out_of_time'|
-  'class_cancelled'|'needs_revision', note?: ≤300 }`, `.strict()`.
+toPeriodDate: date, toPeriodKey: ≤120, reason: 'not_covered'|'ran_out_of_time'|
+'class_cancelled'|'needs_revision', note?: ≤300 }`, `.strict()`.
 - **Response `201`.** `{ carryForward: { id, topic_id, from_period_date, to_period_date,
-  to_period_key, reason, note } }`.
+to_period_key, reason, note } }`.
 - **Side effects.** **Two writes.** The `carry_forwards` row, then
   `update syllabus_topics set status = 'needs_revision'` for that topic, so the syllabus
   view and the weekly review agree with the planner about what still needs teaching. The
   two are not in one transaction: if the second fails the first remains.
 - **Errors.** `409 already_exists` on `carry_forward_unique (topic_id,
-  from_period_date)`.
+from_period_date)`.
   `500 internal_error` when `fromPeriodDate > toPeriodDate` — the `carry_forward_order`
   CHECK rejects it and Zod does not.
 - **Idempotency.** Idempotent for the same topic and `fromPeriodDate`, by the unique
@@ -818,7 +843,7 @@ Registered by `registerLessonRoutes` in
 - **Query.** None. Fixed `limit: 100`, filtered `resolved_at is null`, ordered
   `to_period_date.asc`. Not paginated.
 - **Response `200`.** `{ carryForwards: [{ id, topic_id, from_period_date,
-  to_period_date, to_period_key, reason, note, resolved_at }] }`.
+to_period_date, to_period_key, reason, note, resolved_at }] }`.
 - **Note.** No endpoint sets `resolved_at`, so a carry-forward cannot be closed through
   the API.
 
@@ -839,23 +864,28 @@ answers" cannot happen through a mis-set boolean.
   `offset`. **`termId` and `search` are accepted and ignored here**, unlike on
   `/api/lessons`.
 - **Response `200`.** `{ quizzes: [{ id, title, subject_id, class_id, topic_id, term_id,
-  lesson_id, status, version, updated_at }] }`, ordered `updated_at.desc`. No `body`.
+lesson_id, status, version, updated_at }] }`, ordered `updated_at.desc`. No `body`.
 
 ### `GET /api/quizzes/:id`
 
-- **Permission.** Owner, or any active member if shared. **This returns the full `body`,
-  which includes the answer key** — a shared quiz's answers are therefore readable by
-  other active members through this endpoint, even though
-  `GET /api/quizzes/:id/answers` is owner-only.
+- **Permission. Owner only.** The response contains the full `body`, which includes the
+  answer key, so the handler filters on `owner_id` in addition to the workspace.
+  Row-level security alone is _not_ sufficient here: `quizzes_select_shared` deliberately
+  grants read access on a quiz that has been shared into the library, so without the
+  owner filter, sharing a quiz would hand every colleague its answers and defeat the
+  separate owner-only `/answers` endpoint. A colleague reading a shared quiz uses
+  `/presentation`, which contains no answers.
+  (`tests/integration/rls.test.ts` pins the policy behaviour that makes this necessary.)
 - **Response `200`.** `{ quiz: { …QUIZ_FIELDS including body } }`.
-- **Errors.** `404 not_found`.
+- **Errors.** `404 not_found` — returned both when the quiz does not exist and when the
+  caller is not its owner, so the response cannot be used to probe for ids.
 
 ### `GET /api/quizzes/:id/presentation`
 
 - **Purpose.** The student-facing payload.
 - **Permission.** Owner, or any active member if shared.
 - **Response `200`.** `{ title, presentation: { language, instructions, questions: [{ id,
-  type, index, prompt, choices: [{ id, text }], diagrams, points, hasAnswer }] } }`.
+type, index, prompt, choices: [{ id, text }], diagrams, points, hasAnswer }] } }`.
 - **Guarantees.** `toPresentationQuiz` has **no code path that copies
   `question.answer`** — the answer is read only to compute the `hasAnswer` boolean, so
   the UI knows whether to show a Reveal control. `assertNoTeacherContent` then walks the
@@ -876,7 +906,7 @@ answers" cannot happen through a mis-set boolean.
 ### `POST /api/quizzes`
 
 - **Request body.** `CreateQuizSchema`: `{ title: 1–200, subjectId: uuid, classId?,
-  topicId?, termId?, lessonId? (all uuid|null), body: QuizBodySchema }`, `.strict()`.
+topicId?, termId?, lessonId? (all uuid|null), body: QuizBodySchema }`, `.strict()`.
 - **Response `201`.** `{ quiz: { … } }`.
 - **Side effects.** `status` forced to `'draft'`.
 - **Validation.** `QuizBodySchema` requires `version: 1`, a language, and 1–50
@@ -890,7 +920,7 @@ answers" cannot happen through a mis-set boolean.
 - **Purpose.** Save an edit, or approve or archive.
 - **Permission.** Owner — `quizzes_update_own`.
 - **Request body.** `UpdateQuizSchema`: `{ title?, body?, status?, expectedVersion:
-  integer >= 0 }`, `.strict()`.
+integer >= 0 }`, `.strict()`.
 - **Validation — the approval gate.** When `status` is `'approved'`, the handler runs
   `validateQuizForApproval` ([shared/quiz.ts](../shared/quiz.ts)) over the incoming body,
   or over the stored one if no body was sent. That checks for duplicate question ids,
@@ -922,10 +952,10 @@ answers" cannot happen through a mis-set boolean.
 - **Permission.** Owner — the quiz is read under RLS, and `quiz_results_insert_own` pins
   the owner.
 - **Request body.** `RecordQuizResultSchema`: `{ quizId: uuid, classId: uuid, termId?:
-  uuid|null, takenOn: date, result: QuizResultSchema }`, `.strict()`, where
+uuid|null, takenOn: date, result: QuizResultSchema }`, `.strict()`, where
   `QuizResultSchema` is `{ presentCount: 0–500, averagePercent?: 0–100|null,
-  questionCounts?: [{ questionId: 1–64, correctCount: 0–500, incorrectCount: 0–500 }]
-  (≤50), notes?: ≤5000 }`.
+questionCounts?: [{ questionId: 1–64, correctCount: 0–500, incorrectCount: 0–500 }]
+(≤50), notes?: ≤5000 }`.
 - **Validation.** `validateQuizResult` checks every `questionId` against the quiz's own
   questions and rejects any question whose `correctCount + incorrectCount` exceeds
   `presentCount`. Failures become `400 validation_failed` with fields keyed `result_0`,
@@ -948,7 +978,7 @@ answers" cannot happen through a mis-set boolean.
 - **Permission.** Owner — `quiz_results_select_own`.
 - **Query.** `ListQuerySchema`; uses `classId`, `termId`, `limit`, `offset`.
 - **Response `200`.** `{ results: [{ id, quiz_id, class_id, term_id, taken_on,
-  present_count, average_percent, notes }] }`, ordered `taken_on.desc`. The per-question
+present_count, average_percent, notes }] }`, ordered `taken_on.desc`. The per-question
   counts are **not** included and no endpoint returns them.
 
 ---
@@ -963,15 +993,15 @@ Registered by `registerWorkRoutes` in
 - **Permission.** Owner — `tasks_select_own`.
 - **Query.** `ListQuerySchema`; uses `classId`, `limit`, `offset`.
 - **Response `200`.** `{ tasks: [{ id, title, category, due_date, class_id, lesson_id,
-  notes, completed, completed_at, created_at }] }`, ordered
+notes, completed, completed_at, created_at }] }`, ordered
   `completed.asc,due_date.asc,created_at.desc` — so open tasks come first and the sort
   matches `tasks_owner_idx`.
 
 ### `POST /api/tasks`
 
 - **Request body.** `CreateTaskSchema`: `{ title: 1–200, category?: 'worksheet_prep'|
-  'marking'|'school_event'|'meeting'|'follow_up'|'other' (default 'other'), dueDate?:
-  date|null, classId?: uuid|null, lessonId?: uuid|null, notes?: ≤5000 }`, `.strict()`.
+'marking'|'school_event'|'meeting'|'follow_up'|'other' (default 'other'), dueDate?:
+date|null, classId?: uuid|null, lessonId?: uuid|null, notes?: ≤5000 }`, `.strict()`.
 - **Response `201`.** `{ task: { … } }`.
 - **Idempotency.** Not idempotent; no unique key.
 
@@ -1001,14 +1031,14 @@ Registered by `registerWorkRoutes` in
 - **Query.** `ListQuerySchema`; uses `classId`, `subjectId`, `termId`, `limit`,
   `offset`.
 - **Response `200`.** `{ logs: [{ id, class_id, subject_id, topic_id, term_id,
-  lesson_id, taught_on, what_was_taught, what_worked, common_mistakes, next_step,
-  created_at }] }`, ordered `taught_on.desc`.
+lesson_id, taught_on, what_was_taught, what_worked, common_mistakes, next_step,
+created_at }] }`, ordered `taught_on.desc`.
 
 ### `POST /api/class-logs`
 
 - **Request body.** `CreateClassLogSchema`: `{ classId: uuid, subjectId: uuid, topicId?,
-  termId?, lessonId? (uuid|null), taughtOn: date, whatWasTaught?, whatWorked?,
-  commonMistakes?, nextStep? (each ≤5000, default '') }`, `.strict()`.
+termId?, lessonId? (uuid|null), taughtOn: date, whatWasTaught?, whatWorked?,
+commonMistakes?, nextStep? (each ≤5000, default '') }`, `.strict()`.
 - **Response `201`.** `{ log: { … } }`.
 - **Idempotency.** Not idempotent; no unique key, so two logs for the same class and date
   are allowed.
@@ -1039,8 +1069,8 @@ Registered by `registerWorkRoutes` in
   - `recurring_mistake` — a `common_mistakes` note grouped by topic and the first 60
     lowercased characters, reported only when it appears in **two or more** logs, with
     every contributing log id as evidence.
-  `hasData` is stated plainly so the UI can say "no data yet" instead of "0%". Nothing
-  here infers anything about teaching quality.
+    `hasData` is stated plainly so the UI can say "no data yet" instead of "0%". Nothing
+    here infers anything about teaching quality.
 - **Side effects.** None.
 
 ---
@@ -1063,9 +1093,9 @@ outcome.
 - **Purpose.** Today's usage, so the UI can show it before the teacher starts typing.
 - **Permission.** Active member.
 - **Response `200`, AI not configured.** `{ available: false, reason: 'not_configured',
-  quota: null }` — a normal `200`, not an error.
+quota: null }` — a normal `200`, not an error.
 - **Response `200`, configured.** `{ available, reason: null, quota: { teacherUsed,
-  teacherLimit, workspaceUsed, workspaceLimit }, provider, model }`. `available` is
+teacherLimit, workspaceUsed, workspaceLimit }, provider, model }`. `available` is
   `teacherUsed < teacherLimit && workspaceUsed < workspaceLimit`.
 - **Implementation note.** `readQuota` in
   [worker/ai/service.ts](../worker/ai/service.ts) reads through `serviceClient`, despite
@@ -1085,13 +1115,13 @@ outcome.
   teacher's token. A teacher therefore cannot generate "for" another teacher's class by
   passing its id.
 - **Request body.** `AiGenerateSchema`: `{ mode: 'explain'|'quiz'|'worksheet'|
-  'translate'|'ask', subjectId: uuid, classId?: uuid|null, topicId?: uuid|null, topic?:
-  ≤200, grade?: ≤20, objectives?: string[] (≤8, each ≤300), language: 'en'|'te'|'both',
-  durationMinutes?: 5–240 (default 40), context?: ≤4000, question?: ≤1000,
-  idempotencyKey: 8–128 }`, `.strict()`.
+'translate'|'ask', subjectId: uuid, classId?: uuid|null, topicId?: uuid|null, topic?:
+≤200, grade?: ≤20, objectives?: string[] (≤8, each ≤300), language: 'en'|'te'|'both',
+durationMinutes?: 5–240 (default 40), context?: ≤4000, question?: ≤1000,
+idempotencyKey: 8–128 }`, `.strict()`.
 - **Responses `200`.**
   - `mode: 'explain'` or `'worksheet'` → `{ draft: { title, body: LessonBody },
-    replayed, quota }`.
+replayed, quota }`.
   - `mode: 'quiz'` → `{ draft: { title, body: QuizBody }, replayed, quota }`.
   - `mode: 'ask'` → `{ answer: { answer: { en, te }, assumptions: [] }, replayed, quota }`
     — the provider's object is passed through unchanged, so the payload is nested under
@@ -1153,8 +1183,8 @@ outcome.
   `owner_id = auth.uid()` filter, so a shared lesson cannot be regenerated by another
   teacher.
 - **Request body.** `AiRegenerateSectionSchema`: `{ lessonId: uuid, section: one of the
-  eight `SECTION_KINDS`, language: 'en'|'te'|'both', instruction?: ≤500,
-  idempotencyKey: 8–128 }`, `.strict()`.
+eight `SECTION_KINDS`, language: 'en'|'te'|'both', instruction?: ≤500,
+idempotencyKey: 8–128 }`, `.strict()`.
 - **Response `200`.** `{ section: LessonSection, assumptions: string[], replayed, quota }`.
 - **The preservation guarantee.** The handler returns **one section object**. The other
   sections are never in the response and are never written, so regenerating `practice`
@@ -1165,13 +1195,12 @@ outcome.
 - **Context sent to the provider.** `summariseOtherSections` builds a digest of the other
   sections so the new one stays consistent — and **excludes every section marked
   `teacherOnly`**, so `assessment` and `teacher_notes` are never sent to the provider.
-  Each remaining section contributes at most 600 characters, the whole digest at most
-  4000.
+  Each remaining section contributes at most 600 characters, the whole digest at most 4000.
 - **Errors.** As `POST /api/ai/generate`, plus `404 not_found` when the lesson is not the
   caller's. `500 internal_error` if the stored body fails `LessonBodySchema`
   (`parseLessonBody`).
 - **Idempotency.** The fingerprint is `{ lessonId, section, language, instruction,
-  revision }`, where `revision` is the section's current revision — so "regenerate
+revision }`, where `revision` is the section's current revision — so "regenerate
   again" after an edit is a genuinely different request rather than a replay.
 - **Side effects.** `ai_requests` and `ai_usage` only. The lesson is not modified.
 
@@ -1181,7 +1210,7 @@ outcome.
 - **Permission.** Active member. No curriculum row is read, so no RLS check applies
   beyond membership.
 - **Request body.** `AiTranslateSchema`: `{ text: 1–4000, from: 'en'|'te', to:
-  'en'|'te', idempotencyKey: 8–128 }`, `.strict()`. Note `from` and `to` exclude `both`.
+'en'|'te', idempotencyKey: 8–128 }`, `.strict()`. Note `from` and `to` exclude `both`.
 - **Response `200`.** `{ translated: string, notes: string[], replayed, quota }`.
 - **Validation.** The handler rejects `from === to` with `400 validation_failed` and
   `fields.to`. The response validator requires `translated` to be a non-empty string,
@@ -1206,8 +1235,8 @@ Registered by `registerResourceRoutes` in
 - **Query.** `ListQuerySchema`; uses `subjectId`, `grade`, `language`, `search`, `scope`,
   `limit`, `offset`.
 - **Response `200`.** `{ resources: [{ id, kind, title, url, lesson_id, quiz_id,
-  attachment_id, subject_id, grade, language, notes, owner_id, updated_at, shared,
-  mine }] }`, ordered `updated_at.desc`. `shared` and `mine` are computed in the Worker:
+attachment_id, subject_id, grade, language, notes, owner_id, updated_at, shared,
+mine }] }`, ordered `updated_at.desc`. `shared` and `mine` are computed in the Worker:
   `shared` from a second query reading up to 500 `resource_shares` rows for the
   workspace, `mine` from `owner_id === caller`.
 
@@ -1216,8 +1245,8 @@ Registered by `registerResourceRoutes` in
 - **Purpose.** Save an external link into the library.
 - **Permission.** Active member; the row is owned by the caller.
 - **Request body.** `CreateResourceLinkSchema`: `{ title: 1–200, url: url (≤2000),
-  subjectId?: uuid|null, grade?: ≤20, language?: 'en'|'te'|'both' (default 'en'),
-  notes?: ≤5000 }`, `.strict()`.
+subjectId?: uuid|null, grade?: ≤20, language?: 'en'|'te'|'both' (default 'en'),
+notes?: ≤5000 }`, `.strict()`.
 - **Validation.** Beyond Zod's `.url()`, the handler re-parses the URL and accepts only
   `http:` or `https:`, with `400 validation_failed` and `fields.url` otherwise. A stored
   link is rendered as an anchor, so `javascript:` and `data:` URLs are rejected here
@@ -1235,7 +1264,7 @@ Registered by `registerResourceRoutes` in
   `shared/api.ts`): `{ kind: 'lesson'|'quiz'|'worksheet', id: uuid, title: 1–200 }`.
 - **Validation.** Only `approved` material may enter the library; a `draft` or
   `archived` source is a `409 conflict` with `detail: 'approve the material before
-  publishing it'`. `kind: 'quiz'` reads `quizzes`; `lesson` and `worksheet` both read
+publishing it'`. `kind: 'quiz'` reads `quizzes`; `lesson` and `worksheet` both read
   `lessons`.
 - **Response `201`.** `{ resource: { … } }`. `subject_id` is copied from the source;
   `quiz_id` or `lesson_id` is set according to the kind, satisfying the
@@ -1286,8 +1315,8 @@ Registered by `registerResourceRoutes` in
   caller.
 - **Rate limit.** Additionally consumes the `upload` bucket — 12 per 300 s.
 - **Request body.** `RequestUploadSchema`, declared inline in the handler: `{ fileName:
-  1–255, contentType: one of 'application/pdf'|'image/png'|'image/jpeg'|'image/webp',
-  sizeBytes: 1–5 242 880, lessonId?: uuid|null }`, `.strict()`.
+1–255, contentType: one of 'application/pdf'|'image/png'|'image/jpeg'|'image/webp',
+sizeBytes: 1–5 242 880, lessonId?: uuid|null }`, `.strict()`.
 - **Validation and path construction.** The content type and size are checked against
   the allowlist and `LIMITS.attachmentBytes` **before** the URL is issued, and the bucket
   enforces both again. The attachment row is created **first**, with an id the Worker
@@ -1356,7 +1385,7 @@ another.
 - **Client.** `userClient`, not the service role: `memberships_select_admin` already
   scopes the read correctly, so elevated rights are not needed for it.
 - **Response `200`.** `{ teachers: [{ id, user_id, invited_email, role, status,
-  invited_at, activated_at, suspended_at, suspended_reason }] }`, ordered
+invited_at, activated_at, suspended_at, suspended_reason }] }`, ordered
   `invited_at.desc`, capped at 200. Not paginated.
 
 ### `POST /api/admin/invites`
@@ -1367,9 +1396,9 @@ another.
   `limitFor`, once explicitly).
 - **Client.** `serviceClient` — `memberships` has no insert policy.
 - **Request body.** `InviteTeacherSchema`: `{ email: lowercased, valid email, ≤254,
-  displayName: 1–120 }`, `.strict()`.
+displayName: 1–120 }`, `.strict()`.
 - **Response `201`.** `{ invite: { id, invited_email, role, status, invited_at },
-  emailSent: boolean, nextStep: string }`.
+emailSent: boolean, nextStep: string }`.
 - **Errors.** `409 already_exists` when an invitation for that address already exists in
   this workspace. Note the pre-check filters on `invited_email`, so an address belonging
   to an **already-claimed** membership (where `invited_email` has been nulled) is not
@@ -1412,7 +1441,7 @@ another.
   `serviceClient`.
 - **Path.** `id` — the membership id.
 - **Request body.** `SetMembershipStatusSchema`: `{ status: 'invited'|'active'|
-  'suspended', reason?: ≤300 }`, `.strict()`. Note `invited` is accepted by the schema,
+'suspended', reason?: ≤300 }`, `.strict()`. Note `invited` is accepted by the schema,
   which would move an active membership back to `invited` — and the
   `memberships_active_has_user` CHECK does not prevent it.
 - **Response `200`.** `{ teacher: { id, user_id, role, status, suspended_at } }`.
@@ -1436,7 +1465,7 @@ another.
 
 - **Permission.** Super Admin. **Client.** `userClient` — `workspaces_select` suffices.
 - **Response `200`.** `{ settings: { id, name, timezone, teaching_days,
-  default_language, ai_per_teacher_per_day, ai_per_workspace_per_day } }`.
+default_language, ai_per_teacher_per_day, ai_per_workspace_per_day } }`.
 - **Errors.** `404 not_found` if the workspace row is missing.
 
 ### `PATCH /api/admin/settings`
@@ -1447,8 +1476,8 @@ another.
   `userClient` — `workspaces_update` requires `app_is_super_admin(id)`, so the policy is
   the real boundary here, not the service role.
 - **Request body.** `UpdateSchoolSettingsSchema`: `{ name?: 1–120, timezone?: ≤64,
-  teachingDays?: weekday[] (≤7), aiPerTeacherPerDay?: 0–500, aiPerWorkspacePerDay?:
-  0–2000, defaultLanguage?: 'en'|'te'|'both' }`, `.strict()`.
+teachingDays?: weekday[] (≤7), aiPerTeacherPerDay?: 0–500, aiPerWorkspacePerDay?:
+0–2000, defaultLanguage?: 'en'|'te'|'both' }`, `.strict()`.
 - **Validation.** `timezone` is proven to work by constructing
   `new Intl.DateTimeFormat('en', { timeZone: input.timezone })`; a failure is
   `400 validation_failed` with `fields.timezone: 'Not a recognised timezone name.'`. An
@@ -1473,7 +1502,7 @@ another.
   only policy on the table, and there is no insert, update or delete policy at all, so an
   actor cannot forge or erase their own entry.
 - **Response `200`.** `{ events: [{ id, actor_id, action, target_type, target_id,
-  outcome, metadata, created_at }] }`, ordered `created_at.desc`, capped at 200. Not
+outcome, metadata, created_at }] }`, ordered `created_at.desc`, capped at 200. Not
   paginated and not filterable.
 
 ### `GET /api/admin/usage`
@@ -1481,7 +1510,7 @@ another.
 - **Purpose.** Aggregate AI usage.
 - **Permission.** Super Admin. **Client.** `userClient` — `ai_usage_select_admin`.
 - **Response `200`.** `{ totalCalls, byDay: [{ date, count }], byTeacher: [{ userId,
-  count }] }`.
+count }] }`.
 - **Behaviour.** Reads up to 2000 `ai_usage` rows ordered `used_on.desc` and counts them
   in the Worker. Only `user_id`, `used_on` and `status` are selected; no content. Note
   that the doc comment says "the last 30 days" but **no date filter is applied** — the
@@ -1560,9 +1589,9 @@ cannot be swapped in between the two steps.
 - **Permission.** Active member; the preview is read with explicit `workspace_id` and
   `owner_id` filters as well as RLS, and every row is written with the caller as owner.
 - **Request body.** `ImportCommitSchema`: `{ previewId: uuid, acceptRows: number[] (each
-  0–2000, at most 2000 entries) }`, `.strict()`.
+0–2000, at most 2000 entries) }`, `.strict()`.
 - **Response `200`.** `{ createdSubjects, createdClasses, createdSlots, skipped,
-  requested }`.
+requested }`.
 - **Behaviour.** Only rows whose number is in `acceptRows` **and** whose `valid` flag is
   true are imported. The existing-state context is **re-read** rather than trusted from
   the preview, because the teacher may have added a subject manually in between. Then,
@@ -1577,7 +1606,7 @@ cannot be swapped in between the two steps.
   `already_exists` (the `slots_no_duplicate` constraint) increments `skipped` and
   continues, so a concurrent commit of the same preview cannot duplicate a period. And
   the preview row is **deleted** after the commit, so an accidental double-click cannot
-  replay it — a second call returns `404`. Note that only the *slot* insert is guarded
+  replay it — a second call returns `404`. Note that only the _slot_ insert is guarded
   this way: a `409` on a subject-code collision or a class insert propagates as
   `409 already_exists` and aborts the remainder of the commit, leaving the rows written
   so far in place (there is no enclosing transaction).
@@ -1608,7 +1637,7 @@ cannot be swapped in between the two steps.
   `content-disposition: attachment; filename="results-<from>-to-<to>.csv"` (sanitised by
   `attachmentDisposition`, so the hyphens survive and anything else becomes `_`).
 - **Content.** Header `Date, Quiz, Grade, Section, Pupils present, Class average %,
-  Notes`. Up to 500 results in range, with quiz titles and class details resolved from
+Notes`. Up to 500 results in range, with quiz titles and class details resolved from
   500 quizzes and 300 classes. A null `average_percent` is written as **blank, not 0**, so
   missing data stays visibly missing. The file begins with a UTF-8 BOM so Excel opens
   Telugu text correctly rather than as mojibake, lines are CRLF-terminated, and every
@@ -1619,89 +1648,89 @@ cannot be swapped in between the two steps.
 
 ## 13. Endpoint index
 
-78 registrations. Permission column: *P* public, *M* active member, *O* owner-restricted,
-*SA* Super Admin.
+78 registrations. Permission column: _P_ public, _M_ active member, _O_ owner-restricted,
+_SA_ Super Admin.
 
-| # | Method | Path | | File |
-| --- | --- | --- | --- | --- |
-| 1 | GET | `/api/health` | P | [core.ts](../worker/routes/core.ts) |
-| 2 | GET | `/api/config` | P | [core.ts](../worker/routes/core.ts) |
-| 3 | GET | `/api/me` | O | [core.ts](../worker/routes/core.ts) |
-| 4 | PATCH | `/api/me` | O | [core.ts](../worker/routes/core.ts) |
-| 5 | POST | `/api/push/subscribe` | O | [core.ts](../worker/routes/core.ts) |
-| 6 | DELETE | `/api/push/subscribe` | O | [core.ts](../worker/routes/core.ts) |
-| 7 | GET | `/api/push/status` | O | [core.ts](../worker/routes/core.ts) |
-| 8 | GET | `/api/quotes` | M | [core.ts](../worker/routes/core.ts) |
-| 9 | GET | `/api/subjects` | M | [curriculum.ts](../worker/routes/curriculum.ts) |
-| 10 | POST | `/api/subjects` | M / SA for shared | [curriculum.ts](../worker/routes/curriculum.ts) |
-| 11 | PATCH | `/api/subjects/:id` | O / SA for shared | [curriculum.ts](../worker/routes/curriculum.ts) |
-| 12 | GET | `/api/classes` | O | [curriculum.ts](../worker/routes/curriculum.ts) |
-| 13 | POST | `/api/classes` | O | [curriculum.ts](../worker/routes/curriculum.ts) |
-| 14 | DELETE | `/api/classes/:id` | O | [curriculum.ts](../worker/routes/curriculum.ts) |
-| 15 | GET | `/api/terms` | M | [curriculum.ts](../worker/routes/curriculum.ts) |
-| 16 | POST | `/api/terms` | **SA** | [curriculum.ts](../worker/routes/curriculum.ts) |
-| 17 | GET | `/api/topics` | O | [curriculum.ts](../worker/routes/curriculum.ts) |
-| 18 | POST | `/api/topics` | O | [curriculum.ts](../worker/routes/curriculum.ts) |
-| 19 | PATCH | `/api/topics/:id/progress` | O | [curriculum.ts](../worker/routes/curriculum.ts) |
-| 20 | GET | `/api/today` | O | [schedule.ts](../worker/routes/schedule.ts) |
-| 21 | GET | `/api/schedule` | O | [schedule.ts](../worker/routes/schedule.ts) |
-| 22 | GET | `/api/slots` | O | [schedule.ts](../worker/routes/schedule.ts) |
-| 23 | POST | `/api/slots` | O | [schedule.ts](../worker/routes/schedule.ts) |
-| 24 | DELETE | `/api/slots/:id` | O | [schedule.ts](../worker/routes/schedule.ts) |
-| 25 | POST | `/api/exceptions` | O | [schedule.ts](../worker/routes/schedule.ts) |
-| 26 | DELETE | `/api/exceptions/:id` | O | [schedule.ts](../worker/routes/schedule.ts) |
-| 27 | GET | `/api/calendar` | M | [schedule.ts](../worker/routes/schedule.ts) |
-| 28 | POST | `/api/calendar` | **SA** | [schedule.ts](../worker/routes/schedule.ts) |
-| 29 | GET | `/api/lessons` | O / M if shared | [lessons.ts](../worker/routes/lessons.ts) |
-| 30 | GET | `/api/lessons/:id` | O / M if shared | [lessons.ts](../worker/routes/lessons.ts) |
-| 31 | GET | `/api/lessons/:id/presentation` | O / M if shared | [lessons.ts](../worker/routes/lessons.ts) |
-| 32 | POST | `/api/lessons` | O | [lessons.ts](../worker/routes/lessons.ts) |
-| 33 | PATCH | `/api/lessons/:id` | O | [lessons.ts](../worker/routes/lessons.ts) |
-| 34 | DELETE | `/api/lessons/:id` | O | [lessons.ts](../worker/routes/lessons.ts) |
-| 35 | POST | `/api/lessons/:id/copy` | O / M if shared | [lessons.ts](../worker/routes/lessons.ts) |
-| 36 | POST | `/api/carry-forward` | O | [lessons.ts](../worker/routes/lessons.ts) |
-| 37 | GET | `/api/carry-forward` | O | [lessons.ts](../worker/routes/lessons.ts) |
-| 38 | GET | `/api/quizzes` | O / M if shared | [quizzes.ts](../worker/routes/quizzes.ts) |
-| 39 | GET | `/api/quizzes/:id` | O / M if shared | [quizzes.ts](../worker/routes/quizzes.ts) |
-| 40 | GET | `/api/quizzes/:id/presentation` | O / M if shared | [quizzes.ts](../worker/routes/quizzes.ts) |
-| 41 | GET | `/api/quizzes/:id/answers` | **O only** | [quizzes.ts](../worker/routes/quizzes.ts) |
-| 42 | POST | `/api/quizzes` | O | [quizzes.ts](../worker/routes/quizzes.ts) |
-| 43 | PATCH | `/api/quizzes/:id` | O | [quizzes.ts](../worker/routes/quizzes.ts) |
-| 44 | DELETE | `/api/quizzes/:id` | O | [quizzes.ts](../worker/routes/quizzes.ts) |
-| 45 | POST | `/api/quiz-results` | O | [quizzes.ts](../worker/routes/quizzes.ts) |
-| 46 | GET | `/api/quiz-results` | O | [quizzes.ts](../worker/routes/quizzes.ts) |
-| 47 | GET | `/api/tasks` | O | [work.ts](../worker/routes/work.ts) |
-| 48 | POST | `/api/tasks` | O | [work.ts](../worker/routes/work.ts) |
-| 49 | PATCH | `/api/tasks/:id` | O | [work.ts](../worker/routes/work.ts) |
-| 50 | DELETE | `/api/tasks/:id` | O | [work.ts](../worker/routes/work.ts) |
-| 51 | GET | `/api/class-logs` | **O only** | [work.ts](../worker/routes/work.ts) |
-| 52 | POST | `/api/class-logs` | O | [work.ts](../worker/routes/work.ts) |
-| 53 | GET | `/api/review` | O | [work.ts](../worker/routes/work.ts) |
-| 54 | GET | `/api/ai/quota` | M | [ai.ts](../worker/routes/ai.ts) |
-| 55 | POST | `/api/ai/generate` | O for referenced rows | [ai.ts](../worker/routes/ai.ts) |
-| 56 | POST | `/api/ai/regenerate` | **O only** | [ai.ts](../worker/routes/ai.ts) |
-| 57 | POST | `/api/ai/translate` | M | [ai.ts](../worker/routes/ai.ts) |
-| 58 | GET | `/api/resources` | O / M if shared | [resources.ts](../worker/routes/resources.ts) |
-| 59 | POST | `/api/resources/link` | O | [resources.ts](../worker/routes/resources.ts) |
-| 60 | POST | `/api/resources/publish` | **O only** | [resources.ts](../worker/routes/resources.ts) |
-| 61 | POST | `/api/resources/:id/share` | **O only** | [resources.ts](../worker/routes/resources.ts) |
-| 62 | DELETE | `/api/resources/:id/share` | **O only** | [resources.ts](../worker/routes/resources.ts) |
-| 63 | POST | `/api/attachments/upload-url` | O | [resources.ts](../worker/routes/resources.ts) |
-| 64 | GET | `/api/attachments/:id/url` | **O only** | [resources.ts](../worker/routes/resources.ts) |
-| 65 | DELETE | `/api/attachments/:id` | **O only** | [resources.ts](../worker/routes/resources.ts) |
-| 66 | GET | `/api/admin/teachers` | **SA** | [admin.ts](../worker/routes/admin.ts) |
-| 67 | POST | `/api/admin/invites` | **SA** | [admin.ts](../worker/routes/admin.ts) |
-| 68 | DELETE | `/api/admin/invites/:id` | **SA** | [admin.ts](../worker/routes/admin.ts) |
-| 69 | PATCH | `/api/admin/teachers/:id/status` | **SA** | [admin.ts](../worker/routes/admin.ts) |
-| 70 | GET | `/api/admin/settings` | **SA** | [admin.ts](../worker/routes/admin.ts) |
-| 71 | PATCH | `/api/admin/settings` | **SA** | [admin.ts](../worker/routes/admin.ts) |
-| 72 | GET | `/api/admin/audit` | **SA** | [admin.ts](../worker/routes/admin.ts) |
-| 73 | GET | `/api/admin/usage` | **SA** | [admin.ts](../worker/routes/admin.ts) |
-| 74 | GET | `/api/imports/timetable/template` | M | [imports.ts](../worker/routes/imports.ts) |
-| 75 | POST | `/api/imports/timetable/preview` | O | [imports.ts](../worker/routes/imports.ts) |
-| 76 | POST | `/api/imports/timetable/commit` | O | [imports.ts](../worker/routes/imports.ts) |
-| 77 | GET | `/api/exports/timetable` | O | [imports.ts](../worker/routes/imports.ts) |
-| 78 | GET | `/api/exports/results` | O | [imports.ts](../worker/routes/imports.ts) |
+| #   | Method | Path                              |                       | File                                            |
+| --- | ------ | --------------------------------- | --------------------- | ----------------------------------------------- |
+| 1   | GET    | `/api/health`                     | P                     | [core.ts](../worker/routes/core.ts)             |
+| 2   | GET    | `/api/config`                     | P                     | [core.ts](../worker/routes/core.ts)             |
+| 3   | GET    | `/api/me`                         | O                     | [core.ts](../worker/routes/core.ts)             |
+| 4   | PATCH  | `/api/me`                         | O                     | [core.ts](../worker/routes/core.ts)             |
+| 5   | POST   | `/api/push/subscribe`             | O                     | [core.ts](../worker/routes/core.ts)             |
+| 6   | DELETE | `/api/push/subscribe`             | O                     | [core.ts](../worker/routes/core.ts)             |
+| 7   | GET    | `/api/push/status`                | O                     | [core.ts](../worker/routes/core.ts)             |
+| 8   | GET    | `/api/quotes`                     | M                     | [core.ts](../worker/routes/core.ts)             |
+| 9   | GET    | `/api/subjects`                   | M                     | [curriculum.ts](../worker/routes/curriculum.ts) |
+| 10  | POST   | `/api/subjects`                   | M / SA for shared     | [curriculum.ts](../worker/routes/curriculum.ts) |
+| 11  | PATCH  | `/api/subjects/:id`               | O / SA for shared     | [curriculum.ts](../worker/routes/curriculum.ts) |
+| 12  | GET    | `/api/classes`                    | O                     | [curriculum.ts](../worker/routes/curriculum.ts) |
+| 13  | POST   | `/api/classes`                    | O                     | [curriculum.ts](../worker/routes/curriculum.ts) |
+| 14  | DELETE | `/api/classes/:id`                | O                     | [curriculum.ts](../worker/routes/curriculum.ts) |
+| 15  | GET    | `/api/terms`                      | M                     | [curriculum.ts](../worker/routes/curriculum.ts) |
+| 16  | POST   | `/api/terms`                      | **SA**                | [curriculum.ts](../worker/routes/curriculum.ts) |
+| 17  | GET    | `/api/topics`                     | O                     | [curriculum.ts](../worker/routes/curriculum.ts) |
+| 18  | POST   | `/api/topics`                     | O                     | [curriculum.ts](../worker/routes/curriculum.ts) |
+| 19  | PATCH  | `/api/topics/:id/progress`        | O                     | [curriculum.ts](../worker/routes/curriculum.ts) |
+| 20  | GET    | `/api/today`                      | O                     | [schedule.ts](../worker/routes/schedule.ts)     |
+| 21  | GET    | `/api/schedule`                   | O                     | [schedule.ts](../worker/routes/schedule.ts)     |
+| 22  | GET    | `/api/slots`                      | O                     | [schedule.ts](../worker/routes/schedule.ts)     |
+| 23  | POST   | `/api/slots`                      | O                     | [schedule.ts](../worker/routes/schedule.ts)     |
+| 24  | DELETE | `/api/slots/:id`                  | O                     | [schedule.ts](../worker/routes/schedule.ts)     |
+| 25  | POST   | `/api/exceptions`                 | O                     | [schedule.ts](../worker/routes/schedule.ts)     |
+| 26  | DELETE | `/api/exceptions/:id`             | O                     | [schedule.ts](../worker/routes/schedule.ts)     |
+| 27  | GET    | `/api/calendar`                   | M                     | [schedule.ts](../worker/routes/schedule.ts)     |
+| 28  | POST   | `/api/calendar`                   | **SA**                | [schedule.ts](../worker/routes/schedule.ts)     |
+| 29  | GET    | `/api/lessons`                    | O / M if shared       | [lessons.ts](../worker/routes/lessons.ts)       |
+| 30  | GET    | `/api/lessons/:id`                | O / M if shared       | [lessons.ts](../worker/routes/lessons.ts)       |
+| 31  | GET    | `/api/lessons/:id/presentation`   | O / M if shared       | [lessons.ts](../worker/routes/lessons.ts)       |
+| 32  | POST   | `/api/lessons`                    | O                     | [lessons.ts](../worker/routes/lessons.ts)       |
+| 33  | PATCH  | `/api/lessons/:id`                | O                     | [lessons.ts](../worker/routes/lessons.ts)       |
+| 34  | DELETE | `/api/lessons/:id`                | O                     | [lessons.ts](../worker/routes/lessons.ts)       |
+| 35  | POST   | `/api/lessons/:id/copy`           | O / M if shared       | [lessons.ts](../worker/routes/lessons.ts)       |
+| 36  | POST   | `/api/carry-forward`              | O                     | [lessons.ts](../worker/routes/lessons.ts)       |
+| 37  | GET    | `/api/carry-forward`              | O                     | [lessons.ts](../worker/routes/lessons.ts)       |
+| 38  | GET    | `/api/quizzes`                    | O / M if shared       | [quizzes.ts](../worker/routes/quizzes.ts)       |
+| 39  | GET    | `/api/quizzes/:id`                | O / M if shared       | [quizzes.ts](../worker/routes/quizzes.ts)       |
+| 40  | GET    | `/api/quizzes/:id/presentation`   | O / M if shared       | [quizzes.ts](../worker/routes/quizzes.ts)       |
+| 41  | GET    | `/api/quizzes/:id/answers`        | **O only**            | [quizzes.ts](../worker/routes/quizzes.ts)       |
+| 42  | POST   | `/api/quizzes`                    | O                     | [quizzes.ts](../worker/routes/quizzes.ts)       |
+| 43  | PATCH  | `/api/quizzes/:id`                | O                     | [quizzes.ts](../worker/routes/quizzes.ts)       |
+| 44  | DELETE | `/api/quizzes/:id`                | O                     | [quizzes.ts](../worker/routes/quizzes.ts)       |
+| 45  | POST   | `/api/quiz-results`               | O                     | [quizzes.ts](../worker/routes/quizzes.ts)       |
+| 46  | GET    | `/api/quiz-results`               | O                     | [quizzes.ts](../worker/routes/quizzes.ts)       |
+| 47  | GET    | `/api/tasks`                      | O                     | [work.ts](../worker/routes/work.ts)             |
+| 48  | POST   | `/api/tasks`                      | O                     | [work.ts](../worker/routes/work.ts)             |
+| 49  | PATCH  | `/api/tasks/:id`                  | O                     | [work.ts](../worker/routes/work.ts)             |
+| 50  | DELETE | `/api/tasks/:id`                  | O                     | [work.ts](../worker/routes/work.ts)             |
+| 51  | GET    | `/api/class-logs`                 | **O only**            | [work.ts](../worker/routes/work.ts)             |
+| 52  | POST   | `/api/class-logs`                 | O                     | [work.ts](../worker/routes/work.ts)             |
+| 53  | GET    | `/api/review`                     | O                     | [work.ts](../worker/routes/work.ts)             |
+| 54  | GET    | `/api/ai/quota`                   | M                     | [ai.ts](../worker/routes/ai.ts)                 |
+| 55  | POST   | `/api/ai/generate`                | O for referenced rows | [ai.ts](../worker/routes/ai.ts)                 |
+| 56  | POST   | `/api/ai/regenerate`              | **O only**            | [ai.ts](../worker/routes/ai.ts)                 |
+| 57  | POST   | `/api/ai/translate`               | M                     | [ai.ts](../worker/routes/ai.ts)                 |
+| 58  | GET    | `/api/resources`                  | O / M if shared       | [resources.ts](../worker/routes/resources.ts)   |
+| 59  | POST   | `/api/resources/link`             | O                     | [resources.ts](../worker/routes/resources.ts)   |
+| 60  | POST   | `/api/resources/publish`          | **O only**            | [resources.ts](../worker/routes/resources.ts)   |
+| 61  | POST   | `/api/resources/:id/share`        | **O only**            | [resources.ts](../worker/routes/resources.ts)   |
+| 62  | DELETE | `/api/resources/:id/share`        | **O only**            | [resources.ts](../worker/routes/resources.ts)   |
+| 63  | POST   | `/api/attachments/upload-url`     | O                     | [resources.ts](../worker/routes/resources.ts)   |
+| 64  | GET    | `/api/attachments/:id/url`        | **O only**            | [resources.ts](../worker/routes/resources.ts)   |
+| 65  | DELETE | `/api/attachments/:id`            | **O only**            | [resources.ts](../worker/routes/resources.ts)   |
+| 66  | GET    | `/api/admin/teachers`             | **SA**                | [admin.ts](../worker/routes/admin.ts)           |
+| 67  | POST   | `/api/admin/invites`              | **SA**                | [admin.ts](../worker/routes/admin.ts)           |
+| 68  | DELETE | `/api/admin/invites/:id`          | **SA**                | [admin.ts](../worker/routes/admin.ts)           |
+| 69  | PATCH  | `/api/admin/teachers/:id/status`  | **SA**                | [admin.ts](../worker/routes/admin.ts)           |
+| 70  | GET    | `/api/admin/settings`             | **SA**                | [admin.ts](../worker/routes/admin.ts)           |
+| 71  | PATCH  | `/api/admin/settings`             | **SA**                | [admin.ts](../worker/routes/admin.ts)           |
+| 72  | GET    | `/api/admin/audit`                | **SA**                | [admin.ts](../worker/routes/admin.ts)           |
+| 73  | GET    | `/api/admin/usage`                | **SA**                | [admin.ts](../worker/routes/admin.ts)           |
+| 74  | GET    | `/api/imports/timetable/template` | M                     | [imports.ts](../worker/routes/imports.ts)       |
+| 75  | POST   | `/api/imports/timetable/preview`  | O                     | [imports.ts](../worker/routes/imports.ts)       |
+| 76  | POST   | `/api/imports/timetable/commit`   | O                     | [imports.ts](../worker/routes/imports.ts)       |
+| 77  | GET    | `/api/exports/timetable`          | O                     | [imports.ts](../worker/routes/imports.ts)       |
+| 78  | GET    | `/api/exports/results`            | O                     | [imports.ts](../worker/routes/imports.ts)       |
 
 **Endpoints that do not exist**, noted because their absence is a fact about the API
 rather than an oversight to be guessed at:

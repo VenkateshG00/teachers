@@ -7,7 +7,7 @@ run; that is the job of the verification notes.
 
 The design choices behind Today, Class Mode and the assistant were informed by four
 open-source projects; the review of each, and the reuse position taken, is recorded in
-[docs/REFERENCES.md](docs/REFERENCES.md) and is not repeated here.
+[docs/REFERENCES.md](REFERENCES.md) and is not repeated here.
 
 ---
 
@@ -19,24 +19,24 @@ track of school work, and decide what is worth revisiting.
 
 It is a React single-page application served as an installable PWA from a Cloudflare Worker,
 with Supabase (Postgres, Auth, Storage) behind it. The shell, navigation and route table are
-in [src/App.tsx](src/App.tsx); the Worker API is in [worker/index.ts](worker/index.ts) and
-[worker/routes/](worker/routes/). Deployment configuration, including the single origin that
-serves both the app and `/api`, is in [wrangler.jsonc](wrangler.jsonc).
+in [src/App.tsx](../src/App.tsx); the Worker API is in [worker/index.ts](../worker/index.ts) and
+[worker/routes/](../worker/routes/). Deployment configuration, including the single origin that
+serves both the app and `/api`, is in [wrangler.jsonc](../wrangler.jsonc).
 
 Three properties shape the product:
 
 - **Every school subject works without code changes.** A subject is a row
-  ([`CreateSubjectSchema`](shared/api.ts)), and a teacher can create a private one from the
+  ([`CreateSubjectSchema`](../shared/api.ts)), and a teacher can create a private one from the
   onboarding wizard. A lesson is the same eight-section document whatever the subject
-  ([shared/lesson.ts](shared/lesson.ts)), so a subject a teacher invents today uses the same
+  ([shared/lesson.ts](../shared/lesson.ts)), so a subject a teacher invents today uses the same
   editor, validator, presentation projection, printer and offline path as Maths. There is no
   per-subject branch anywhere in the code.
 - **Output language is independent of subject.** The languages are `en`, `te` and `both`
-  ([shared/constants.ts](shared/constants.ts)). Every piece of lesson text is a
+  ([shared/constants.ts](../shared/constants.ts)). Every piece of lesson text is a
   `BilingualText` pair, so a Science lesson can be written in Telugu, in English, or in both
   side by side.
 - **Classroom-safe content is enforced in the data layer, not in CSS.**
-  [shared/present.ts](shared/present.ts) builds the projector payload from an allowlist of
+  [shared/present.ts](../shared/present.ts) builds the projector payload from an allowlist of
   section kinds; teacher notes, assessment guidance and quiz answers have no field to live in.
   Class Mode and the printable worksheet render only that payload.
 
@@ -72,24 +72,24 @@ file of worksheets. The consequences visible in the code's design:
 
 1. **Answer "what now" in one glance.** Today shows the current or next period, its phase, and
    one control that either opens Class Mode or starts planning
-   ([src/screens/Today.tsx](src/screens/Today.tsx)).
+   ([src/screens/Today.tsx](../src/screens/Today.tsx)).
 2. **Get from a planner period to a usable draft in one short form.** The assistant pre-fills
    subject, class, period and date from the URL when it is opened from a period
-   ([src/screens/Assistant.tsx](src/screens/Assistant.tsx)).
+   ([src/screens/Assistant.tsx](../src/screens/Assistant.tsx)).
 3. **Keep the teacher in control of generated material.** Nothing generated is stored until
    the teacher saves it; nothing reaches a class until the teacher approves it; regenerating
-   one section cannot touch another ([worker/routes/ai.ts](worker/routes/ai.ts),
-   [src/screens/LessonEditor.tsx](src/screens/LessonEditor.tsx)).
+   one section cannot touch another ([worker/routes/ai.ts](../worker/routes/ai.ts),
+   [src/screens/LessonEditor.tsx](../src/screens/LessonEditor.tsx)).
 4. **Work offline for downloaded lessons.** A lesson the teacher explicitly saved opens in
    Class Mode with no connection, including its quiz and its answer key
-   ([src/lib/offline.ts](src/lib/offline.ts)).
+   ([src/lib/offline.ts](../src/lib/offline.ts)).
 5. **Support any subject and either language without configuration work.**
 6. **Never surprise the teacher with cost or with a disappearing feature.** AI is capped per
    teacher and per school, the cap is shown before the teacher types, and when it is reached
    the rest of the product keeps working.
 7. **Keep the workspace private.** Invite-only, no public registration, `noindex` on the
-   document ([index.html](index.html)), and a service worker that never caches an
-   authenticated response ([src/sw.ts](src/sw.ts)).
+   document ([index.html](../index.html)), and a service worker that never caches an
+   authenticated response ([src/sw.ts](../src/sw.ts)).
 
 ---
 
@@ -98,18 +98,18 @@ file of worksheets. The consequences visible in the code's design:
 ### 4.1 Super Admin (the school owner)
 
 One person, created by a command the owner runs on their own machine
-([scripts/bootstrap-super-admin.mjs](scripts/bootstrap-super-admin.mjs)). There is no endpoint
+([scripts/bootstrap-super-admin.mjs](../scripts/bootstrap-super-admin.mjs)). There is no endpoint
 in the deployed application that can create a Super Admin.
 
 They are also a teacher and use the whole app; the administration area is extra.
 
 | Need | Pain point the code addresses |
 |---|---|
-| Add a colleague without an IT department | `Invite a teacher` creates the membership first and reports honestly whether an email was actually sent ([worker/routes/admin.ts](worker/routes/admin.ts)) |
-| Remove access quickly when someone leaves | Suspend takes effect on the suspended teacher's next request, including an already-open session ([worker/auth.ts](worker/auth.ts)) |
+| Add a colleague without an IT department | `Invite a teacher` creates the membership first and reports honestly whether an email was actually sent ([worker/routes/admin.ts](../worker/routes/admin.ts)) |
+| Remove access quickly when someone leaves | Suspend takes effect on the suspended teacher's next request, including an already-open session ([worker/auth.ts](../worker/auth.ts)) |
 | Not get a surprise bill | AI limits are editable ceilings, and the Administration screen states plainly that nothing falls back to a paid provider |
 | Know what changed | An append-only audit log of administrative actions, readable in the app and not editable from it |
-| Set the school's calendar shape | School name, IANA timezone, teaching days and default language in one panel ([src/screens/Admin.tsx](src/screens/Admin.tsx)) |
+| Set the school's calendar shape | School name, IANA timezone, teaching days and default language in one panel ([src/screens/Admin.tsx](../src/screens/Admin.tsx)) |
 
 ### 4.2 Teacher
 
@@ -188,8 +188,8 @@ were run.
 ### 6.1 Today
 
 **Purpose.** One screen that answers "what is happening now, is it ready, and what do I need to
-prepare". [src/screens/Today.tsx](src/screens/Today.tsx), served by `GET /api/today`
-([worker/routes/schedule.ts](worker/routes/schedule.ts)).
+prepare". [src/screens/Today.tsx](../src/screens/Today.tsx), served by `GET /api/today`
+([worker/routes/schedule.ts](../worker/routes/schedule.ts)).
 
 **User flow.** Open the app → Today loads today and tomorrow as resolved teaching days → the
 next-period card appears at the top → tap `Open Class Mode` (when a lesson is attached) or
@@ -198,7 +198,7 @@ unprepared periods, the board quote, and tasks due now.
 
 **Inputs.** Nothing the teacher types. The server reads recurring `schedule_slots`,
 `period_exceptions`, `calendar_days`, `extra_periods` and attached lessons, and collapses them
-through `buildTeachingDay` ([shared/day.ts](shared/day.ts)). Subject names come from
+through `buildTeachingDay` ([shared/day.ts](../shared/day.ts)). Subject names come from
 `GET /api/subjects`.
 
 **Outputs.** The date in the school timezone; a next-period card showing phase, start–end time,
@@ -229,13 +229,13 @@ up to five due tasks.
 - *Load fails*: `ErrorState` with `Try again`.
 - *Load fails while offline*: the message points at Downloads and an `Open downloaded lessons`
   button is added. The API client throws code `offline` before any fetch when
-  `navigator.onLine` is false ([src/lib/api.ts](src/lib/api.ts)).
+  `navigator.onLine` is false ([src/lib/api.ts](../src/lib/api.ts)).
 - *A period has no matching subject row*: the title falls back to "Lesson".
 
 ### 6.2 Planner and syllabus
 
 **Purpose.** See and fill a week, and get a whole timetable in from a spreadsheet.
-[src/screens/Planner.tsx](src/screens/Planner.tsx), `GET /api/schedule?from&to`.
+[src/screens/Planner.tsx](../src/screens/Planner.tsx), `GET /api/schedule?from&to`.
 
 **User flow.** Open Planner → the current week (Monday-anchored) → move by `‹ Previous`,
 `This week`, `Next ›` → tap a period to open its lesson, or to start a draft for it →
@@ -267,8 +267,8 @@ calendar-day badge where one applies, and its periods with the lesson title or `
 ### 6.3 Teaching assistant
 
 **Purpose.** Produce a first draft fast, and never pretend to be more certain than it is.
-[src/screens/Assistant.tsx](src/screens/Assistant.tsx), `POST /api/ai/generate`
-([worker/routes/ai.ts](worker/routes/ai.ts)).
+[src/screens/Assistant.tsx](../src/screens/Assistant.tsx), `POST /api/ai/generate`
+([worker/routes/ai.ts](../worker/routes/ai.ts)).
 
 **User flow.** Open the assistant (from the tab bar, or from a period with everything
 pre-filled) → remaining allowance is shown at the top → pick a mode → subject, class, syllabus
@@ -303,7 +303,7 @@ snapshot comes back with every response and updates the meter.
   successful generation.
 - The quota reservation happens inside a per-workspace Postgres lock, and usage is recorded
   only for a real provider answer, so a timeout does not consume the allowance
-  ([worker/ai/service.ts](worker/ai/service.ts)).
+  ([worker/ai/service.ts](../worker/ai/service.ts)).
 - Teacher-only sections are never sent to the provider when regenerating
   (`summariseOtherSections` excludes them).
 
@@ -318,8 +318,8 @@ snapshot comes back with every response and updates the meter.
 - *Allowance exhausted*: a warning naming what still works, and the button is disabled.
 - *A diagram the model returned is inconsistent with its own numbers*: that diagram is dropped
   and the rest of the generation is kept, rather than spending another unit of quota on a
-  retry ([worker/routes/ai.ts](worker/routes/ai.ts),
-  [shared/diagram.ts](shared/diagram.ts)).
+  retry ([worker/routes/ai.ts](../worker/routes/ai.ts),
+  [shared/diagram.ts](../shared/diagram.ts)).
 - `Translate` is implemented at `POST /api/ai/translate` but is filtered out of the mode picker,
   so it has no user interface.
 - `Generate a Quiz` returns a `QuizBody` from the server, but the draft panel and `Save and
@@ -328,7 +328,7 @@ snapshot comes back with every response and updates the meter.
 ### 6.4 Lesson editor
 
 **Purpose.** The teacher's own document, with honest save state and section-level rewriting.
-[src/screens/LessonEditor.tsx](src/screens/LessonEditor.tsx), route `/lessons/:id`.
+[src/screens/LessonEditor.tsx](../src/screens/LessonEditor.tsx), route `/lessons/:id`.
 
 **User flow.** Open a lesson → title, status badge, save status, and the action row
 (`Save`, `Approve` or `Return to draft`, `Class Mode`, `Print`) → `Show` chooses English,
@@ -344,7 +344,7 @@ rewritten single section; an offline bundle.
 **Acceptance criteria.**
 
 - The eight sections and their order come from `SECTION_ORDER` in
-  [shared/lesson.ts](shared/lesson.ts): objectives, materials, explanation, board examples,
+  [shared/lesson.ts](../shared/lesson.ts): objectives, materials, explanation, board examples,
   activity, practice, assessment, teacher notes.
 - The two teacher-only sections are `assessment` and `teacher_notes`. Both are labelled
   `Teacher only` and state that they never appear in Class Mode or on a pupil worksheet.
@@ -373,7 +373,7 @@ rewritten single section; an offline bundle.
 ### 6.5 Assessments and Class Mode
 
 **Purpose.** Project a lesson, and run a quiz where the answer appears only when the teacher
-asks for it. [src/screens/ClassMode.tsx](src/screens/ClassMode.tsx), route `/class/:lessonId`,
+asks for it. [src/screens/ClassMode.tsx](../src/screens/ClassMode.tsx), route `/class/:lessonId`,
 full screen with no shell and no navigation.
 
 **User flow.** Open from Today, the lesson editor or Downloads → the first presentable section
@@ -407,7 +407,7 @@ and the rationale, whichever the key holds.
 - `Back` is disabled on the first stage and `Next` on the last.
 - Quiz results are class-level only: `presentCount`, an optional `averagePercent`, and optional
   per-question correct/incorrect counts. No student identity is modelled anywhere
-  ([shared/quiz.ts](shared/quiz.ts)).
+  ([shared/quiz.ts](../shared/quiz.ts)).
 - `validateQuizResult` rejects aggregates that exceed the number of pupils present, so a report
   cannot show 30 of 25.
 
@@ -425,14 +425,14 @@ and the rationale, whichever the key holds.
   from `GET /api/quizzes?scope=mine`, not a quiz linked to this lesson. See
   [Open questions](#12-open-questions).
 - There is no quiz authoring screen. Quizzes exist in the data model and the API
-  ([worker/routes/quizzes.ts](worker/routes/quizzes.ts)) and can be drafted by the assistant,
+  ([worker/routes/quizzes.ts](../worker/routes/quizzes.ts)) and can be drafted by the assistant,
   but nothing in `src/screens/` creates or edits one.
 
 ### 6.6 Offline and PWA install
 
 **Purpose.** A lesson the teacher chose to download opens in a classroom with no signal.
-[src/lib/offline.ts](src/lib/offline.ts), [src/sw.ts](src/sw.ts),
-[src/screens/Downloads.tsx](src/screens/Downloads.tsx).
+[src/lib/offline.ts](../src/lib/offline.ts), [src/sw.ts](../src/sw.ts),
+[src/screens/Downloads.tsx](../src/screens/Downloads.tsx).
 
 **User flow.** Open a lesson → `Save for offline` → the presentation, the quiz and the answers
 are written to IndexedDB and read back → `Ready offline` → Downloads lists what the device
@@ -440,7 +440,7 @@ holds, with sizes and a storage estimate → `Open` goes straight to Class Mode;
 `Remove all` clears it.
 
 **Inputs.** A tap. Install is the browser's own install prompt against the manifest in
-[vite.config.ts](vite.config.ts).
+[vite.config.ts](../vite.config.ts).
 
 **Outputs.** Account-scoped IndexedDB records, a manifest entry per lesson with a `ready` flag
 and a size estimate, and an offline banner in the shell when the device goes offline.
@@ -458,9 +458,9 @@ and a size estimate, and an offline banner in the shell when the device goes off
   mirroring the server's split, so the Class Mode read path cannot surface them by accident.
 - Sign-out clears that account's downloads before the session is dropped, and an account switch
   clears the previous account's downloads before any screen renders
-  ([src/lib/app-state.tsx](src/lib/app-state.tsx)).
+  ([src/lib/app-state.tsx](../src/lib/app-state.tsx)).
 - The service worker waits rather than activating, and the app asks before reloading onto a new
-  build, so a teacher is not swapped mid-lesson ([src/main.tsx](src/main.tsx)).
+  build, so a teacher is not swapped mid-lesson ([src/main.tsx](../src/main.tsx)).
 - A deep link such as `/planner` while offline is served the cached shell; the client router
   then renders from IndexedDB.
 - Push payloads are generic — no lesson title or class name — so nothing sensitive appears on a
@@ -479,7 +479,7 @@ and a size estimate, and an offline banner in the shell when the device goes off
 **Purpose.** A short piece of text for the board, chosen once per day.
 
 **Implemented.** Active `quotes` rows for the workspace are read by `GET /api/today` and
-`GET /api/quotes` ([worker/routes/core.ts](worker/routes/core.ts)). Today renders the quote in
+`GET /api/quotes` ([worker/routes/core.ts](../worker/routes/core.ts)). Today renders the quote in
 English, Telugu or both according to the teacher's language, with its attribution, in a
 distinct accent-coloured card. Selection is `Number(date) % rows.length`, so it is stable for
 the day and does not change on refresh.
@@ -496,8 +496,8 @@ which overstates what exists. See [Open questions](#12-open-questions).
 ### 6.8 Reminders
 
 **Purpose.** One optional morning push notification that opens Today.
-[src/screens/Settings.tsx](src/screens/Settings.tsx),
-[worker/scheduled.ts](worker/scheduled.ts), [worker/push/vapid.ts](worker/push/vapid.ts).
+[src/screens/Settings.tsx](../src/screens/Settings.tsx),
+[worker/scheduled.ts](../worker/scheduled.ts), [worker/push/vapid.ts](../worker/push/vapid.ts).
 
 **User flow.** Settings → `Morning reminder` → choose a time → `Turn on morning reminders` →
 the browser permission prompt → a push subscription is created and sent to the server →
@@ -526,12 +526,12 @@ with a generic title and body.
   expired import previews and stale rate-limit rows do not accumulate on a free-tier database.
 
 **Edge cases.** Reminders stay unavailable until all three VAPID values are set
-([.dev.vars.example](.dev.vars.example)); the UI reports `unconfigured` rather than failing.
+([.dev.vars.example](../.dev.vars.example)); the UI reports `unconfigured` rather than failing.
 
 ### 6.9 School tasks
 
 **Purpose.** Keep worksheet preparation, marking, meetings, events and follow-ups in one list
-that surfaces on Today. [src/screens/Tasks.tsx](src/screens/Tasks.tsx).
+that surfaces on Today. [src/screens/Tasks.tsx](../src/screens/Tasks.tsx).
 
 **User flow.** Tasks → type what needs doing, pick a category, optionally a due date → `Add
 task` → the list splits into `To do (n)` and `Done (n)` → tick a checkbox to complete.
@@ -551,8 +551,8 @@ disabled until the title is non-empty.
 ### 6.10 Class log and weekly review
 
 **Purpose.** Look back over a week, with every figure showing its denominator and every
-suggestion naming the evidence behind it. [src/screens/Review.tsx](src/screens/Review.tsx),
-`GET /api/review?from&to` ([worker/routes/work.ts](worker/routes/work.ts)).
+suggestion naming the evidence behind it. [src/screens/Review.tsx](../src/screens/Review.tsx),
+`GET /api/review?from&to` ([worker/routes/work.ts](../worker/routes/work.ts)).
 
 **User flow.** Review → the current Monday-to-Sunday week → move by week → read `Syllabus
 coverage`, `Class results` and `Worth revisiting` → `Make a task` turns a suggestion into a
@@ -578,7 +578,7 @@ A CSV export of class-level results for the range.
 
 **Edge cases and what is missing.** `POST /api/class-logs`, `POST /api/quiz-results` and
 `POST /api/carry-forward` all exist and are validated
-([shared/api.ts](shared/api.ts): `CreateClassLogSchema`, `RecordQuizResultSchema`,
+([shared/api.ts](../shared/api.ts): `CreateClassLogSchema`, `RecordQuizResultSchema`,
 `CarryForwardSchema`), but **no screen in `src/screens/` creates any of them**. A teacher
 cannot currently record a class log, enter a class result, or carry a topic forward from the
 user interface; the review reads records that only the API can write. This is the largest gap
@@ -587,8 +587,8 @@ between the API and the screens. See [Open questions](#12-open-questions).
 ### 6.11 Resource library and sharing
 
 **Purpose.** Find your own approved material again, and let a colleague use it.
-[src/screens/Resources.tsx](src/screens/Resources.tsx),
-[worker/routes/resources.ts](worker/routes/resources.ts).
+[src/screens/Resources.tsx](../src/screens/Resources.tsx),
+[worker/routes/resources.ts](../worker/routes/resources.ts).
 
 **User flow.** Resources → filter by `Mine and shared` or `Only mine`, by subject, by title
 search → open a lesson, or open a saved link in a new tab → `Share with school` on your own
@@ -619,8 +619,8 @@ resource has no `Open` button, only `Open link`.
 ### 6.12 Excel import and export
 
 **Purpose.** Get a week's timetable in from a spreadsheet without silent writes, and get data
-back out. [worker/routes/imports.ts](worker/routes/imports.ts),
-[worker/sheets/](worker/sheets/), dialog in [src/screens/Planner.tsx](src/screens/Planner.tsx).
+back out. [worker/routes/imports.ts](../worker/routes/imports.ts),
+[worker/sheets/](../worker/sheets/), dialog in [src/screens/Planner.tsx](../src/screens/Planner.tsx).
 
 **User flow.** Planner → `Import a timetable` → `Download the template` → choose an `.xlsx` or
 `.csv` → the file is parsed and a per-row preview appears → read the summary and the per-row
@@ -650,7 +650,7 @@ classes and slots, and skipped rows.
 - The preview row is deleted after a successful commit.
 - The spreadsheet reader is an original reader over `fflate` with hard bounds on entry count,
   decompressed size and cell count, rather than a general-purpose parser
-  ([worker/sheets/read.ts](worker/sheets/read.ts)).
+  ([worker/sheets/read.ts](../worker/sheets/read.ts)).
 - Only `.xlsx` and `text/csv` are accepted (`ALLOWED_IMPORT_TYPES`).
 - The dialog's `Import` button is disabled when no row is valid.
 
@@ -662,8 +662,8 @@ every problem. A duplicate row is badged `Already present`. A file that cannot b
 ### 6.13 Administration
 
 **Purpose.** One Super Admin area for the roster, school settings, AI ceilings and the audit
-log. [src/screens/Admin.tsx](src/screens/Admin.tsx),
-[worker/routes/admin.ts](worker/routes/admin.ts).
+log. [src/screens/Admin.tsx](../src/screens/Admin.tsx),
+[worker/routes/admin.ts](../worker/routes/admin.ts).
 
 **User flow.** The `Admin` button in the header, or `Administration` in the desktop sidebar →
 four panels selected by buttons: `Teachers`, `School settings`, `AI usage`, `Audit log`.
@@ -706,12 +706,12 @@ plain statements.
 **In, and implemented:**
 
 - Sign-in by password or magic link; invite-only, no registration
-  ([src/screens/SignIn.tsx](src/screens/SignIn.tsx)).
-- The four-step onboarding wizard ([src/screens/Onboarding.tsx](src/screens/Onboarding.tsx)).
+  ([src/screens/SignIn.tsx](../src/screens/SignIn.tsx)).
+- The four-step onboarding wizard ([src/screens/Onboarding.tsx](../src/screens/Onboarding.tsx)).
 - Today, Planner with spreadsheet import and export, the assistant, the lesson editor, Class
   Mode, the printable worksheet, Resources, Review, Tasks, Downloads, Settings and
   Administration — the thirteen screens listed in the route table in
-  [src/App.tsx](src/App.tsx).
+  [src/App.tsx](../src/App.tsx).
 - Eight-section bilingual lessons with per-section provenance and sectional regeneration.
 - The allowlist-based projector projection and the separate answer reveal.
 - Account-scoped offline downloads and an installable PWA.
@@ -734,15 +734,15 @@ These are deliberately out of scope. None of them exists in the code.
 
 - **No student accounts and no student-level records.** No student identity is modelled
   anywhere. Results are class-level: pupils present, an optional class average, and optional
-  per-question correct/incorrect counts ([shared/quiz.ts](shared/quiz.ts)). A per-student
+  per-question correct/incorrect counts ([shared/quiz.ts](../shared/quiz.ts)). A per-student
   assessment model was considered and declined (see
-  [docs/REFERENCES.md](docs/REFERENCES.md) §5).
+  [docs/REFERENCES.md](REFERENCES.md) §5).
 - **No publication to Google Play.** The product is a PWA, intended later to be wrapped as a
   private Android APK. Nothing in the repository builds or signs an app bundle, and the single
-  origin in [wrangler.jsonc](wrangler.jsonc) exists partly to keep that wrapper simple.
+  origin in [wrangler.jsonc](../wrangler.jsonc) exists partly to keep that wrapper simple.
 - **No billing, and no paid AI fallback.** There is no payment code. A provider named in
   configuration but not implemented raises a configuration error rather than silently using a
-  different, possibly paid, provider ([worker/ai/service.ts](worker/ai/service.ts)). When a
+  different, possibly paid, provider ([worker/ai/service.ts](../worker/ai/service.ts)). When a
   ceiling is reached the assistant stops and everything else keeps working.
 - **No HubSpot or any other CRM integration.** There is no HubSpot code, dependency,
   configuration key or stub in the repository. Nothing will call it until it is deliberately
@@ -759,10 +759,10 @@ These are deliberately out of scope. None of them exists in the code.
 - **No attendance, no behaviour records and no marks register.**
 - **No chat interface to the assistant.** It is a form that produces a draft, which was a
   deliberate choice over a conversational interface.
-- **No dark theme.** `color-scheme` is declared `light` in [index.html](index.html) and the
+- **No dark theme.** `color-scheme` is declared `light` in [index.html](../index.html) and the
   token file defines one palette, with separate override blocks only for Class Mode and print.
 - **No free-form HTML or SVG from the model.** Diagrams are validated structured data rendered
-  by [src/components/Diagram.tsx](src/components/Diagram.tsx); there is no
+  by [src/components/Diagram.tsx](../src/components/Diagram.tsx); there is no
   `dangerouslySetInnerHTML` anywhere in the application.
 
 ---
@@ -816,15 +816,15 @@ Measured from data the application already holds, not from new tracking:
 - **Bounded device storage.** 200 downloaded lessons per account, with a storage estimate shown
   on Downloads.
 - **Request bounds enforced server-side.** Every limit in `LIMITS`
-  ([shared/constants.ts](shared/constants.ts)) is enforced on the server; the client mirrors
+  ([shared/constants.ts](../shared/constants.ts)) is enforced on the server; the client mirrors
   them only to give earlier feedback.
 - **Single origin, no cookies.** The app and `/api` share an origin, and the API client sends a
   bearer token with `credentials: 'omit'`, so there is no CORS and no CSRF surface.
 - **Telugu typography is a hard requirement, not a nicety.** Latin default stacks have no Telugu
   coverage, so the font stack, line height and size adjustments in
-  [src/styles/tokens.css](src/styles/tokens.css) and [src/styles/base.css](src/styles/base.css)
+  [src/styles/tokens.css](../src/styles/tokens.css) and [src/styles/base.css](../src/styles/base.css)
   are load-bearing.
-- **Node ≥ 22.12.0** ([package.json](package.json)).
+- **Node ≥ 22.12.0** ([package.json](../package.json)).
 
 ---
 
@@ -900,9 +900,9 @@ existing code was built to; this section does not assert that any of them have b
 
 **Function**
 
-- The screen exists in the route table in [src/App.tsx](src/App.tsx) and is reachable from the
+- The screen exists in the route table in [src/App.tsx](../src/App.tsx) and is reachable from the
   navigation or from a named link on another screen.
-- Every write it performs has a `.strict()` schema in [shared/api.ts](shared/api.ts), validated
+- Every write it performs has a `.strict()` schema in [shared/api.ts](../shared/api.ts), validated
   on the server, with no ownership-bearing field in the body — `workspace_id` and `owner_id` are
   derived from the session.
 - Role checks are enforced on the server, not only by hiding UI.
@@ -911,7 +911,7 @@ existing code was built to; this section does not assert that any of them have b
 **States**
 
 - Loading, empty, error, offline and success states are all implemented, using the shared
-  vocabulary in [src/components/ui.tsx](src/components/ui.tsx).
+  vocabulary in [src/components/ui.tsx](../src/components/ui.tsx).
 - Every empty state carries an action. `EmptyState` makes `action` a required prop, so a dead
   end cannot be built by forgetting it.
 - Every error message is actionable and names what still works.
@@ -936,7 +936,7 @@ existing code was built to; this section does not assert that any of them have b
 **Accessibility and design**
 
 - Built from the shared components, with tokens from
-  [src/styles/tokens.css](src/styles/tokens.css) — no ad-hoc colours or sizes.
+  [src/styles/tokens.css](../src/styles/tokens.css) — no ad-hoc colours or sizes.
 - Semantic HTML: real buttons, real labels, real form elements; no `div` behind a fake button.
 - Focus is visible, touch targets are at least 44px, inputs are at least 16px on mobile.
 - Status changes that matter are announced politely (`role="status"`, `aria-live="polite"`)
@@ -952,5 +952,5 @@ existing code was built to; this section does not assert that any of them have b
 **Documentation**
 
 - The decision and its reasoning are recorded in the code as a comment where a reader would look
-  for it, and in this document or [docs/REFERENCES.md](docs/REFERENCES.md) where it is a product
+  for it, and in this document or [docs/REFERENCES.md](REFERENCES.md) where it is a product
   decision.
