@@ -191,6 +191,43 @@ export function registerResourceRoutes(router: Router<AuthedContext>): void {
     return json({ shared: true }, 201);
   });
 
+  /**
+   * Remove something from the library.
+   *
+   * There was no delete route at all, and the DIKSHA search is built to add
+   * links in bulk — so the one screen a school fills fastest had unbounded,
+   * unremovable growth. Owner-scoped: a teacher removes their own entries, and
+   * a shared one disappears for colleagues too, which is why the shares go
+   * first rather than being left as rows pointing at nothing.
+   */
+  router.delete('/api/resources/:id', async (ctx, params) => {
+    const id = requireUuid(params, 'id');
+    const db = userClient(ctx.principal, ctx.env);
+
+    /*
+     * The shares go with it automatically: `resource_shares.resource_id` is
+     * `references resources (id) on delete cascade`
+     * (0004_content.sql:210), so deleting them here first would be a second
+     * statement doing nothing. Said explicitly because the opposite assumption
+     * is the natural one to make.
+     */
+    await db.delete('resources', {
+      filters: [
+        ['id', 'eq', id],
+        ['workspace_id', 'eq', ctx.principal.membership.workspaceId],
+        ['owner_id', 'eq', ctx.principal.user.userId],
+      ],
+    });
+
+    /*
+     * NOT audited. Removing your own saved link is ordinary housekeeping, and
+     * `resource.share`/`resource.unshare` exist because those change what
+     * COLLEAGUES can see. Logging every tidy-up would bury the events an
+     * administrator actually reads.
+     */
+    return noContent();
+  });
+
   router.delete('/api/resources/:id/share', async (ctx, params) => {
     const id = requireUuid(params, 'id');
     const db = userClient(ctx.principal, ctx.env);

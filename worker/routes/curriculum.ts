@@ -22,6 +22,7 @@ import {
 import { json, noContent, readJson, parseQuery, requireUuid, Router } from '../http.js';
 import type { RouteParams } from '../http.js';
 import { userClient } from '../supabase.js';
+import { resolveOwner } from './schedule.js';
 import { audit } from '../audit.js';
 import { requireAdmin } from '../auth.js';
 import type { AuthedContext } from '../context.js';
@@ -38,7 +39,10 @@ export interface SubjectRow {
 }
 
 const SUBJECT_FIELDS = 'id,code,name,name_te,colour,visibility,owner_id,archived';
-const CLASS_FIELDS = 'id,name,grade,section,subject_id,archived';
+// `owner_id` included: without it nothing in a response says whose class a
+// row is, so an administrator's picker showed forty indistinguishable
+// "Class 6 A" entries.
+const CLASS_FIELDS = 'id,name,grade,section,subject_id,archived,owner_id';
 const TERM_FIELDS = 'id,name,start_date,end_date';
 const TOPIC_FIELDS =
   'id,subject_id,class_id,term_id,unit,title,title_te,objectives,sequence,status';
@@ -141,12 +145,21 @@ export function registerCurriculumRoutes(router: Router<AuthedContext>): void {
   /* -------------------------------------------------------------- classes */
 
   router.get('/api/classes', async (ctx) => {
+    /*
+     * Scoped to one teacher. Before 0019 this needed no owner filter, because
+     * RLS returned only the caller's own rows. `classes_select_admin` broke
+     * that: an administrator's own Planner, Syllabus, After-class and
+     * Assistant pickers began listing EVERY teacher's classes as
+     * indistinguishable duplicates. Same shape as the `loadTeachingDays`
+     * regression, in a different file.
+     */
     const query = parseQuery(ctx.url, ListQuerySchema);
     const db = userClient(ctx.principal, ctx.env);
 
     const filters: [string, string, string | number | boolean | null][] = [
       ['workspace_id', 'eq', ctx.principal.membership.workspaceId],
       ['archived', 'eq', false],
+      ['owner_id', 'eq', resolveOwner(ctx, query.teacherId)],
     ];
     if (query.subjectId) filters.push(['subject_id', 'eq', query.subjectId]);
 
@@ -168,7 +181,7 @@ export function registerCurriculumRoutes(router: Router<AuthedContext>): void {
       'classes',
       {
         workspace_id: ctx.principal.membership.workspaceId,
-        owner_id: ctx.principal.user.userId,
+        owner_id: resolveOwner(ctx, input.teacherId),
         subject_id: input.subjectId,
         name: input.name,
         grade: input.grade,

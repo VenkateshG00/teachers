@@ -14,6 +14,7 @@ import {
   CreateSlotSchema,
   DateRangeQuerySchema,
   ScheduleScopeQuerySchema,
+  TeacherScopeQuerySchema,
   UpdateSlotSchema,
 } from '../../shared/api.js';
 import { json, noContent, readJson, parseQuery, requireUuid, Router } from '../http.js';
@@ -34,8 +35,11 @@ import type {
 import { addDays, daysBetween, todayInZone } from '../../shared/time.js';
 import type { IsoDate } from '../../shared/time.js';
 
+// `owner_id` is included so a response says WHOSE period each row is.
+// Without it an administrator listing the school's slots saw rows that
+// were indistinguishable, and any edit-by-id acted on an arbitrary teacher.
 const SLOT_FIELDS =
-  'id,weekday,start_time,end_time,class_id,subject_id,period_label,room,active_from,active_until';
+  'id,owner_id,weekday,start_time,end_time,class_id,subject_id,period_label,room,active_from,active_until';
 
 /** Postgres `time` comes back as `HH:MM:SS`; the domain model uses `HH:MM`. */
 function toLocalTime(value: string | null): string {
@@ -254,7 +258,7 @@ async function workspaceTimezone(ctx: AuthedContext): Promise<string> {
  * reads as "resolve the owner", and the authorisation lives in one place
  * rather than being repeated and eventually forgotten.
  */
-function resolveOwner(ctx: AuthedContext, teacherId: string | null | undefined): string {
+export function resolveOwner(ctx: AuthedContext, teacherId: string | null | undefined): string {
   if (!teacherId || teacherId === ctx.principal.user.userId) {
     return ctx.principal.user.userId;
   }
@@ -356,10 +360,21 @@ export function registerScheduleRoutes(router: Router<AuthedContext>): void {
   /* ----------------------------------------------------------------- slots */
 
   router.get('/api/slots', async (ctx) => {
+    /*
+     * Scoped to one teacher — the same bug as `loadTeachingDays`, missed in
+     * the same commit. With `schedule_slots_select_admin` an administrator got
+     * every teacher's slots merged, and `SLOT_FIELDS` carried no `owner_id`,
+     * so nothing in the response said whose period each was. Any caller that
+     * listed and then edited by id was acting on an arbitrary teacher's row.
+     */
+    const query = parseQuery(ctx.url, TeacherScopeQuerySchema);
     const db = userClient(ctx.principal, ctx.env);
     const rows = await db.select<SlotRow>('schedule_slots', {
       select: SLOT_FIELDS,
-      filters: [['workspace_id', 'eq', ctx.principal.membership.workspaceId]],
+      filters: [
+        ['workspace_id', 'eq', ctx.principal.membership.workspaceId],
+        ['owner_id', 'eq', resolveOwner(ctx, query.teacherId)],
+      ],
       order: 'weekday.asc,start_time.asc',
       limit: 500,
     });
@@ -457,6 +472,20 @@ export function registerScheduleRoutes(router: Router<AuthedContext>): void {
 
   /* ------------------------------------------------------------ exceptions */
 
+  /**
+   * An exception belongs to whoever owns the SLOT, not to whoever typed it.
+   *
+   * This hardcoded the caller, so an administrator cancelling teacher A's
+   * period created a row owned by the administrator pointing at A's slot.
+   * `loadTeachingDays` filters exceptions by owner, so A's Today still showed
+   * the period as going ahead and the administrator could not see the
+   * cancellation either — the row was inert in every view. Migration 0019's
+   * own comment promised this worked.
+   *
+   * Read from the slot rather than taken from the body: the slot already
+   * knows whose period it is, so there is nothing to trust and nothing to
+   * validate.
+   */
   router.post('/api/exceptions', async (ctx) => {
     const input = await readJson(ctx.request, CreateExceptionSchema);
     const db = userClient(ctx.principal, ctx.env);
@@ -464,11 +493,27 @@ export function registerScheduleRoutes(router: Router<AuthedContext>): void {
     // The unique constraint on (slot_id, original_date) makes a repeated submission
     // a 409 rather than a duplicate. Surfacing it as a conflict lets the client
     // offer "replace the existing change?" instead of silently stacking exceptions.
+    /*
+     * Whose period is this? Ask the slot. An administrator may cancel a
+     * teacher's period, and the exception must then be owned by that teacher
+     * or nobody will ever see it.
+     */
+    const [slot] = await db.select<{ owner_id: string }>('schedule_slots', {
+      select: 'owner_id',
+      filters: [
+        ['id', 'eq', input.slotId],
+        ['workspace_id', 'eq', ctx.principal.membership.workspaceId],
+      ],
+      limit: 1,
+    });
+    if (!slot) throw new ApiError('not_found', { detail: 'no such period' });
+    if (slot.owner_id !== ctx.principal.user.userId) requireAdmin(ctx.principal);
+
     const [row] = await db.insert(
       'period_exceptions',
       {
         workspace_id: ctx.principal.membership.workspaceId,
-        owner_id: ctx.principal.user.userId,
+        owner_id: slot.owner_id,
         slot_id: input.slotId,
         original_date: input.originalDate,
         kind: input.kind,

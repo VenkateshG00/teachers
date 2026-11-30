@@ -41,6 +41,7 @@ export function ResourcesScreen(): ReactNode {
   const [search, setSearch] = useState('');
   const [linkOpen, setLinkOpen] = useState(false);
   const [dikshaOpen, setDikshaOpen] = useState(false);
+  const [removing, setRemoving] = useState<Resource | null>(null);
   const [linkTitle, setLinkTitle] = useState('');
   const [linkUrl, setLinkUrl] = useState('');
   const [busy, setBusy] = useState(false);
@@ -202,12 +203,60 @@ export function ResourcesScreen(): ReactNode {
                       {resource.shared ? 'Stop sharing' : 'Share with school'}
                     </Button>
                   ) : null}
+                  {/*
+                    There was no delete route at all, and the DIKSHA search
+                    adds links in bulk — so the screen a school fills fastest
+                    had unbounded, unremovable growth. Confirmed in place,
+                    because a shared entry disappears for colleagues too.
+                  */}
+                  {resource.mine ? (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => setRemoving(resource)}
+                    >
+                      Remove
+                    </Button>
+                  ) : null}
                 </div>
               </li>
             ))}
           </ul>
         </Card>
       )}
+
+      <Dialog
+        title="Remove from the library?"
+        open={removing !== null}
+        onClose={() => setRemoving(null)}
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setRemoving(null)}>
+              Keep it
+            </Button>
+            <Button
+              variant="danger"
+              onClick={() => {
+                const target = removing;
+                if (!target) return;
+                setRemoving(null);
+                void api
+                  .delete(`/api/resources/${target.id}`)
+                  .then(() => load())
+                  .catch(() => setError('Could not remove that.'));
+              }}
+            >
+              Remove
+            </Button>
+          </>
+        }
+      >
+        <p>
+          {removing?.shared
+            ? 'This is shared with the school, so it will disappear for your colleagues too.'
+            : 'This removes it from your library. Anything it links to is not affected.'}
+        </p>
+      </Dialog>
 
       <DikshaDialog
         open={dikshaOpen}

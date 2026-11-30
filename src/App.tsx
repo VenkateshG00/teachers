@@ -26,6 +26,7 @@ import { AdminScreen } from './screens/Admin.js';
 import { SettingsScreen } from './screens/Settings.js';
 import { canAdminister } from '../shared/constants.js';
 import { WorksheetPrintScreen } from './screens/WorksheetPrint.js';
+import { LessonPrintScreen } from './screens/LessonPrint.js';
 import { SyllabusScreen } from './screens/Syllabus.js';
 import { MoreScreen } from './screens/More.js';
 import { Chatbot } from './components/Chatbot.js';
@@ -140,6 +141,9 @@ export function App(): ReactNode {
   // Class Mode and the print views are full-screen: no shell, no navigation.
   const classMode = matchPath('/class/:lessonId', route.path);
   if (classMode) return <ClassModeScreen lessonId={classMode.lessonId!} />;
+
+  const lessonPrint = matchPath('/print/lesson/:lessonId', route.path);
+  if (lessonPrint) return <LessonPrintScreen lessonId={lessonPrint.lessonId!} />;
 
   const worksheet = matchPath('/print/worksheet/:lessonId', route.path);
   if (worksheet) return <WorksheetPrintScreen lessonId={worksheet.lessonId!} />;

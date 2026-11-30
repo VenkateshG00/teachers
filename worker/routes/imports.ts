@@ -416,6 +416,17 @@ export function registerImportRoutes(router: Router<AuthedContext>): void {
   router.get('/api/exports/timetable', async (ctx) => {
     const db = userClient(ctx.principal, ctx.env);
     const ws = ctx.principal.membership.workspaceId;
+    /*
+     * ONE teacher's timetable, not the school's.
+     *
+     * After 0019 an administrator could read every teacher's slots, so this
+     * exported the merged school grid into a single sheet with no teacher
+     * column — and the file says it can be imported straight back, while the
+     * commit path owns every row to the importer. Re-importing the export
+     * would have written forty teachers' periods onto the administrator's own
+     * timetable.
+     */
+    const owner = ctx.principal.user.userId;
 
     const [slots, classes, subjects] = await Promise.all([
       db.select<{
@@ -428,7 +439,7 @@ export function registerImportRoutes(router: Router<AuthedContext>): void {
         room: string | null;
       }>('schedule_slots', {
         select: 'weekday,start_time,end_time,class_id,subject_id,period_label,room',
-        filters: [['workspace_id', 'eq', ws]],
+        filters: [['workspace_id', 'eq', ws], ['owner_id', 'eq', owner]],
         order: 'weekday.asc,start_time.asc',
         limit: 500,
       }),

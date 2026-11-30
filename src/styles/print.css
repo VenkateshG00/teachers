@@ -82,3 +82,50 @@
 }
 
 .print-only { display: none; }
+
+/* ---------------------------------------------------------- printed lesson */
+/*
+ * The lesson-plan print view (`/print/lesson/:id`). It exists because
+ * `window.print()` on the editor printed every section as a five-row textarea
+ * with the rest of the text cut off.
+ */
+.print-sheet {
+  max-width: 48rem;
+  margin: 0 auto;
+  padding: var(--space-5);
+}
+
+.print-head h1 {
+  margin: 0 0 var(--space-1);
+}
+
+.print-section {
+  /* A heading must not be the last thing on a page. */
+  break-inside: avoid;
+  margin-top: var(--space-5);
+}
+
+.print-section h2 {
+  font-size: var(--text-lg);
+  margin: 0 0 var(--space-2);
+  border-bottom: 1px solid var(--c-border);
+  padding-bottom: var(--space-1);
+}
+
+.print-section p {
+  /* Flowing text, which is the entire point: a textarea prints only the box
+     you can see, and this is what it is replacing. */
+  margin: 0 0 var(--space-2);
+  white-space: pre-wrap;
+}
+
+@media print {
+  .print-sheet {
+    max-width: none;
+    padding: 0;
+  }
+
+  .print-section {
+    margin-top: 1.2em;
+  }
+}

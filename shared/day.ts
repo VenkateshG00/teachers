@@ -101,6 +101,15 @@ export interface ResolvedPeriod {
     readonly kind: ExceptionKind;
     readonly originalDate: IsoDate;
     readonly note: string | null;
+    /**
+     * The exception's own id, so a teacher can undo it.
+     *
+     * Absent until now, which is why a mis-cancelled period was permanent:
+     * `DELETE /api/exceptions/:id` existed, and the interface had no way to
+     * name the exception it would delete. Null for a holiday, which is not an
+     * exception row — a holiday is undone by un-marking the day.
+     */
+    readonly exceptionId: string | null;
   } | null;
 }
 
@@ -169,7 +178,12 @@ export function buildTeachingDay(input: BuildTeachingDayInput): TeachingDay {
     if (exception.kind === 'cancelled' || exception.kind === 'moved') {
       cancelled.push({
         ...base,
-        changed: { kind: exception.kind, originalDate: date, note: exception.note },
+        changed: {
+          kind: exception.kind,
+          originalDate: date,
+          note: exception.note,
+          exceptionId: exception.id,
+        },
       });
       continue;
     }
@@ -178,7 +192,12 @@ export function buildTeachingDay(input: BuildTeachingDayInput): TeachingDay {
     periods.push({
       ...base,
       subjectId: exception.replacementSubjectId ?? base.subjectId,
-      changed: { kind: 'replaced', originalDate: date, note: exception.note },
+      changed: {
+        kind: 'replaced',
+        originalDate: date,
+        note: exception.note,
+        exceptionId: exception.id,
+      },
     });
   }
 
@@ -201,7 +220,12 @@ export function buildTeachingDay(input: BuildTeachingDayInput): TeachingDay {
       periodLabel: slot.periodLabel,
       room: slot.room,
       plan: plans[key] ?? null,
-      changed: { kind: 'moved', originalDate: exception.originalDate, note: exception.note },
+      changed: {
+        kind: 'moved',
+        originalDate: exception.originalDate,
+        note: exception.note,
+        exceptionId: exception.id,
+      },
     });
   }
 
@@ -239,6 +263,12 @@ function holidayChange(
     kind: 'cancelled',
     originalDate: date,
     note: calendarDay ? `${labelFor(calendarDay.kind)}: ${calendarDay.label}` : null,
+    /*
+     * Null: a holiday is not an exception row. It is undone by un-marking the
+     * day, not by deleting an exception, and offering an undo that would
+     * delete nothing is worse than offering none.
+     */
+    exceptionId: null,
   };
 }
 

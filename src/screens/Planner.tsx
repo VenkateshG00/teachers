@@ -288,7 +288,32 @@ export function PlannerScreen(): ReactNode {
                       <s>
                         {formatTimeLabel(period.startTime)} {subjects[period.subjectId] ?? 'Lesson'}
                       </s>{' '}
-                      — cancelled
+                      — {period.changed?.kind === 'moved' ? 'moved' : 'cancelled'}
+                      {/*
+                        Undo. Mis-cancel a period and it was struck through
+                        forever: the route existed and the interface had no way
+                        to name the exception it would delete. Absent for a
+                        holiday, which is undone by un-marking the day — an
+                        undo that deleted nothing would be worse than none.
+                      */}
+                      {period.changed?.exceptionId ? (
+                        <>
+                          {' '}
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            className="no-print"
+                            loading={busy}
+                            onClick={() =>
+                              void edit(() =>
+                                api.delete(`/api/exceptions/${period.changed!.exceptionId!}`),
+                              )
+                            }
+                          >
+                            Undo
+                          </Button>
+                        </>
+                      ) : null}
                     </p>
                   ))}
                 </div>

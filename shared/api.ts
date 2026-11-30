@@ -68,6 +68,17 @@ export const UpdateSubjectSchema = CreateSubjectSchema.partial()
 
 export const CreateClassSchema = z
   .object({
+    /**
+     * Whose class this is. Absent means the caller's own.
+     *
+     * The office entering the school timetable must create the class under
+     * the TEACHER who teaches it, not under itself. A class owned by the
+     * office is invisible to the teacher — `classes_select_own` is
+     * `owner_id = auth.uid()` — so her Planner would show a period whose class
+     * cannot be resolved, her topic pickers would be empty, and AI generation
+     * with that classId would 404 for her.
+     */
+    teacherId: uuid.nullable().default(null),
     name: shortText(80),
     grade: shortText(20),
     section: z.string().trim().max(20).default(''),
@@ -608,6 +619,11 @@ export const ListQuerySchema = z
      * projected an unrelated quiz and revealed its answers.
      */
     lessonId: uuid.optional(),
+    /**
+     * Whose rows to list. Administrators only; for anyone else it resolves to
+     * themselves, so a teacher adding it by hand sees their own.
+     */
+    teacherId: uuid.optional(),
     grade: z.string().trim().max(20).optional(),
     language: z.enum(LANGUAGES).optional(),
     status: z.enum(CONTENT_STATUSES).optional(),
@@ -620,6 +636,11 @@ export type ListQuery = z.infer<typeof ListQuerySchema>;
 /**
  * Whose timetable to show. Administrators only; a teacher always sees theirs.
  */
+/** A list scoped to one teacher. Administrators only; others see their own. */
+export const TeacherScopeQuerySchema = z
+  .object({ teacherId: uuid.optional() })
+  .strict();
+
 export const ScheduleScopeQuerySchema = z
   .object({
     from: isoDate,

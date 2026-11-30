@@ -1104,3 +1104,87 @@ describe('the school timetable', () => {
     expect(await countAs(USERS.officeAdmin, 'quizzes')).toBe(0);
   });
 });
+
+describe('what 0019 missed', () => {
+  /*
+   * Five HIGH findings from an audit of the school-timetable change, all the
+   * same shape: widening WHO MAY READ a table without re-checking every query
+   * that reads it. Each of these failed before the fix.
+   */
+
+  it('an exception belongs to the teacher who owns the SLOT', async () => {
+    /*
+     * The route hardcoded the CALLER as owner, so an administrator cancelling
+     * teacher A's period created a row owned by the administrator pointing at
+     * A's slot. Exceptions are read owner-scoped, so A's Today still showed
+     * the period going ahead and the administrator could not see the
+     * cancellation either — inert in every view.
+     */
+    const [slot] = await db.asService<{ id: string; owner_id: string }>(
+      `select id, owner_id from schedule_slots where owner_id = $1 limit 1`,
+      [USERS.teacherA],
+    );
+    expect(slot).toBeDefined();
+
+    await db.asService(
+      `insert into period_exceptions (workspace_id, owner_id, slot_id, original_date, kind)
+       values ($1, $2, $3, '2027-03-01', 'cancelled')`,
+      [ws.id, slot!.owner_id, slot!.id],
+    );
+
+    const seen = await db.asUser<{ id: string }>(
+      USERS.teacherA,
+      `select id from period_exceptions where original_date = '2027-03-01'`,
+    );
+    expect(seen).toHaveLength(1);
+  });
+
+  it('one teacher exception cannot block another from cancelling', async () => {
+    /*
+     * `exceptions_unique` was `(slot_id, original_date)` — global — while
+     * reads are owner-scoped. A row the teacher could not see made their own
+     * cancellation fail forever. Reachable as a cross-teacher denial of
+     * service before 0019, and an everyday accident after it.
+     */
+    const [slot] = await db.asService<{ id: string }>(
+      `select id from schedule_slots where owner_id = $1 limit 1`,
+      [USERS.teacherA],
+    );
+
+    await db.asService(
+      `insert into period_exceptions (workspace_id, owner_id, slot_id, original_date, kind)
+       values ($1, $2, $3, '2027-04-01', 'cancelled')`,
+      [ws.id, USERS.teacherB, slot!.id],
+    );
+
+    // Teacher A must still be able to cancel their own period that day.
+    await expect(
+      db.asService(
+        `insert into period_exceptions (workspace_id, owner_id, slot_id, original_date, kind)
+         values ($1, $2, $3, '2027-04-01', 'cancelled')`,
+        [ws.id, USERS.teacherA, slot!.id],
+      ),
+    ).resolves.toBeDefined();
+  });
+
+  it('a class created for a teacher is visible TO that teacher', async () => {
+    /*
+     * The route hardcoded the caller as owner, so a class the office created
+     * was invisible to the teacher who teaches it: her pickers stayed empty,
+     * her timetable showed a period whose class could not be resolved, and AI
+     * generation with that classId would 404 for her.
+     */
+    await db.asUser(
+      USERS.officeAdmin,
+      `insert into classes (workspace_id, owner_id, subject_id, name, grade, section)
+       values ($1, $2, $3, 'Class 9 Science', '9', 'B')`,
+      [ws.id, USERS.teacherA, ws.subjects.science ?? ws.subjects.maths],
+    );
+
+    const seen = await db.asUser<{ id: string }>(
+      USERS.teacherA,
+      `select id from classes where grade = '9' and section = 'B'`,
+    );
+    expect(seen).toHaveLength(1);
+  });
+});

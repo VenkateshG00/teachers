@@ -437,7 +437,17 @@ export function LessonEditorScreen({ lessonId }: { lessonId: string }): ReactNod
             >
               Make a quiz
             </Button>
-          <Button size="sm" variant="ghost" onClick={() => window.print()}>
+            {/*
+              A print VIEW, not `window.print()` on the editor. Printing the
+              editor printed every section as a five-row textarea with the rest
+              of the text cut off — the commonest thing a teacher does with a
+              lesson was the thing that worked least.
+            */}
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => navigate(`/print/lesson/${lessonId}`)}
+            >
             Print
           </Button>
         </div>
