@@ -22,7 +22,9 @@ import {
   ListQuerySchema,
   UpdateSchoolSettingsSchema,
   UpdateSlotSchema,
+  UpdateTopicSchema,
 } from '../../shared/api.js';
+import { LIMITS } from '../../shared/constants.js';
 
 const UUID = '11b0c7db-828a-4410-9d61-b2a0e46e9c64';
 
@@ -66,6 +68,17 @@ describe('ListQuerySchema', () => {
   it('caps limit so one request cannot ask for the whole table', () => {
     expect(ListQuerySchema.safeParse({ limit: 100_000 }).success).toBe(false);
     expect(ListQuerySchema.safeParse({ limit: 0 }).success).toBe(false);
+  });
+
+  it('REJECTS an over-cap limit rather than clamping it', () => {
+    /*
+     * The distinction that broke a screen. The Syllabus screen asked for
+     * limit=200 assuming it would be clamped to the maximum; instead the
+     * request 400s, and the screen showed "Could not load the syllabus" with
+     * no clue why. Anything reading more than one page has to paginate.
+     */
+    expect(ListQuerySchema.safeParse({ limit: LIMITS.pageSize }).success).toBe(true);
+    expect(ListQuerySchema.safeParse({ limit: LIMITS.pageSize + 1 }).success).toBe(false);
   });
 
   it('coerces limit and offset from query strings', () => {
@@ -216,5 +229,43 @@ describe('CreateExceptionSchema', () => {
         kind: 'postponed',
       }).success,
     ).toBe(false);
+  });
+});
+
+describe('UpdateTopicSchema', () => {
+  it('accepts a single field, so one edit does not resend the row', () => {
+    expect(UpdateTopicSchema.safeParse({ title: 'Adding like fractions' }).success).toBe(true);
+  });
+
+  it('does NOT accept status', () => {
+    /*
+     * Progress moves through PATCH /api/topics/:id/progress. Allowing it here
+     * would let an edit to a topic's wording reset what a teacher recorded as
+     * taught -- which also silently changes the coverage figure Review reports
+     * to a head teacher.
+     */
+    expect(UpdateTopicSchema.safeParse({ status: 'taught' }).success).toBe(false);
+  });
+
+  it('allows detaching a topic from a class, so it covers the whole subject', () => {
+    expect(UpdateTopicSchema.safeParse({ classId: null }).success).toBe(true);
+  });
+
+  it('caps the objectives list rather than storing any number of them', () => {
+    const ten = Array.from({ length: 10 }, (_, i) => `Objective ${i}`);
+    expect(UpdateTopicSchema.safeParse({ objectives: ten }).success).toBe(true);
+    expect(UpdateTopicSchema.safeParse({ objectives: [...ten, 'one more'] }).success).toBe(false);
+  });
+
+  it('keeps sequence inside the range the database also checks', () => {
+    expect(UpdateTopicSchema.safeParse({ sequence: 999 }).success).toBe(true);
+    expect(UpdateTopicSchema.safeParse({ sequence: 1000 }).success).toBe(false);
+    expect(UpdateTopicSchema.safeParse({ sequence: -1 }).success).toBe(false);
+  });
+
+  it('never accepts an ownership-bearing field', () => {
+    for (const field of ['workspaceId', 'owner_id', 'ownerId', 'subjectId']) {
+      expect(UpdateTopicSchema.safeParse({ [field]: UUID }).success).toBe(false);
+    }
   });
 });

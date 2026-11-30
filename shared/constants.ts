@@ -13,6 +13,25 @@
  * Order matters: it is the order the admin screen lists them in, and the first
  * entry is the default for a new workspace.
  */
+/**
+ * The grades a school teaches, 1 to 10.
+ *
+ * A LIST, not a range check, because it is also the order the syllabus and
+ * class pickers display — and "Class 10" must sort after "Class 9", which it
+ * does not if the values are compared as text.
+ *
+ * Grades are stored as text on `classes.grade`, so a school that names them
+ * differently ("Nursery", "XI") is not blocked: this is what the UI OFFERS, not
+ * what the database permits. The all-subject rule applies to grades too.
+ */
+export const GRADES = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10'] as const;
+export type Grade = (typeof GRADES)[number];
+
+/** How a grade is written in front of a teacher. */
+export function gradeLabel(grade: string): string {
+  return `Class ${grade}`;
+}
+
 export const AI_PROVIDERS = ['groq', 'gemini'] as const;
 export type AiProviderName = (typeof AI_PROVIDERS)[number];
 

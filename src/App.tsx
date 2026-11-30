@@ -25,13 +25,38 @@ import { DownloadsScreen } from './screens/Downloads.js';
 import { AdminScreen } from './screens/Admin.js';
 import { SettingsScreen } from './screens/Settings.js';
 import { WorksheetPrintScreen } from './screens/WorksheetPrint.js';
+import { SyllabusScreen } from './screens/Syllabus.js';
+import { MoreScreen } from './screens/More.js';
 
+/** The desktop sidebar's top group. */
 const PRIMARY_NAV = [
   { to: '/', label: 'Today', icon: '◉' },
   { to: '/planner', label: 'Planner', icon: '▦' },
   { to: '/assistant', label: 'Assistant', icon: '✎' },
   { to: '/resources', label: 'Resources', icon: '▤' },
   { to: '/review', label: 'Review', icon: '◪' },
+] as const;
+
+/**
+ * The phone tab bar, which is NOT the same list.
+ *
+ * The sidebar only renders at 900px and up, so every screen that lived only
+ * there — After class, Tasks, Downloads, Syllabus, Administration — was
+ * unreachable on a phone. After class matters most: a teacher who teaches from
+ * the blackboard rather than the projector had no route to it at all, and the
+ * whole Review feature is built on what that screen records.
+ *
+ * Five slots is the most that fits a small screen without the labels
+ * truncating, so the fifth is "More" and everything else lives behind it.
+ * Resources moves there because it is the one a teacher visits least often
+ * mid-lesson.
+ */
+const TAB_NAV = [
+  { to: '/', label: 'Today', icon: '◉' },
+  { to: '/planner', label: 'Planner', icon: '▦' },
+  { to: '/assistant', label: 'Assistant', icon: '✎' },
+  { to: '/after-class', label: 'After class', icon: '✓' },
+  { to: '/more', label: 'More', icon: '⋯' },
 ] as const;
 
 export function App(): ReactNode {
@@ -197,6 +222,13 @@ function Sidebar(): ReactNode {
 
       <p className="sidebar-group-label">Your work</p>
       <Link
+        to="/syllabus"
+        className="sidebar-item"
+        aria-current={isActive('/syllabus', route.path) ? 'page' : undefined}
+      >
+        <span aria-hidden="true">☰</span> Syllabus
+      </Link>
+      <Link
         to="/after-class"
         className="sidebar-item"
         aria-current={isActive('/after-class', route.path) ? 'page' : undefined}
@@ -238,7 +270,7 @@ function TabBar(): ReactNode {
   const route = useRoute();
   return (
     <nav className="tabbar" aria-label="Main">
-      {PRIMARY_NAV.map((item) => (
+      {TAB_NAV.map((item) => (
         <Link
           key={item.to}
           to={item.to}
@@ -273,6 +305,8 @@ function Routes(): ReactNode {
   if (route.path === '/tasks') return <TasksScreen />;
   if (route.path === '/downloads') return <DownloadsScreen />;
   if (route.path === '/settings') return <SettingsScreen />;
+  if (route.path === '/syllabus') return <SyllabusScreen />;
+  if (route.path === '/more') return <MoreScreen />;
 
   const lesson = matchPath('/lessons/:id', route.path);
   if (lesson) return <LessonEditorScreen lessonId={lesson.id!} />;

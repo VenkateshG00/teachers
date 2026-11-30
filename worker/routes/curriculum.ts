@@ -16,6 +16,7 @@ import {
   CreateTermSchema,
   CreateTopicSchema,
   UpdateTopicProgressSchema,
+  UpdateTopicSchema,
   ListQuerySchema,
 } from '../../shared/api.js';
 import { json, noContent, readJson, parseQuery, requireUuid, Router } from '../http.js';
@@ -276,6 +277,60 @@ export function registerCurriculumRoutes(router: Router<AuthedContext>): void {
       { select: TOPIC_FIELDS },
     );
     return json({ topic: row }, 201);
+  });
+
+  router.patch('/api/topics/:id', async (ctx, params) => {
+    const id = requireUuid(params, 'id');
+    const input = await readJson(ctx.request, UpdateTopicSchema);
+    const db = userClient(ctx.principal, ctx.env);
+
+    const patch: Record<string, unknown> = {};
+    if (input.classId !== undefined) patch.class_id = input.classId;
+    if (input.termId !== undefined) patch.term_id = input.termId;
+    if (input.unit !== undefined) patch.unit = input.unit;
+    if (input.title !== undefined) patch.title = input.title;
+    if (input.titleTe !== undefined) patch.title_te = input.titleTe;
+    if (input.objectives !== undefined) patch.objectives = input.objectives;
+    if (input.sequence !== undefined) patch.sequence = input.sequence;
+    if (Object.keys(patch).length === 0) throw new ApiError('invalid_request');
+
+    /*
+     * `status` is deliberately NOT patchable here. Progress moves through
+     * /progress, so an edit to a topic's wording cannot quietly reset what a
+     * teacher has already recorded as taught -- which would also silently
+     * change the coverage figure the Review screen reports.
+     */
+    const [row] = await db.update('syllabus_topics', patch, {
+      filters: [
+        ['id', 'eq', id],
+        ['workspace_id', 'eq', ctx.principal.membership.workspaceId],
+        ['owner_id', 'eq', ctx.principal.user.userId],
+      ],
+      select: TOPIC_FIELDS,
+    });
+    if (!row) throw new ApiError('not_found');
+    return json({ topic: row });
+  });
+
+  router.delete('/api/topics/:id', async (ctx, params) => {
+    const id = requireUuid(params, 'id');
+    const db = userClient(ctx.principal, ctx.env);
+    /*
+     * Owner-scoped, not merely workspace-scoped: a syllabus topic is one
+     * teacher's plan for their own class, and a colleague deleting it would
+     * remove coverage history they cannot see the consequences of.
+     *
+     * Lessons reference the topic with ON DELETE SET NULL, so a teacher's
+     * written work survives this -- it just stops being attached to a topic.
+     */
+    await db.delete('syllabus_topics', {
+      filters: [
+        ['id', 'eq', id],
+        ['workspace_id', 'eq', ctx.principal.membership.workspaceId],
+        ['owner_id', 'eq', ctx.principal.user.userId],
+      ],
+    });
+    return noContent();
   });
 
   router.patch('/api/topics/:id/progress', async (ctx, params) => {

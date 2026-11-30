@@ -329,3 +329,70 @@
   padding: var(--space-5) var(--space-4);
 }
 .auth-card { width: min(420px, 100%); }
+
+/* ---------------------------------------------------------------- More screen */
+/*
+ * A list of destinations with a line of explanation each, not a grid of icons.
+ * Someone opening "More" does not already know what is behind each name, and an
+ * icon cannot tell them.
+ */
+.more-row {
+  display: grid;
+  grid-template-columns: 2rem 1fr;
+  gap: var(--space-3);
+  align-items: start;
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  color: inherit;
+  text-decoration: none;
+  /* A full-width target: on a phone this is tapped with a thumb, often in a
+     hurry between lessons. */
+  min-height: 56px;
+}
+
+.more-row:hover,
+.more-row:focus-visible {
+  background: var(--c-surface-sunken);
+}
+
+.more-icon {
+  font-size: 1.25rem;
+  line-height: 1.4;
+  color: var(--c-text-muted);
+}
+
+.more-label {
+  display: block;
+  font-weight: 600;
+}
+
+.more-description {
+  display: block;
+  font-size: var(--text-sm);
+  color: var(--c-text-muted);
+}
+
+/* ------------------------------------------------------------ Syllabus screen */
+.topic-row {
+  gap: var(--space-3);
+  padding: var(--space-3) 0;
+  border-bottom: 1px solid var(--c-border);
+  align-items: flex-start;
+}
+
+.topic-row:last-child {
+  border-bottom: 0;
+}
+
+.topic-title {
+  margin: 0;
+  font-weight: 600;
+}
+
+/* On a phone the status and Edit buttons must not squeeze the title to one
+   character per line. */
+@media (max-width: 560px) {
+  .topic-row {
+    flex-direction: column;
+  }
+}

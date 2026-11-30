@@ -98,6 +98,29 @@ export const CreateTopicSchema = z
   })
   .strict();
 
+/**
+ * Edit a syllabus topic.
+ *
+ * Separate from `UpdateTopicProgressSchema`, which only moves `status`. Keeping
+ * them apart means the After-class screen cannot rewrite a topic's text while
+ * marking it taught, and the syllabus screen cannot silently reset progress
+ * while fixing a spelling.
+ *
+ * Every field optional: the screen edits one row at a time and must not resend
+ * values it merely displayed.
+ */
+export const UpdateTopicSchema = z
+  .object({
+    classId: uuid.nullable().optional(),
+    termId: uuid.nullable().optional(),
+    unit: z.string().trim().max(120).optional(),
+    title: shortText(200).optional(),
+    titleTe: z.string().trim().max(200).optional(),
+    objectives: z.array(z.string().trim().max(300)).max(10).optional(),
+    sequence: z.number().int().min(0).max(999).optional(),
+  })
+  .strict();
+
 export const UpdateTopicProgressSchema = z
   .object({
     status: z.enum(['not_started', 'in_progress', 'taught', 'needs_revision']),

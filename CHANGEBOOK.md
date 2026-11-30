@@ -14,6 +14,64 @@ if it were finished; [docs/STATUS.md](docs/STATUS.md) holds the full picture.
 
 ## [Unreleased]
 
+### Added — syllabus and topic authoring
+
+The topics API had existed from the start and nothing in the interface created a
+topic, so three features were dead behind it and nothing said so:
+
+- Review's "Syllabus coverage" card is computed from topics with
+  `status === 'taught'`, over rows that could not exist — permanently empty.
+- A carry-forward requires a `topicId`, so "carry this forward" was disabled on
+  every After-class screen.
+- The Assistant's "Topic from your syllabus" picker never had options.
+
+The new screen is organised by **class, 1 to 10** rather than by a single class,
+because that is how a school thinks and because a teacher taking one subject
+across four grades wants one grade's sequence at a time. Grades with no class yet
+are shown but not selectable, so the range is visible without being misleading.
+Topics group under units, progress moves with one tap (the action a teacher takes
+repeatedly), and objectives are one per line.
+
+- `PATCH /api/topics/:id` and `DELETE /api/topics/:id` are new; only create and
+  a progress patch existed. **`status` is deliberately not patchable** through
+  the edit route: fixing a spelling must not reset what a teacher recorded as
+  taught, because that also silently changes the coverage figure Review reports.
+- Editing a topic cannot move it between subjects — lessons already written are
+  attached to it, and the screen says so rather than offering the choice.
+- Both routes are owner-scoped, not merely workspace-scoped.
+
+Verified live: create a bilingual topic with objectives; edit the title with the
+Telugu title, objectives and status preserved; `status` refused by the edit route
+and accepted by the progress route; and **the coverage card now reports real
+numbers** (`{"taught": 1, "total": 3}`) where it had always been empty. Classes
+for grades 1 to 10 were created in the live workspace.
+
+### Fixed — navigation on a phone
+
+The sidebar only renders at 900px and up, so After class, Tasks, Downloads,
+Syllabus and Administration had **no route at all on a phone** — which is where
+most teachers open this. After class was the worst of it: a teacher who teaches
+from the blackboard rather than the projector could not reach the screen the
+entire Review feature is built from.
+
+The phone tab bar is now its own list rather than the desktop one, with After
+class promoted into it and a fifth "More" slot holding everything else. `/more`
+is a plain list with a line of explanation per destination, not a grid of icons:
+someone opening "More" does not already know what is behind each name.
+
+### Fixed — two defects introduced earlier the same day
+
+Both were in `src/`, and both are the kind TypeScript cannot catch:
+
+- The Planner's new "Add a period" dialog read `grade_label` from `/api/classes`,
+  which returns `grade`. Every class in the picker read "undefined undefined".
+  The response type was declared by hand, so there was nothing to check it
+  against.
+- The Syllabus screen asked for `limit=200`, assuming it would be clamped.
+  `ListQuerySchema` **rejects** an over-cap limit rather than clamping, so the
+  screen 400'd and showed "Could not load the syllabus". Replaced with a bounded
+  paged fetch, and the boundary is now a test.
+
 ### Added — a second provider when the first is exhausted
 
 The owner asked for four or five Groq API keys with automatic failover between

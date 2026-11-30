@@ -74,7 +74,13 @@ export function PlannerScreen(): ReactNode {
         api.get<{ subjects: { id: string; name: string }[] }>('/api/subjects'),
         // Needed to add a period at all: a slot requires both a class and a
         // subject, and neither can be typed as free text.
-        api.get<{ classes: { id: string; grade_label: string; section: string }[] }>(
+        /*
+         * The field is `grade`, NOT `grade_label` -- see CLASS_FIELDS in
+         * worker/routes/curriculum.ts. Declaring the response type by hand here
+         * means TypeScript cannot check it against the server, so the name was
+         * wrong once and every class in the picker read "undefined undefined".
+         */
+        api.get<{ classes: { id: string; name: string; grade: string; section: string }[] }>(
           '/api/classes',
         ),
       ]);
@@ -84,7 +90,7 @@ export function PlannerScreen(): ReactNode {
       setClasses(
         classResponse.classes.map((c) => ({
           id: c.id,
-          label: c.section ? `${c.grade_label} ${c.section}` : c.grade_label,
+          label: c.section ? `Class ${c.grade} ${c.section}` : `Class ${c.grade}`,
         })),
       );
     } catch (caught) {
