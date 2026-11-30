@@ -16,5 +16,13 @@
     "skipLibCheck": true,
     "noEmit": true
   },
-  "include": ["worker", "shared", "tests/unit/auth.test.ts"]
+  "include": [
+    "worker",
+    "shared",
+    "tests/unit/auth.test.ts",
+    "tests/unit/routing.test.ts",
+    "tests/unit/http.test.ts",
+    "tests/unit/ai-provider.test.ts",
+    "tests/unit/ai-prompts.test.ts"
+  ]
 }

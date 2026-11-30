@@ -64,7 +64,22 @@ export function LessonEditorScreen({ lessonId }: { lessonId: string }): ReactNod
   const [regenerating, setRegenerating] = useState<SectionKind | null>(null);
   const [regenerateTarget, setRegenerateTarget] = useState<SectionKind | null>(null);
   const [instruction, setInstruction] = useState('');
+  /*
+   * One key per logical rewrite, minted when the dialog opens and rotated only
+   * after success. Calling newIdempotencyKey() inside regenerate() meant every
+   * press was a distinct request, so retrying after a timeout spent a second
+   * unit of a daily allowance that may be as small as 20.
+   */
+  const [regenerateKey, setRegenerateKey] = useState(newIdempotencyKey);
   const [downloaded, setDownloaded] = useState(false);
+  /*
+   * True when this lesson belongs to a colleague and was reached through the
+   * library. The Worker returns a SANITISED body in that case (teacher-only
+   * sections stripped in SQL) and will refuse any write, because RLS makes
+   * updates owner-only. Rendering it as editable meant a teacher could spend
+   * time on it and then lose the work to a bare "not found".
+   */
+  const [isShared, setIsShared] = useState(false);
   const [downloading, setDownloading] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -75,7 +90,10 @@ export function LessonEditorScreen({ lessonId }: { lessonId: string }): ReactNod
     setLoading(true);
     setLoadError(null);
     try {
-      const response = await api.get<{ lesson: LessonRow }>(`/api/lessons/${lessonId}`);
+      const response = await api.get<{ lesson: LessonRow; shared?: boolean }>(
+        `/api/lessons/${lessonId}`,
+      );
+      setIsShared(Boolean(response.shared));
       setLesson(response.lesson);
       setTitle(response.lesson.title);
       setVersion(response.lesson.version);
@@ -187,7 +205,7 @@ export function LessonEditorScreen({ lessonId }: { lessonId: string }): ReactNod
             section,
             language: body.language,
             instruction: instruction.trim(),
-            idempotencyKey: newIdempotencyKey(),
+            idempotencyKey: regenerateKey,
           },
           { timeoutMs: 60_000 },
         );
@@ -199,6 +217,8 @@ export function LessonEditorScreen({ lessonId }: { lessonId: string }): ReactNod
             response.assumptions.length > 0 ? response.assumptions : current.assumptions,
         }));
         markDirty();
+        // Only a SUCCESSFUL rewrite starts a new logical request.
+        setRegenerateKey(newIdempotencyKey());
         setNotice(`${SECTION_LABELS[section]} was rewritten. Your other sections are unchanged.`);
       } catch (caught) {
         setNotice(
@@ -214,7 +234,7 @@ export function LessonEditorScreen({ lessonId }: { lessonId: string }): ReactNod
         setInstruction('');
       }
     },
-    [lessonId, body.language, instruction, markDirty],
+    [lessonId, body.language, instruction, regenerateKey, markDirty],
   );
 
   /** Save this lesson, its presentation and its quiz onto the device. */
@@ -290,31 +310,55 @@ export function LessonEditorScreen({ lessonId }: { lessonId: string }): ReactNod
     <div className="stack">
       <div className="row-between">
         <div className="grow">
-          <TextField label="Lesson title" value={title} onChange={(v) => { setTitle(v); markDirty(); }} />
+          <TextField
+            label="Lesson title"
+            value={title}
+            disabled={isShared}
+            onChange={(v) => {
+              setTitle(v);
+              markDirty();
+            }}
+          />
         </div>
       </div>
+
+      {isShared ? (
+        <Callout tone="info">
+          This lesson was shared with you by a colleague. It is read-only, and the teacher
+          notes and assessment guidance are not included — those stay with whoever wrote it.
+          You can still teach from it in Class Mode or print it.
+        </Callout>
+      ) : null}
 
       <div className="row-between">
         <div className="row-wrap">
           <Badge tone={status === 'approved' ? 'success' : 'warning'}>
             {status === 'approved' ? 'Approved' : 'Draft'}
           </Badge>
+          {isShared ? <Badge tone="info">Shared with you</Badge> : null}
           {downloaded ? <Badge tone="info">Ready offline</Badge> : null}
-          <SaveStatus state={saveState} error={saveError} />
+          {!isShared ? <SaveStatus state={saveState} error={saveError} /> : null}
         </div>
         <div className="row-wrap no-print">
-          <Button size="sm" onClick={() => void save()} loading={saveState === 'saving'}>
-            Save
-          </Button>
-          {status !== 'approved' ? (
-            <Button size="sm" variant="primary" onClick={() => void save('approved')}>
-              Approve
-            </Button>
-          ) : (
-            <Button size="sm" variant="ghost" onClick={() => void save('draft')}>
-              Return to draft
-            </Button>
-          )}
+          {!isShared ? (
+            <>
+              <Button size="sm" onClick={() => void save()} loading={saveState === 'saving'}>
+                Save
+              </Button>
+              {status !== 'approved' ? (
+                <Button size="sm" variant="primary" onClick={() => void save('approved')}>
+                  Approve
+                </Button>
+              ) : (
+                <Button size="sm" variant="ghost" onClick={() => void save('draft')}>
+                  Return to draft
+                </Button>
+              )}
+              <Button size="sm" variant="ghost" onClick={() => navigate(`/print/worksheet/${lessonId}`)}>
+                Print worksheet
+              </Button>
+            </>
+          ) : null}
           <Button size="sm" onClick={() => navigate(`/class/${lessonId}`)}>
             Class Mode
           </Button>
@@ -381,7 +425,8 @@ export function LessonEditorScreen({ lessonId }: { lessonId: string }): ReactNod
             section={section}
             viewLanguage={viewLanguage}
             busy={regenerating === kind}
-            canRegenerate={online}
+            canRegenerate={online && !isShared}
+            readOnly={isShared}
             onChange={(update) => updateSection(kind, update)}
             onRegenerate={() => setRegenerateTarget(kind)}
           />
@@ -430,6 +475,7 @@ function SectionEditor({
   viewLanguage,
   busy,
   canRegenerate,
+  readOnly = false,
   onChange,
   onRegenerate,
 }: {
@@ -438,6 +484,8 @@ function SectionEditor({
   viewLanguage: Language;
   busy: boolean;
   canRegenerate: boolean;
+  /** A colleague's shared lesson: visible and projectable, never editable. */
+  readOnly?: boolean;
   onChange: (update: (section: LessonSection) => LessonSection) => void;
   onRegenerate: () => void;
 }): ReactNode {
@@ -454,16 +502,18 @@ function SectionEditor({
           {section.origin === 'ai' ? <Badge tone="info">AI written</Badge> : null}
           {section.origin === 'ai_edited' ? <Badge tone="info">AI, you edited</Badge> : null}
         </div>
-        <Button
-          size="sm"
-          variant="ghost"
-          onClick={onRegenerate}
-          loading={busy}
-          disabled={!canRegenerate}
-          title={canRegenerate ? undefined : 'Rewriting needs an internet connection'}
-        >
-          Rewrite
-        </Button>
+        {!readOnly ? (
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={onRegenerate}
+            loading={busy}
+            disabled={!canRegenerate}
+            title={canRegenerate ? undefined : 'Rewriting needs an internet connection'}
+          >
+            Rewrite
+          </Button>
+        ) : null}
       </header>
 
       <div className="section-editor-body">
@@ -485,6 +535,7 @@ function SectionEditor({
                 }
                 rows={5}
                 lang="en"
+                disabled={readOnly}
               />
             </div>
           ) : null}
@@ -499,6 +550,7 @@ function SectionEditor({
                 }
                 rows={5}
                 lang="te"
+                disabled={readOnly}
               />
             </div>
           ) : null}
@@ -509,52 +561,83 @@ function SectionEditor({
             <p className="field-label">Points</p>
             {section.items.map((item, index) => (
               <div key={index} className="row" style={{ alignItems: 'flex-start' }}>
-                <div className="grow">
-                  <input
-                    className="input"
-                    value={showTelugu && !showEnglish ? item.te : item.en}
-                    lang={showTelugu && !showEnglish ? 'te' : 'en'}
-                    aria-label={`Point ${index + 1}`}
-                    onChange={(event) =>
-                      onChange((current) => {
-                        const items = [...current.items];
-                        const existing = items[index]!;
-                        items[index] =
-                          showTelugu && !showEnglish
-                            ? { ...existing, te: event.target.value }
-                            : { ...existing, en: event.target.value };
-                        return { ...current, items };
-                      })
-                    }
-                  />
+                {/*
+                 * In 'both' mode BOTH languages get an input.
+                 *
+                 * This previously rendered `showTelugu && !showEnglish ? te : en`,
+                 * and the default view is 'both' — where both flags are true, so
+                 * the condition was false and only English was ever shown OR
+                 * written. A teacher editing a bilingual lesson could not see or
+                 * change the Telugu half of any objective or practice item, while
+                 * Class Mode projected it to the class regardless.
+                 */}
+                <div className="grow bilingual-pair">
+                  {showEnglish ? (
+                    <input
+                      className="input"
+                      value={item.en}
+                      lang="en"
+                      disabled={readOnly}
+                      aria-label={`Point ${index + 1}, English`}
+                      placeholder={viewLanguage === 'both' ? 'English' : undefined}
+                      onChange={(event) =>
+                        onChange((current) => {
+                          const items = [...current.items];
+                          items[index] = { ...items[index]!, en: event.target.value };
+                          return { ...current, items };
+                        })
+                      }
+                    />
+                  ) : null}
+                  {showTelugu ? (
+                    <input
+                      className="input"
+                      value={item.te}
+                      lang="te"
+                      disabled={readOnly}
+                      aria-label={`Point ${index + 1}, Telugu`}
+                      placeholder={viewLanguage === 'both' ? 'తెలుగు' : undefined}
+                      onChange={(event) =>
+                        onChange((current) => {
+                          const items = [...current.items];
+                          items[index] = { ...items[index]!, te: event.target.value };
+                          return { ...current, items };
+                        })
+                      }
+                    />
+                  ) : null}
                 </div>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  aria-label={`Remove point ${index + 1}`}
-                  onClick={() =>
-                    onChange((current) => ({
-                      ...current,
-                      items: current.items.filter((_, i) => i !== index),
-                    }))
-                  }
-                >
-                  ✕
-                </Button>
+                {!readOnly ? (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    aria-label={`Remove point ${index + 1}`}
+                    onClick={() =>
+                      onChange((current) => ({
+                        ...current,
+                        items: current.items.filter((_, i) => i !== index),
+                      }))
+                    }
+                  >
+                    ✕
+                  </Button>
+                ) : null}
               </div>
             ))}
           </div>
         ) : null}
 
-        <Button
-          size="sm"
-          variant="ghost"
-          onClick={() =>
-            onChange((current) => ({ ...current, items: [...current.items, { en: '', te: '' }] }))
-          }
-        >
-          Add a point
-        </Button>
+        {!readOnly ? (
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() =>
+              onChange((current) => ({ ...current, items: [...current.items, { en: '', te: '' }] }))
+            }
+          >
+            Add a point
+          </Button>
+        ) : null}
 
         {section.diagrams.map((diagram, index) => (
           <div key={index}>

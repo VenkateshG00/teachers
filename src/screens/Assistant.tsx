@@ -79,6 +79,9 @@ export function AssistantScreen(): ReactNode {
   const [idempotencyKey, setIdempotencyKey] = useState(newIdempotencyKey);
 
   const periodKey = route.search.get('period');
+  // Set when the assistant was opened from an existing lesson, so a quiz
+  // drafted here can be attached to it.
+  const lessonIdForQuiz = route.search.get('lesson');
   const periodDate = route.search.get('date');
 
   useEffect(() => {
@@ -178,7 +181,10 @@ export function AssistantScreen(): ReactNode {
         classId: classId || null,
         topicId: topicId || null,
         termId: null,
-        lessonId: null,
+        // Link the quiz to the lesson it was drafted for, when there is one.
+        // Without this nothing is ever linked, and Class Mode has no way to
+        // tell which quiz belongs to the lesson on screen.
+        lessonId: lessonIdForQuiz,
         body: quizDraft.body,
       });
       setSaved(created.quiz.id);

@@ -436,10 +436,28 @@ function UsagePanel(): ReactNode {
     byTeacher: { userId: string; count: number }[];
   } | null>(null);
 
+  const [failed, setFailed] = useState(false);
+
   useEffect(() => {
-    void api.get<typeof usage>('/api/admin/usage').then(setUsage).catch(() => setUsage(null));
+    void api
+      .get<typeof usage>('/api/admin/usage')
+      .then((u) => {
+        setUsage(u);
+        setFailed(false);
+      })
+      // Previously this set usage to null and the render below showed a
+      // skeleton, so a failed request was an infinite loading state with no
+      // message and no way to retry.
+      .catch(() => setFailed(true));
   }, []);
 
+  if (failed) {
+    return (
+      <Card title="AI usage">
+        <Callout tone="danger">Could not load usage figures. Reload the page to try again.</Callout>
+      </Card>
+    );
+  }
   if (!usage) return <Card><SkeletonLines count={3} /></Card>;
 
   return (

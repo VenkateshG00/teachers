@@ -22,7 +22,11 @@ import { useAppState, useMe } from '../lib/app-state.js';
 import { useNavigate } from '../lib/router.js';
 import { Badge, Button, Callout, Loading } from '../components/ui.js';
 import { DiagramView } from '../components/Diagram.js';
-import { getOfflinePresentation, getOfflineQuiz, getOfflineAnswers } from '../lib/offline.js';
+import {
+  getOfflinePresentation,
+  getOfflineQuizForLesson,
+  getOfflineAnswers,
+} from '../lib/offline.js';
 import type { PresentationLesson, PresentationQuiz, PresentationQuestion } from '../../shared/present.js';
 import type { QuizAnswer } from '../../shared/quiz.js';
 import { pickText } from '../lib/format.js';
@@ -143,8 +147,15 @@ export function ClassModeScreen({ lessonId }: { lessonId: string }): ReactNode {
   }, [goNext, goPrevious, navigate, lessonId]);
 
   const loadQuiz = async (): Promise<void> => {
-    // Try the device copy first so this works in airplane mode.
-    const cached = await getOfflineQuiz(me.user.id, lessonId);
+    /*
+     * Try the device copy first so this works in airplane mode.
+     *
+     * The record is keyed by QUIZ id, not lesson id. Looking it up by lesson id
+     * never matched, so a downloaded quiz was always missed: offline the button
+     * did nothing, and online it silently fetched the wrong quiz. The manifest
+     * entry for the lesson carries the quiz id, so resolve through that.
+     */
+    const cached = await getOfflineQuizForLesson(me.user.id, lessonId);
     if (cached) {
       setQuiz(cached);
       setStage({ kind: 'question', index: 0 });
@@ -152,15 +163,20 @@ export function ClassModeScreen({ lessonId }: { lessonId: string }): ReactNode {
     }
     if (!online) return;
     try {
-      const list = await api.get<{ quizzes: { id: string; title: string }[] }>(
-        `/api/quizzes?scope=mine&limit=20`,
+      /*
+       * Match the quiz to THIS lesson. Taking quizzes[0] put whichever quiz the
+       * teacher had most recently touched on the projector — any subject, any
+       * class — and "Reveal answer" then showed that unrelated quiz's answers.
+       */
+      const list = await api.get<{ quizzes: { id: string; title: string; lesson_id: string | null }[] }>(
+        `/api/quizzes?scope=mine&limit=100`,
       );
-      const first = list.quizzes[0];
-      if (!first) return;
+      const linked = list.quizzes.find((q) => q.lesson_id === lessonId);
+      if (!linked) return;
       const response = await api.get<{ title: string; presentation: PresentationQuiz }>(
-        `/api/quizzes/${first.id}/presentation`,
+        `/api/quizzes/${linked.id}/presentation`,
       );
-      setQuiz({ id: first.id, title: response.title, presentation: response.presentation });
+      setQuiz({ id: linked.id, title: response.title, presentation: response.presentation });
       setStage({ kind: 'question', index: 0 });
     } catch {
       /* The lesson is still usable without the quiz. */
@@ -183,7 +199,8 @@ export function ClassModeScreen({ lessonId }: { lessonId: string }): ReactNode {
     }
 
     if (!online) {
-      setRevealed((current) => ({ ...current, [question.id]: null }));
+      // Deliberately NOT recorded as revealed: storing a null here would make
+      // the failure permanent, and the teacher could not retry on reconnecting.
       return;
     }
 
@@ -194,7 +211,7 @@ export function ClassModeScreen({ lessonId }: { lessonId: string }): ReactNode {
       const match = response.answers.find((a) => a.id === question.id);
       setRevealed((current) => ({ ...current, [question.id]: match?.answer ?? null }));
     } catch {
-      setRevealed((current) => ({ ...current, [question.id]: null }));
+      // Leave the question unrevealed so the teacher can try again.
     }
   };
 
@@ -277,7 +294,7 @@ export function ClassModeScreen({ lessonId }: { lessonId: string }): ReactNode {
         </div>
 
         <span className="class-mode-progress">
-          {currentIndex + 1} / {totalStages}
+          {totalStages > 0 ? `${currentIndex + 1} / ${totalStages}` : 'Nothing to show'}
         </span>
 
         <div className="row">

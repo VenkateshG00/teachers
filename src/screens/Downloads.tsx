@@ -27,13 +27,22 @@ export function DownloadsScreen(): ReactNode {
 
   const load = useCallback(async (): Promise<void> => {
     setLoading(true);
-    const available = await isAvailable();
-    setSupported(available);
-    if (available) {
-      setEntries(await listDownloads(me.user.id));
-      setStorage(await storageEstimate());
+    try {
+      const available = await isAvailable();
+      setSupported(available);
+      if (available) {
+        setEntries(await listDownloads(me.user.id));
+        setStorage(await storageEstimate());
+      }
+      setNotice(null);
+    } catch {
+      // IndexedDB can still throw after isAvailable() succeeded — eviction, a
+      // blocked transaction, a quota failure. Without the finally below this
+      // left the skeleton on screen forever and rejected unhandled.
+      setNotice('Could not read the downloads on this device. Try reopening the app.');
+    } finally {
+      setLoading(false);
     }
-    setLoading(false);
   }, [me.user.id]);
 
   useEffect(() => {

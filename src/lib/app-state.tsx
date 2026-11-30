@@ -71,6 +71,16 @@ export function AppStateProvider({ children }: { children: ReactNode }): ReactNo
   const [online, setOnline] = useState<boolean>(() => navigator.onLine);
   const [language, setLanguageState] = useState<Language>('en');
   const loadingRef = useRef(false);
+  /*
+   * Set when a load is dropped because another was already running, and acted
+   * on in the finally block below.
+   *
+   * `detectSessionInUrl` means the magic-link session is established
+   * asynchronously, so SIGNED_IN can fire while the initial load is still in
+   * flight. The old guard returned early and nothing rescheduled it, leaving
+   * the app on the sign-in screen until the teacher reloaded by hand.
+   */
+  const reloadRequested = useRef(false);
 
   /* ------------------------------------------------- connectivity */
   useEffect(() => {
@@ -104,9 +114,18 @@ export function AppStateProvider({ children }: { children: ReactNode }): ReactNo
   }, []);
 
   const load = useCallback(async (): Promise<void> => {
-    if (loadingRef.current) return;
+    if (loadingRef.current) {
+      reloadRequested.current = true;
+      return;
+    }
     loadingRef.current = true;
 
+    /*
+     * One attempt. The loop below repeats it if an auth change arrived while
+     * it was running, rather than calling `load` recursively — a self-reference
+     * inside useCallback defeats memoisation.
+     */
+    const attempt = async (): Promise<void> => {
     try {
       const publicConfig = await loadPublicConfig();
       setConfig(publicConfig);
@@ -158,6 +177,18 @@ export function AppStateProvider({ children }: { children: ReactNode }): ReactNo
         setErrorMessage(message);
         setPhase('error');
       }
+    }
+    };
+
+    try {
+      // Repeat while a change arrived mid-flight. Bounded, so a storm of auth
+      // events cannot spin here forever.
+      let guard = 0;
+      do {
+        reloadRequested.current = false;
+        await attempt();
+        guard += 1;
+      } while (reloadRequested.current && guard < 3);
     } finally {
       loadingRef.current = false;
     }

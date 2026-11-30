@@ -197,6 +197,23 @@ export async function getOfflineQuiz(
   return get(userId, 'quiz', quizId);
 }
 
+/**
+ * The quiz saved alongside a lesson.
+ *
+ * Quiz records are keyed by QUIZ id, but every caller starts from a LESSON id.
+ * The manifest entry holds the link, so resolve through it rather than making
+ * callers guess — looking a quiz up by lesson id silently found nothing, which
+ * is what broke offline Class Mode.
+ */
+export async function getOfflineQuizForLesson(
+  userId: string,
+  lessonId: string,
+): Promise<{ id: string; title: string; presentation: PresentationQuiz } | null> {
+  const entry = await get<OfflineManifestEntry>(userId, 'manifest', lessonId);
+  if (!entry?.quizId) return null;
+  return getOfflineQuiz(userId, entry.quizId);
+}
+
 /** The reveal path, offline. Deliberately a separate call from getOfflineQuiz. */
 export async function getOfflineAnswers(
   userId: string,

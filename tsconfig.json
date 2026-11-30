@@ -21,6 +21,13 @@
     "noEmit": true
   },
   "include": ["src", "shared", "tests", "vite.config.ts", "vitest.config.ts"],
-  // Exercises Worker runtime code, so it is typechecked by tsconfig.worker.json.
-  "exclude": ["tests/unit/auth.test.ts"]
+  // These exercise Worker runtime code, so they are typechecked by
+  // tsconfig.worker.json (which has @cloudflare/workers-types, not the DOM lib).
+  "exclude": [
+    "tests/unit/auth.test.ts",
+    "tests/unit/routing.test.ts",
+    "tests/unit/http.test.ts",
+    "tests/unit/ai-provider.test.ts",
+    "tests/unit/ai-prompts.test.ts"
+  ]
 }

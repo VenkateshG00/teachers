@@ -273,8 +273,13 @@ export function registerWorkRoutes(router: Router<AuthedContext>): void {
       quizResults: results,
       logCount: logs.length,
       suggestions,
-      // Stated plainly so the UI can say "no data yet" instead of "0%".
-      hasData: logs.length > 0 || results.length > 0,
+      /*
+       * Carried-forward topics count as data. They are computed above and
+       * returned regardless, but the screen gates its whole body on this flag —
+       * so a teacher who had only used "carry a topic forward" was shown the
+       * empty state, contradicting what the After class screen promises.
+       */
+      hasData: logs.length > 0 || results.length > 0 || carried.length > 0,
     });
   });
 }

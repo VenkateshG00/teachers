@@ -172,7 +172,9 @@ export function PlannerScreen(): ReactNode {
         />
       ) : (
         <div className="week-grid">
-          {days.slice(0, 6).map((day) => (
+          {/* All seven days: Sunday is selectable as a teaching day in
+              Admin, and slicing to six silently discarded its periods. */}
+          {days.map((day) => (
             <div key={day.date} className={`week-day ${!day.isTeachingDay ? 'week-day-holiday' : ''}`}>
               <p className="week-day-header">{formatDateLabel(day.date, timezone)}</p>
 

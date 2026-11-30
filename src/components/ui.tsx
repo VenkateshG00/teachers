@@ -414,6 +414,25 @@ export function Dialog({
   const previouslyFocused = useRef<HTMLElement | null>(null);
   const titleId = useId();
 
+  /*
+   * `onClose` is held in a ref, and the effect below depends only on `open`.
+   *
+   * Every call site passes an inline arrow, so `onClose` has a new identity on
+   * each render of the parent. With it in the dependency array, any state
+   * change while the dialog was open tore the effect down and set it up again:
+   * the cleanup restored focus to the opener, and the setup moved focus to the
+   * first focusable element, which is the Close button.
+   *
+   * The result was that typing a single character into any field inside a
+   * dialog bounced focus to Close. That made four features completely
+   * unusable — inviting a teacher, adding a resource link, entering a
+   * suspension reason, and giving a rewrite instruction.
+   */
+  const onCloseRef = useRef(onClose);
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
+
   useEffect(() => {
     if (!open) return undefined;
 
@@ -431,7 +450,7 @@ export function Dialog({
     const onKeyDown = (event: KeyboardEvent): void => {
       if (event.key === 'Escape') {
         event.preventDefault();
-        onClose();
+        onCloseRef.current();
         return;
       }
       if (event.key !== 'Tab') return;
@@ -460,7 +479,7 @@ export function Dialog({
       document.body.style.overflow = previousOverflow;
       previouslyFocused.current?.focus();
     };
-  }, [open, onClose]);
+  }, [open]);
 
   if (!open) return null;
 

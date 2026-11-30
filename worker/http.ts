@@ -68,8 +68,15 @@ export async function readJson<T>(request: Request, schema: z.ZodType<T>): Promi
   if (declared > MAX_JSON_BYTES) throw new ApiError('payload_too_large');
 
   const text = await request.text();
-  // A missing or lying content-length is caught here, after the fact but before parse.
-  if (text.length > MAX_JSON_BYTES) throw new ApiError('payload_too_large');
+  /*
+   * A missing or lying content-length is caught here, after the fact but
+   * before parse. Measured in BYTES, not UTF-16 code units: Telugu is
+   * multi-byte, so `text.length` would have let a body up to roughly three
+   * times the intended ceiling through a limit named in bytes.
+   */
+  if (new TextEncoder().encode(text).byteLength > MAX_JSON_BYTES) {
+    throw new ApiError('payload_too_large');
+  }
 
   let raw: unknown;
   try {

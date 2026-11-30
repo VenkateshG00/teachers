@@ -37,5 +37,7 @@ backups/
 # Local tooling
 .DS_Store
 coverage/
+.vitest/
+.vitest/
 .vscode/
 .idea/

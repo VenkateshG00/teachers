@@ -126,6 +126,9 @@ async function requestBlob(path: string): Promise<Blob> {
 
 /** Posts a file as raw bytes, for the import preview. */
 async function requestUpload<T>(path: string, file: File): Promise<T> {
+  if (!navigator.onLine) {
+    throw new ApiClientError('offline', 'You are offline. Try the import again when connected.');
+  }
   const token = await getAccessToken();
   const response = await fetch(path, {
     method: 'POST',
@@ -138,7 +141,22 @@ async function requestUpload<T>(path: string, file: File): Promise<T> {
   });
 
   const text = await response.text();
-  const parsed: unknown = text ? JSON.parse(text) : null;
+  let parsed: unknown = null;
+  if (text) {
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      // An oversized upload can be rejected by the edge with an HTML error
+      // page. Parsing that unguarded surfaced a raw SyntaxError to the teacher.
+      throw new ApiClientError(
+        response.status === 413 ? 'payload_too_large' : 'internal_error',
+        response.status === 413
+          ? 'That file is too large to upload.'
+          : 'The server sent an unexpected response.',
+        response.status,
+      );
+    }
+  }
   if (!response.ok) {
     if (isApiErrorBody(parsed)) {
       throw new ApiClientError(

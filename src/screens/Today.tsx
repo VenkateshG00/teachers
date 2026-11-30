@@ -141,6 +141,13 @@ export function TodayScreen(): ReactNode {
           onOpenClassMode={() => {
             if (currentPeriod.plan) navigate(`/class/${currentPeriod.plan.lessonId}`);
           }}
+          onEditLesson={() => {
+            // Open the lesson itself. This used to go to the planner, which
+            // ignores the period parameter, so the teacher landed on the week
+            // grid and had to find the period again — in the half minute
+            // before a lesson starts.
+            if (currentPeriod.plan) navigate(`/lessons/${currentPeriod.plan.lessonId}`);
+          }}
           onPlan={() => navigate(`/planner?date=${currentPeriod.date}&period=${encodeURIComponent(currentPeriod.key)}`)}
         />
       ) : day && day.periods.length > 0 ? (
@@ -290,6 +297,7 @@ function NextPeriodCard({
   now,
   subjectName,
   onOpenClassMode,
+  onEditLesson,
   onPlan,
 }: {
   period: ResolvedPeriod;
@@ -298,6 +306,7 @@ function NextPeriodCard({
   now: Date;
   subjectName: string;
   onOpenClassMode: () => void;
+  onEditLesson: () => void;
   onPlan: () => void;
 }): ReactNode {
   const delta = minutesUntil(period, now, timezone);
@@ -329,7 +338,7 @@ function NextPeriodCard({
             <Button variant="primary" size="lg" onClick={onOpenClassMode}>
               Open Class Mode
             </Button>
-            <Button variant="ghost" onClick={onPlan} className="no-print">
+            <Button variant="ghost" onClick={onEditLesson} className="no-print">
               <span style={{ color: 'inherit' }}>Edit lesson</span>
             </Button>
           </>
