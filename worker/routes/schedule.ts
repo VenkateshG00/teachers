@@ -13,6 +13,7 @@ import {
   CreateExceptionSchema,
   CreateSlotSchema,
   DateRangeQuerySchema,
+  ScheduleScopeQuerySchema,
   UpdateSlotSchema,
 } from '../../shared/api.js';
 import { json, noContent, readJson, parseQuery, requireUuid, Router } from '../http.js';
@@ -64,6 +65,18 @@ export async function loadTeachingDays(
   timeZone: string,
   from: IsoDate,
   to: IsoDate,
+  /**
+   * Whose week to build. REQUIRED, and not optional with a default, because
+   * forgetting it is a silent bug rather than a loud one.
+   *
+   * Until 0019 this needed no owner filter: RLS returned only the caller's own
+   * slots, so the query could not see anybody else's. Giving administrators a
+   * select policy over the whole school broke that assumption — without this
+   * an administrator's own Today and Planner would merge every teacher's
+   * periods into one unreadable week, and they would look like duplicates
+   * rather than like a bug.
+   */
+  ownerId: string,
 ): Promise<TeachingDay[]> {
   const span = daysBetween(from, to);
   if (span < 0 || span > 120) {
@@ -71,9 +84,12 @@ export async function loadTeachingDays(
   }
 
   const ws: [string, string, string] = ['workspace_id', 'eq', workspaceId];
+  // Applied to every owner-scoped table below, not only slots: an exception or
+  // an extra period belongs to a teacher too.
+  const own: [string, string, string] = ['owner_id', 'eq', ownerId];
 
   const [slotRows, exceptionRows, calendarRows, extraRows, lessonRows] = await Promise.all([
-    db.select<SlotRow>('schedule_slots', { select: SLOT_FIELDS, filters: [ws], limit: 500 }),
+    db.select<SlotRow>('schedule_slots', { select: SLOT_FIELDS, filters: [ws, own], limit: 500 }),
     db.select<{
       id: string;
       slot_id: string;
@@ -99,6 +115,7 @@ export async function loadTeachingDays(
        */
       filters: [
         ws,
+        own,
         [
           'or',
           'raw',
@@ -125,7 +142,7 @@ export async function loadTeachingDays(
       note: string | null;
     }>('extra_periods', {
       select: 'id,date,start_time,end_time,class_id,subject_id,period_label,room,note',
-      filters: [ws, ['date', 'gte', from], ['date', 'lte', to]],
+      filters: [ws, own, ['date', 'gte', from], ['date', 'lte', to]],
       limit: 200,
     }),
     db.select<{
@@ -136,7 +153,7 @@ export async function loadTeachingDays(
       period_key: string;
     }>('lessons', {
       select: 'id,title,topic_id,status,period_key',
-      filters: [ws, ['period_date', 'gte', from], ['period_date', 'lte', to]],
+      filters: [ws, own, ['period_date', 'gte', from], ['period_date', 'lte', to]],
       limit: 500,
     }),
   ]);
@@ -228,6 +245,23 @@ async function workspaceTimezone(ctx: AuthedContext): Promise<string> {
   }
 }
 
+/**
+ * Whose row this write belongs to.
+ *
+ * Returns the caller unless an administrator has named someone else. The only
+ * place in the codebase where a person is taken from a request body, which is
+ * why it is a named function rather than an inline ternary: every call site
+ * reads as "resolve the owner", and the authorisation lives in one place
+ * rather than being repeated and eventually forgotten.
+ */
+function resolveOwner(ctx: AuthedContext, teacherId: string | null | undefined): string {
+  if (!teacherId || teacherId === ctx.principal.user.userId) {
+    return ctx.principal.user.userId;
+  }
+  requireAdmin(ctx.principal);
+  return teacherId;
+}
+
 export function registerScheduleRoutes(router: Router<AuthedContext>): void {
   /* ----------------------------------------------------------------- today */
 
@@ -248,6 +282,8 @@ export function registerScheduleRoutes(router: Router<AuthedContext>): void {
       timeZone,
       today,
       addDays(today, 1),
+      // Today is always your own week, never the school's merged grid.
+      ctx.principal.user.userId,
     );
 
     const current = day ? findCurrentPeriod(day, now) : null;
@@ -298,7 +334,12 @@ export function registerScheduleRoutes(router: Router<AuthedContext>): void {
   /* ------------------------------------------------------------ date range */
 
   router.get('/api/schedule', async (ctx) => {
-    const range = parseQuery(ctx.url, DateRangeQuerySchema);
+    /*
+     * `?teacherId=` lets the office look at one teacher's week. Administrators
+     * only; for everyone else it resolves to themselves, so a teacher adding
+     * the parameter by hand sees their own timetable rather than an error.
+     */
+    const range = parseQuery(ctx.url, ScheduleScopeQuerySchema);
     const db = userClient(ctx.principal, ctx.env);
     const timeZone = await workspaceTimezone(ctx);
     const days = await loadTeachingDays(
@@ -307,6 +348,7 @@ export function registerScheduleRoutes(router: Router<AuthedContext>): void {
       timeZone,
       range.from,
       range.to,
+        resolveOwner(ctx, range.teacherId),
     );
     return json({ days, timezone: timeZone });
   });
@@ -332,13 +374,22 @@ export function registerScheduleRoutes(router: Router<AuthedContext>): void {
 
   router.post('/api/slots', async (ctx) => {
     const input = await readJson(ctx.request, CreateSlotSchema);
+
+    /*
+     * The office entering the school timetable may say whose period this is.
+     * A teacher may not — `requireAdmin` throws, and the trigger
+     * `app_guard_owned_row_membership` refuses it again at the database, so a
+     * direct PostgREST call cannot do what this route will not.
+     */
+    const ownerId = resolveOwner(ctx, input.teacherId);
+
     const db = userClient(ctx.principal, ctx.env);
 
     const [row] = await db.insert<SlotRow>(
       'schedule_slots',
       {
         workspace_id: ctx.principal.membership.workspaceId,
-        owner_id: ctx.principal.user.userId,
+        owner_id: ownerId,
         class_id: input.classId,
         subject_id: input.subjectId,
         weekday: input.weekday,
@@ -368,6 +419,8 @@ export function registerScheduleRoutes(router: Router<AuthedContext>): void {
      * from the body (AGENTS.md rule 2).
      */
     const patch: Record<string, unknown> = {};
+    // Moving a period to another teacher is the office's job, not a teacher's.
+    if (input.teacherId !== undefined) patch.owner_id = resolveOwner(ctx, input.teacherId);
     if (input.weekday !== undefined) patch.weekday = input.weekday;
     if (input.startTime !== undefined) patch.start_time = input.startTime;
     if (input.endTime !== undefined) patch.end_time = input.endTime;

@@ -983,3 +983,124 @@ describe('the columns the view-as route selects', () => {
     ).resolves.toBeDefined();
   });
 });
+
+describe('the school timetable', () => {
+  /*
+   * Migration 0019 lets the office enter the timetable once instead of forty
+   * teachers entering it forty times. The risk it introduces is specific: an
+   * administrator policy over `schedule_slots` admits writing ANY `owner_id`,
+   * because a policy cannot restrict which COLUMNS a statement writes. So the
+   * tests below are mostly about who may put a period on whose timetable.
+   */
+
+  it('an administrator may create a period for a teacher', async () => {
+    const rows = await db.asUser<{ id: string }>(
+      USERS.officeAdmin,
+      `insert into schedule_slots
+         (workspace_id, owner_id, class_id, subject_id, weekday, start_time, end_time)
+       values ($1, $2, $3, $4, 'monday', '08:00', '08:40')
+       returning id`,
+      [ws.id, USERS.teacherA, ws.teacherAClassId, ws.subjects.maths],
+    );
+    expect(rows).toHaveLength(1);
+  });
+
+  it('the teacher SEES the period the office entered', async () => {
+    // The whole point. If the office enters it and the teacher cannot see it,
+    // nothing has been gained.
+    const rows = await db.asUser<{ id: string }>(
+      USERS.teacherA,
+      `select id from schedule_slots where start_time = '08:00'`,
+    );
+    expect(rows.length).toBeGreaterThan(0);
+  });
+
+  it('another teacher does NOT see it', async () => {
+    const rows = await db.asUser<{ id: string }>(
+      USERS.teacherB,
+      `select id from schedule_slots where start_time = '08:00'`,
+    );
+    expect(rows).toHaveLength(0);
+  });
+
+  it('a TEACHER may not put a period on a colleague timetable', async () => {
+    /*
+     * The hole the trigger closes. The ordinary owner policies plus a crafted
+     * PostgREST call would otherwise let one teacher write a row with another
+     * teacher's owner_id — the insert policy checks `owner_id = auth.uid()`,
+     * but a teacher who is ALSO allowed to write their own rows could not be
+     * stopped from naming someone else by RLS alone once an admin policy
+     * exists on the same table.
+     */
+    await expect(
+      db.asUser(
+        USERS.teacherB,
+        `insert into schedule_slots
+           (workspace_id, owner_id, class_id, subject_id, weekday, start_time, end_time)
+         values ($1, $2, $3, $4, 'tuesday', '09:00', '09:40')`,
+        [ws.id, USERS.teacherA, ws.teacherAClassId, ws.subjects.maths],
+      ),
+    ).rejects.toThrow();
+  });
+
+  it('nobody may assign a period to a non-member', async () => {
+    // An outsider's uuid would otherwise silently create a period belonging to
+    // someone with no membership at all.
+    await expect(
+      db.asUser(
+        USERS.officeAdmin,
+        `insert into schedule_slots
+           (workspace_id, owner_id, class_id, subject_id, weekday, start_time, end_time)
+         values ($1, $2, $3, $4, 'tuesday', '10:00', '10:40')`,
+        [ws.id, USERS.outsider, ws.teacherAClassId, ws.subjects.maths],
+      ),
+    ).rejects.toThrow(/active member/i);
+  });
+
+  it('nobody may assign a period to a SUSPENDED member', async () => {
+    await db.asService(`update memberships set status = 'suspended' where user_id = $1`, [
+      USERS.teacherB,
+    ]);
+    await expect(
+      db.asUser(
+        USERS.officeAdmin,
+        `insert into schedule_slots
+           (workspace_id, owner_id, class_id, subject_id, weekday, start_time, end_time)
+         values ($1, $2, $3, $4, 'wednesday', '11:00', '11:40')`,
+        [ws.id, USERS.teacherB, ws.teacherAClassId, ws.subjects.maths],
+      ),
+    ).rejects.toThrow(/active member/i);
+    await db.asService(`update memberships set status = 'active' where user_id = $1`, [
+      USERS.teacherB,
+    ]);
+  });
+
+  it('an administrator may move a period to a different teacher', async () => {
+    const [slot] = await db.asService<{ id: string }>(
+      `select id from schedule_slots where start_time = '08:00' limit 1`,
+    );
+    await expect(
+      db.asUser(USERS.officeAdmin, `update schedule_slots set owner_id = $1 where id = $2`, [
+        USERS.teacherB,
+        slot!.id,
+      ]),
+    ).resolves.toBeDefined();
+
+    const seen = await db.asUser<{ id: string }>(
+      USERS.teacherB,
+      `select id from schedule_slots where id = $1`,
+      [slot!.id],
+    );
+    expect(seen).toHaveLength(1);
+  });
+
+  it('an administrator still cannot read a teacher LESSON', async () => {
+    /*
+     * The boundary this change must not move. A timetable says Priya teaches
+     * 6A maths at 09:30; it does not say what she plans to teach. Lessons,
+     * quizzes and results stay owner-scoped and no policy here touches them.
+     */
+    expect(await countAs(USERS.officeAdmin, 'lessons')).toBe(0);
+    expect(await countAs(USERS.officeAdmin, 'quizzes')).toBe(0);
+  });
+});

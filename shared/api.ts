@@ -133,6 +133,19 @@ export const UpdateTopicProgressSchema = z
 
 export const CreateSlotSchema = z
   .object({
+    /**
+     * Whose period this is. Absent means the caller's own, which is every
+     * teacher's case.
+     *
+     * This is the ONE place a write schema names a person, and it is a
+     * deliberate exception to "never accept an ownership field from a request
+     * body" rather than a hole in it: the office entering the school
+     * timetable must be able to say the period is Priya's. It is called
+     * `teacherId` and not `ownerId` so the exception is visible at every call
+     * site, the route refuses it from anyone who is not an administrator, and
+     * a database trigger refuses it independently of the route.
+     */
+    teacherId: uuid.nullable().default(null),
     weekday: z.enum(WEEKDAYS),
     startTime: localTime,
     endTime: localTime,
@@ -162,6 +175,8 @@ export const CreateSlotSchema = z
  */
 export const UpdateSlotSchema = z
   .object({
+    /** Move a period to a different teacher. Administrators only. */
+    teacherId: uuid.optional(),
     weekday: z.enum(WEEKDAYS).optional(),
     startTime: localTime.optional(),
     endTime: localTime.optional(),
@@ -601,6 +616,17 @@ export const ListQuerySchema = z
   })
   .strict();
 export type ListQuery = z.infer<typeof ListQuerySchema>;
+
+/**
+ * Whose timetable to show. Administrators only; a teacher always sees theirs.
+ */
+export const ScheduleScopeQuerySchema = z
+  .object({
+    from: isoDate,
+    to: isoDate,
+    teacherId: uuid.optional(),
+  })
+  .strict();
 
 export const DateRangeQuerySchema = z
   .object({
