@@ -482,8 +482,8 @@ ever appear in a second place.
 | `DATABASE_URL` | Your shell, only while running a script | **Secret. Contains the database password.** | `npm run db:migrate`, `npm run db:seed`, `npm run bootstrap:admin`, `npm run backup`, `npm run restore`. The deployed Worker never uses it and must not have it as a secret. |
 | `VITE_APP_NAME` | `.env`, read at build time by `vite.config.ts` | Public — ships in the bundle | Nothing breaks; the installed app's name falls back to `LessonWell`. |
 | `VITE_APP_SHORT_NAME` | `.env`, read at build time by `vite.config.ts` | Public — ships in the bundle | Falls back to `VITE_APP_NAME`. |
-| `VITE_SUPABASE_URL` | `.env` | Public — ships in the bundle | Nothing, today. These two appear in `.env.example`, but no client code currently reads them: the browser gets the Supabase URL and anon key from `GET /api/config` at runtime, so the deployed Worker is the single source of truth. Fill them in if you like; they are inert. |
-| `VITE_SUPABASE_ANON_KEY` | `.env` | Public — ships in the bundle | As above. |
+| `VITE_SUPABASE_URL` | `.env` | Public | **Not a client variable, despite the prefix.** No client code reads it — the browser gets the Supabase URL and anon key from `GET /api/config` at runtime. It is read by `scripts/build-sw.mjs` as a fallback for `SUPABASE_URL`, to place the Supabase origin in the CSP `connect-src` of the generated `_headers`. Without that origin in the CSP, sign-in fails. Prefer exporting `SUPABASE_URL` for the build. |
+| `VITE_SUPABASE_ANON_KEY` | — | — | **Removed.** It had no consumer anywhere in the tree, so it was dead config in a file headed "treat as public". The anon key reaches the browser from `/api/config`. |
 
 ---
 

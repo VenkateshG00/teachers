@@ -223,10 +223,26 @@ environment via `requireEnv()`, which names a missing variable without echoing a
 ## 2. Public `.env` files — PASS
 
 **Evidence.** The two committed example files are placeholders, and each opens by saying
-what it is. `.env.example` lines 1-3: "Client build-time variables. Everything here is
-PUBLIC — it ships in the browser bundle. Never put a service-role key, an AI key or any
-other secret in this file." It contains only `VITE_APP_NAME`, `VITE_APP_SHORT_NAME`,
-`VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY`, all with `your-…` placeholders.
+what it is. `.env.example`: "Build-time variables. Treat everything here as PUBLIC.
+Values in this file are baked into files the browser can fetch — the PWA manifest and
+the generated _headers — so never put a service-role key, an AI key or any other secret
+in it." It contains only `VITE_APP_NAME`, `VITE_APP_SHORT_NAME` and an empty
+`VITE_SUPABASE_URL`.
+
+Re-examined 2026-11-30, because the earlier wording in these files was wrong in a way
+that could mislead a reader into trusting the wrong thing:
+
+- `.env.local` claimed to be "never read by the Vite client build". **It is read** —
+  `.env.local` is part of Vite's standard load order. The filename is not a security
+  boundary, and the comment now says so.
+- What actually keeps those secrets out of the browser is that no client source file
+  reads them: `src/` contains no `import.meta.env` reference at all and obtains its
+  configuration from `GET /api/config` at runtime. Only `vite.config.ts` reads env
+  vars, in Node, at build time. Verified by grepping the built bundle and the live
+  site's JavaScript for the real service-role key, the real database password and the
+  pooler hostname — all absent.
+- `VITE_SUPABASE_ANON_KEY` was removed: it had no consumer anywhere in the tree, so it
+  was dead config inviting a key into a file headed "treat as public".
 `.dev.vars.example` is the Worker-secret template, again placeholders only, and is read
 by `wrangler dev` from `.dev.vars` — which is git-ignored (`.gitignore:13`).
 The negation patterns `!.env.example` and `!.dev.vars.example` (`.gitignore:12`, `:15`)

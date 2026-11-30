@@ -338,8 +338,8 @@ missing variable without echoing a value.
 | --- | --- | --- |
 | `VITE_APP_NAME` | `.env.example`, build time | Product name; baked into the PWA manifest (`vite.config.ts:9`). |
 | `VITE_APP_SHORT_NAME` | `.env.example`, build time | Manifest short name. |
-| `VITE_SUPABASE_URL` | `.env.example`, build time | Present for local convenience; the running client reads the URL from `/api/config` instead. |
-| `VITE_SUPABASE_ANON_KEY` | `.env.example`, build time | Publishable key. Safe to expose: it grants only what RLS allows. |
+| `VITE_SUPABASE_URL` | `.env.example`, build time | Despite the `VITE_` prefix this is not read by client code. `scripts/build-sw.mjs` uses it as a fallback for `SUPABASE_URL` when writing the CSP `connect-src` into `_headers`. The running client reads the URL from `/api/config`. |
+| `VITE_SUPABASE_ANON_KEY` | removed | Had no consumer in the tree and was removed from `.env.example`. The publishable key reaches the browser from `/api/config`; it is safe to expose, because it grants only what RLS allows. |
 | `APP_NAME` | `wrangler.jsonc` `vars` | |
 | `SCHOOL_TIMEZONE` | `wrangler.jsonc` `vars` | Default `Asia/Kolkata`; per-workspace value in the database wins. |
 | `AI_PROVIDER` | `wrangler.jsonc` `vars` | `gemini`. An unimplemented name is a configuration error, never a silent fallback to another provider (`worker/ai/service.ts:38-43`). |
