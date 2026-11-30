@@ -1646,6 +1646,89 @@ Notes`. Up to 500 results in range, with quiz titles and class details resolved 
 
 ---
 
+## Importing a syllabus
+
+[worker/routes/syllabus-import.ts](../worker/routes/syllabus-import.ts). The same
+preview-then-commit shape as the timetable importer, deliberately, so a teacher who has
+learned one importer has not got a second to learn. It exists because the "Add a topic"
+dialog adds exactly one topic, and a school teaching classes 1 to 10 across six subjects
+at roughly thirty topics each is on the order of 1,800 dialogs — per teacher, because
+topics are owner-scoped.
+
+### `GET /api/imports/syllabus/template`
+
+- **Purpose.** The blank template, so a teacher starts from the right columns.
+- **Permission.** Active member. No row is read.
+- **Response `200`.** An `.xlsx` file, `content-disposition: attachment;
+  filename="lessonwell-syllabus-template.xlsx"`.
+- **Content.** Header `Subject, Grade, Unit, Topic, Topic (Telugu), Objectives, Order`
+  plus three example rows.
+
+### `POST /api/imports/syllabus/preview`
+
+- **Purpose.** Parse, validate and stage. **Writes nothing to the syllabus.**
+- **Permission.** Active member; the preview row is owned by the caller.
+- **Rate limit.** Consumes the `upload` bucket — 12 per 300 s.
+- **Request body.** The raw file bytes, as for the timetable. Size is checked twice,
+  against `LIMITS.importFileBytes` (2 MiB).
+- **Columns.** Only `subject` and `topic` are required; the rest are optional. The header
+  is read from `SheetTable.header`, which the reader has already lowercased and trimmed.
+- **Validation, per row.**
+  - **A missing subject is an error, not something to create.** This is the one place
+    this importer is deliberately stricter than the timetable one, which resolve-or-creates
+    subjects. A timetable names a subject the school already teaches; a syllabus
+    spreadsheet with a typo would otherwise quietly create "Mathmatics" beside
+    "Mathematics" and split a teacher's coverage figure in two.
+  - A grade outside `GRADES` (1 to 10) is an error. Accepting it would attach the topic
+    to no class and leave the teacher unable to find it anywhere.
+  - A grade with no matching class is a **warning**: the topic covers the whole subject.
+  - `Objectives` is one cell holding a list, split on newlines and semicolons, capped at
+    ten by `topics_objectives_bounded`.
+  - `Order` must be 0 to 999; blank falls back to the row's position in the file.
+  - Rows are reported by their **spreadsheet** number — row 1 is the header, so the first
+    topic is row 2.
+- **Duplicates.** A topic's identity is **subject + class + unit + title**, lower-cased
+  (`topicKey`). Class and unit are part of it deliberately: a teacher who takes
+  Mathematics for class 6 and class 7 teaches "Fractions" to both, and "Revision" closes
+  several units of one subject. Keying on subject and title alone refuses a real
+  syllabus. The existing topics are read **paged**, because a single `limit` below
+  `LIMITS.importRows` silently truncates the set and re-imports everything past the first
+  page.
+- **Response `200`.** `{ previewId, rows, summary: { total, valid, duplicates, errors },
+  expiresInSeconds: 3600 }`. Blank padding rows are dropped rather than reported.
+- **Side effects.** One row in `import_previews` with `kind: 'topics'` — a value the
+  table's CHECK constraint has allowed since `0005`.
+
+### `POST /api/imports/syllabus/commit`
+
+- **Purpose.** Write the approved rows.
+- **Permission.** Active member. The preview is fetched filtered by `id`,
+  `workspace_id` **and** `owner_id`, and its `kind` must be `topics`, so another
+  teacher's preview — or a timetable preview — cannot be committed through this route.
+- **Request body.** `ImportCommitSchema`: `{ previewId, acceptRows }`, `.strict()`.
+- **Validation.** `acceptRows` comes from the request, so each row is re-checked against
+  the `valid` flag the **server** set. Without that, a crafted call could commit a row the
+  server rejected — an empty title, say — and fail the whole write on a CHECK.
+- **Writes.** One `insert` per chunk of 500 rows, **not one per row**. The Workers free
+  plan allows 50 subrequests per request, so a row-at-a-time loop would have died around
+  the 45th insert of a 500-row import, after writing 44 topics, and reported "the import
+  failed" to a teacher who now had 44 topics. PostgREST applies one request as one
+  statement, so a chunk is atomic.
+- **Idempotency.** `syllabus_topics_identity_idx`
+  ([0021](../supabase/migrations/0021_topic_identity.sql)) is the real guarantee, as the
+  unique constraint on `schedule_slots` is for the timetable. The application's duplicate
+  check is a read followed by a write, and two requests that interleave between the two
+  both see "not present"; the index is what stops a double-click doubling a syllabus. A
+  chunk that violates it is counted as `skipped`.
+- **Context is re-read** at commit rather than trusted from the preview: a teacher may
+  have added the missing subject, or the topic itself, in the hour in between.
+- **Response `200`.** `{ requested, createdTopics, skipped }`. `requested` is returned so
+  a caller can tell "500 accepted, 500 created" from "500 accepted, 44 created"; the
+  client reports the difference rather than swallowing it.
+- **Side effects.** The preview is **deleted**, so it is single-use. Committing the same
+  id twice is `404 not_found`.
+
+
 ## 13. Endpoint index
 
 78 registrations. Permission column: _P_ public, _M_ active member, _O_ owner-restricted,
@@ -1731,6 +1814,9 @@ _SA_ Super Admin.
 | 76  | POST   | `/api/imports/timetable/commit`   | O                     | [imports.ts](../worker/routes/imports.ts)       |
 | 77  | GET    | `/api/exports/timetable`          | O                     | [imports.ts](../worker/routes/imports.ts)       |
 | 78  | GET    | `/api/exports/results`            | O                     | [imports.ts](../worker/routes/imports.ts)       |
+| 79  | GET    | `/api/imports/syllabus/template`  | M                     | [syllabus-import.ts](../worker/routes/syllabus-import.ts) |
+| 80  | POST   | `/api/imports/syllabus/preview`   | O                     | [syllabus-import.ts](../worker/routes/syllabus-import.ts) |
+| 81  | POST   | `/api/imports/syllabus/commit`    | O                     | [syllabus-import.ts](../worker/routes/syllabus-import.ts) |
 
 **Endpoints that do not exist**, noted because their absence is a fact about the API
 rather than an oversight to be guessed at:

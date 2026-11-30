@@ -28,6 +28,7 @@
     "tests/unit/ai-failover.test.ts",
     "tests/unit/role-guards.test.ts",
     "tests/unit/view-as.test.ts",
-    "tests/unit/answer.test.ts"
+    "tests/unit/answer.test.ts",
+    "tests/unit/syllabus-import.test.ts"
   ]
 }

@@ -19,7 +19,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
-import { api } from '../lib/api.js';
+import { api, downloadBlob } from '../lib/api.js';
 import { useAppState } from '../lib/app-state.js';
 import {
   Badge, Button, Callout, Card, Dialog, EmptyState, SelectField, SkeletonLines, TextArea,
@@ -289,6 +289,8 @@ export function SyllabusScreen(): ReactNode {
           Add a topic
         </Button>
       </Card>
+
+      <SyllabusImportCard disabled={noCatalog} onImported={() => void load()} />
 
       {visible.length === 0 ? (
         <EmptyState
@@ -619,5 +621,245 @@ function TopicDialog({
         </>
       ) : null}
     </Dialog>
+  );
+}
+
+interface PreviewRow {
+  row: number;
+  valid: boolean;
+  duplicate: boolean;
+  errors: string[];
+  willCreate: string[];
+  data: { subject: string; grade: string; unit: string; title: string; sequence: number };
+}
+
+interface PreviewResponse {
+  previewId: string | null;
+  rows: PreviewRow[];
+  summary: { total: number; valid: number; duplicates: number; errors: number };
+}
+
+/**
+ * Importing a syllabus from a spreadsheet.
+ *
+ * WHY THIS EXISTS: the dialog above adds one topic at a time, and a teacher
+ * entering a year's syllabus for several classes is looking at hundreds of
+ * them. The timetable has had an importer since the first build; this is the
+ * same shape, deliberately, so there is one thing to learn rather than two.
+ *
+ * Nothing is written until the teacher has seen the rows and pressed the
+ * button. The preview is parsed and checked on the server, which is also where
+ * the duplicate check happens — the client cannot see another teacher's topics
+ * and must not try.
+ */
+function SyllabusImportCard({
+  disabled,
+  onImported,
+}: {
+  disabled: boolean;
+  onImported: () => void;
+}): ReactNode {
+  const [open, setOpen] = useState(false);
+  const [working, setWorking] = useState(false);
+  const [preview, setPreview] = useState<PreviewResponse | null>(null);
+  const [result, setResult] = useState<string | null>(null);
+  const [failure, setFailure] = useState<string | null>(null);
+
+  const upload = async (file: File): Promise<void> => {
+    setWorking(true);
+    setFailure(null);
+    setResult(null);
+    try {
+      setPreview(await api.upload<PreviewResponse>('/api/imports/syllabus/preview', file));
+    } catch (caught) {
+      setFailure(caught instanceof Error ? caught.message : 'Could not read that file.');
+    } finally {
+      setWorking(false);
+    }
+  };
+
+  const commit = async (): Promise<void> => {
+    if (!preview?.previewId) return;
+    setWorking(true);
+    setFailure(null);
+    try {
+      const accepted = preview.rows.filter((r) => r.valid).map((r) => r.row);
+      const response = await api.post<{
+        requested: number;
+        createdTopics: number;
+        skipped: number;
+      }>('/api/imports/syllabus/commit', {
+        previewId: preview.previewId,
+        acceptRows: accepted,
+      });
+
+      /*
+       * `requested` is compared against what was written. Anything unaccounted
+       * for is reported rather than swallowed: a teacher told "added 44
+       * topics" when they asked for 500 can act on that, whereas a bare count
+       * reads like success.
+       */
+      const unaccounted =
+        response.requested - response.createdTopics - response.skipped;
+      setResult(
+        `Added ${response.createdTopics} topics` +
+          (response.skipped ? `, skipped ${response.skipped} already there` : '') +
+          '.' +
+          (unaccounted > 0
+            ? ` ${unaccounted} did not go in — import the file again to finish them off.`
+            : ''),
+      );
+      setPreview(null);
+      onImported();
+    } catch (caught) {
+      setFailure(caught instanceof Error ? caught.message : 'The import failed.');
+    } finally {
+      setWorking(false);
+    }
+  };
+
+  if (!open) {
+    return (
+      <Card title="Import a syllabus">
+        <p className="text-muted">
+          Have your syllabus in a spreadsheet? Bring in a whole year at once instead of adding
+          topics one by one.
+        </p>
+        {result ? <Callout tone="success">{result}</Callout> : null}
+        <Button
+          disabled={disabled}
+          onClick={() => {
+            setResult(null);
+            setOpen(true);
+          }}
+        >
+          Import from a spreadsheet
+        </Button>
+      </Card>
+    );
+  }
+
+  return (
+    <Card
+      title="Import a syllabus"
+      action={
+        preview ? (
+          <>
+            <Button variant="ghost" onClick={() => setPreview(null)}>
+              Choose a different file
+            </Button>
+            <Button
+              variant="primary"
+              loading={working}
+              disabled={preview.summary.valid === 0}
+              onClick={() => void commit()}
+            >
+              Add {preview.summary.valid} topics
+            </Button>
+          </>
+        ) : (
+          <Button
+            variant="ghost"
+            onClick={() => {
+              setOpen(false);
+              setFailure(null);
+            }}
+          >
+            Cancel
+          </Button>
+        )
+      }
+    >
+      {failure ? <Callout tone="danger">{failure}</Callout> : null}
+
+      {!preview ? (
+        <div className="stack">
+          <p className="text-muted">
+            Use the LessonWell template so the columns are recognised. Every subject in the file
+            must already exist — that way a spelling mistake cannot quietly create a second
+            &ldquo;Mathematics&rdquo;.
+          </p>
+          <Button
+            variant="ghost"
+            onClick={() =>
+              void api
+                .blob('/api/imports/syllabus/template')
+                .then((blob) => downloadBlob(blob, 'lessonwell-syllabus-template.xlsx'))
+                .catch(() => setFailure('Could not download the template.'))
+            }
+          >
+            Download the template
+          </Button>
+          <label className="field">
+            <span className="field-label">Choose your file</span>
+            <input
+              className="input"
+              type="file"
+              accept=".xlsx,.csv,text/csv"
+              onChange={(event) => {
+                const file = event.target.files?.[0];
+                if (file) void upload(file);
+              }}
+            />
+            <span className="field-hint">Excel (.xlsx) or CSV, up to 2 MB.</span>
+          </label>
+          {working ? <p className="text-muted">Reading the file…</p> : null}
+        </div>
+      ) : (
+        <div className="stack">
+          <Callout tone={preview.summary.errors > 0 ? 'warning' : 'info'}>
+            {preview.summary.valid} of {preview.summary.total} rows will be added.
+            {preview.summary.duplicates > 0
+              ? ` ${preview.summary.duplicates} already exist and will be skipped.`
+              : ''}
+            {preview.summary.errors > 0 ? ` ${preview.summary.errors} have problems.` : ''}
+          </Callout>
+
+          <div className="table-scroll">
+            <table className="table">
+              <thead>
+                <tr>
+                  <th scope="col">Row</th>
+                  <th scope="col">Topic</th>
+                  <th scope="col">Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                {preview.rows.slice(0, 80).map((row) => (
+                  <tr key={row.row}>
+                    <td>{row.row}</td>
+                    <td>
+                      {row.data.title || <span className="text-muted">(no topic)</span>}
+                      <span className="text-sm text-muted">
+                        {' '}
+                        {row.data.subject}
+                        {row.data.grade ? ` · ${gradeLabel(row.data.grade)}` : ''}
+                        {row.data.unit ? ` · ${row.data.unit}` : ''}
+                      </span>
+                    </td>
+                    <td>
+                      {row.errors.length > 0 ? (
+                        <Badge tone="danger">{row.errors.join(' ')}</Badge>
+                      ) : row.duplicate ? (
+                        <Badge tone="neutral">Already there</Badge>
+                      ) : (
+                        <Badge tone="success">
+                          {row.willCreate.length > 0 ? row.willCreate.join('; ') : 'Will be added'}
+                        </Badge>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {preview.rows.length > 80 ? (
+            <p className="text-sm text-muted">
+              Showing the first 80 of {preview.rows.length} rows. All of them will be imported.
+            </p>
+          ) : null}
+        </div>
+      )}
+    </Card>
   );
 }

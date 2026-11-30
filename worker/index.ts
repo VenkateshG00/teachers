@@ -32,6 +32,7 @@ import { registerWorkRoutes } from './routes/work.js';
 import { registerAiRoutes } from './routes/ai.js';
 import { registerResourceRoutes } from './routes/resources.js';
 import { registerDikshaRoutes } from './routes/diksha.js';
+import { registerSyllabusImportRoutes } from './routes/syllabus-import.js';
 import { registerAdminRoutes } from './routes/admin.js';
 import { registerImportRoutes } from './routes/imports.js';
 import { runReminderSweep } from './scheduled.js';
@@ -49,6 +50,7 @@ registerWorkRoutes(authedRouter);
 registerAiRoutes(authedRouter);
 registerResourceRoutes(authedRouter);
 registerDikshaRoutes(authedRouter);
+registerSyllabusImportRoutes(authedRouter);
 registerAdminRoutes(authedRouter);
 registerImportRoutes(authedRouter);
 
