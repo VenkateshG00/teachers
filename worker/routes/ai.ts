@@ -27,6 +27,8 @@ import {
 } from '../../shared/lesson.js';
 import type { LessonBody, LessonSection, SectionKind } from '../../shared/lesson.js';
 import { QuizBodySchema } from '../../shared/quiz.js';
+import type { QuizBody } from '../../shared/quiz.js';
+import { findArithmeticErrors } from '../ai/arithmetic.js';
 import { filterValidDiagrams } from '../../shared/diagram.js';
 import { json, readJson, Router } from '../http.js';
 import { userClient } from '../supabase.js';
@@ -261,7 +263,29 @@ export function registerAiRoutes(router: Router<AuthedContext>): void {
           },
           validate: (data) => buildQuizDraft(data, input.language),
         });
-        return json({ draft: result.data, replayed: result.replayed, quota: result.quota });
+
+        /*
+         * Checked AFTER validation, not inside it: loading mathjs is
+         * asynchronous and `validate` is synchronous by contract. A failure
+         * here must not fail a generation the teacher has already paid a
+         * quota unit for, so it degrades to "no warning shown".
+         */
+        const draft = result.data as { title: string; body: QuizBody };
+        let arithmeticErrors: string[] = [];
+        try {
+          arithmeticErrors = await findArithmeticErrors(draft.body);
+          if (arithmeticErrors.length > 0) {
+            ctx.log.warn({ code: 'ai.quiz_arithmetic', count: arithmeticErrors.length });
+          }
+        } catch {
+          ctx.log.warn({ code: 'ai.quiz_arithmetic_unavailable' });
+        }
+
+        return json({
+          draft: { ...draft, arithmeticErrors },
+          replayed: result.replayed,
+          quota: result.quota,
+        });
       }
 
       case 'ask': {
@@ -633,6 +657,16 @@ function buildQuizDraft(data: unknown, language: Language): { title: string; bod
     typeof payload.title === 'string' && payload.title.trim()
       ? payload.title.trim().slice(0, 200)
       : 'Untitled quiz';
+
+  /*
+   * Check the model's arithmetic before the teacher ever sees the quiz.
+   *
+   * REPORTED, never corrected or discarded. A wrong sum is the model's
+   * mistake, but deciding what a class is asked is the teacher's job, and a
+   * quiz that silently edited itself would be worse than one that says
+   * "question 3 does not add up". Most questions are words and produce no
+   * opinion at all.
+   */
   return { title, body: parsed.data };
 }
 

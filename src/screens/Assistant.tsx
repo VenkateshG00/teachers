@@ -66,7 +66,12 @@ export function AssistantScreen(): ReactNode {
   const [draft, setDraft] = useState<{ title: string; body: LessonBody } | null>(null);
   // A quiz draft is a QuizBody, not a LessonBody. Keeping it in the same state
   // as the lesson draft is what made this screen throw on `body.sections`.
-  const [quizDraft, setQuizDraft] = useState<{ title: string; body: QuizBody } | null>(null);
+  const [quizDraft, setQuizDraft] = useState<{
+    title: string;
+    body: QuizBody;
+    /** Question ids whose stated answer fails an arithmetic check. */
+    arithmeticErrors?: string[];
+  } | null>(null);
   const [answer, setAnswer] = useState<{ answer: { en: string; te: string }; assumptions: string[] } | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -464,6 +469,24 @@ export function AssistantScreen(): ReactNode {
           action={<Badge tone="warning">AI draft — not yet saved</Badge>}
         >
           <p className="text-muted">
+            {quizDraft.arithmeticErrors && quizDraft.arithmeticErrors.length > 0 ? (
+              <Callout tone="warning">
+                {/*
+                  Reported, not corrected. A wrong sum is the model's mistake,
+                  but what a class is asked is the teacher's decision — and a
+                  quiz that silently edited itself would be worse than one that
+                  says which question to look at.
+                */}
+                {quizDraft.arithmeticErrors.length === 1
+                  ? 'One answer does not add up. Check question '
+                  : `${quizDraft.arithmeticErrors.length} answers do not add up. Check questions `}
+                {quizDraft.arithmeticErrors
+                  .map((id) => quizDraft.body.questions.findIndex((q) => q.id === id) + 1)
+                  .filter((n) => n > 0)
+                  .join(', ')}
+                {' before saving.'}
+              </Callout>
+            ) : null}
             {quizDraft.body.questions.length} questions. Review each one — you can edit the
             wording and the answers after saving, and the quiz stays a draft until you approve it.
           </p>
