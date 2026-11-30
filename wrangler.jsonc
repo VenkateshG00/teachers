@@ -1,7 +1,20 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "lessonwell",
+  // The Worker name is the FIRST label of the workers.dev URL:
+  //   <name>.<account-subdomain>.workers.dev
+  // Named to match the repository and the Cloudflare project.
+  "name": "teachers",
   "main": "worker/index.ts",
+  // Served from <name>.<account-subdomain>.workers.dev. Stated explicitly so the
+  // deploy does not depend on Wrangler's defaults.
+  "workers_dev": true,
+
+  // Preview URLs are OFF deliberately. Each one is a public hostname serving a
+  // past version, so a build whose defect has since been fixed would stay
+  // reachable by anyone holding the link. This is an invite-only workspace with
+  // real pupil-adjacent data; one current origin is the whole attack surface.
+  "preview_urls": false,
+
   "compatibility_date": "2026-11-01",
   "compatibility_flags": ["nodejs_compat"],
 

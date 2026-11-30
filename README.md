@@ -164,10 +164,15 @@ Artifacts.
 
 ## Status
 
-Phases 1 to 3 of the brief are implemented and verified locally. Nothing has been
-deployed to Cloudflare, no Supabase project has been connected, no live Gemini
-call has been made, and the Android APK has not been built — all of which need
-credentials or a device this environment does not have.
+Phases 1 to 3 of the brief are implemented, and the application is **deployed and
+working**: https://teachers.lessonwell01.workers.dev, backed by a live Supabase
+project, with a real Super Admin sign-in reading real rows through the deployed
+Worker.
+
+Still outstanding, because each needs a credential or a device: no live Gemini
+call has been made (so the AI assistant is switched off and the app degrades to
+manual editing, as designed), no invitation email has been sent, no push
+notification delivered, and the Android APK has not been built.
 
 [docs/STATUS.md](docs/STATUS.md) separates *planned*, *implemented*, *verified
 locally*, and *needs the owner* for every feature. Read it before trusting

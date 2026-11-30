@@ -14,7 +14,44 @@ if it were finished; [docs/STATUS.md](docs/STATUS.md) holds the full picture.
 
 ## [Unreleased]
 
-Nothing yet.
+### Deployed
+
+- **First production deployment**, 2026-11-30, to
+  `https://teachers.lessonwell01.workers.dev`. The Worker had never served a
+  production request before this.
+- The three Supabase values are now Cloudflare **Worker secrets**
+  (`SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`), set with
+  `wrangler secret put` and never committed.
+- Verified against the running origin, not a local build: deep health check,
+  `/api/config` free of service-role material, security headers on both the
+  static and `/api` paths, the service worker not touching `/api`, 401 on
+  unauthenticated and malformed tokens, and a **real Super Admin sign-in**
+  reading `/api/me` and `/api/subjects`. See
+  [docs/STATUS.md](docs/STATUS.md) §1.
+
+### Changed
+
+- Worker renamed `lessonwell` → `teachers`, because the Worker name is the first
+  label of the `workers.dev` hostname and the owner wanted it to match the
+  repository.
+- `wrangler.jsonc` now states `workers_dev` and `preview_urls` explicitly rather
+  than relying on Wrangler's defaults.
+
+### Security
+
+- **Preview URLs disabled.** Wrangler enables them by default. Each is a public
+  hostname serving a *past* version, so a build whose defect has since been
+  fixed would remain reachable by anyone holding the link — unacceptable for an
+  invite-only workspace. One current origin is now the whole attack surface.
+
+### Note on the hostname
+
+The deployed URL is `teachers.lessonwell01.workers.dev`, not the requested
+`teachers.lessonwell.workers.dev`. The second label is the **account**
+subdomain, fixed at `lessonwell01` when the account was created; the Cloudflare
+API refuses to change it (`10036 — Account already has an associated
+subdomain`). If it is changed in the dashboard the deployed URL follows
+automatically, with no redeploy, because the Worker is already named `teachers`.
 
 ---
 
