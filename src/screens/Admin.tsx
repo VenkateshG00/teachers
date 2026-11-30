@@ -321,6 +321,14 @@ function TeachersPanel(): ReactNode {
           </Button>
         }
       >
+          {/* Every school on its first day has no teachers, and the column
+              below would otherwise look broken rather than empty. */}
+          {!loading && teachers.filter((t) => t.role === 'teacher').length === 0 ? (
+            <Callout tone="info">
+              No teachers yet — only your own account. Invite one with the button above, and you
+              will be able to set a separate daily AI limit for them here.
+            </Callout>
+          ) : null}
         {loading ? (
           <SkeletonLines count={3} />
         ) : (
@@ -372,7 +380,15 @@ function TeachersPanel(): ReactNode {
                         school spends. An administrator sees the number but
                         gets no control, and the server refuses them anyway.
                       */}
-                      {me?.membership.role === 'super_admin' && teacher.role === 'teacher' ? (
+                      {/*
+                        Any MEMBER, not only a role of 'teacher'. The owner and
+                        administrators generate lessons too, and their usage
+                        counts against the same school total — gating this on
+                        'teacher' meant a school with no teachers yet (which is
+                        every school on its first day) saw a column it could
+                        not use at all.
+                      */}
+                      {me?.membership.role === 'super_admin' && teacher.status === 'active' ? (
                         <TextField
                           label=""
                           type="number"
