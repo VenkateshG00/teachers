@@ -16,6 +16,7 @@ import { z } from 'zod';
 import {
   AI_PROVIDERS,
   AI_REASONING_EFFORTS,
+  CHAT_STYLES,
   INVITABLE_ROLES,
   ASSISTANT_MODES,
   CONTENT_STATUSES,
@@ -337,6 +338,27 @@ export const AiGenerateSchema = z
   })
   .strict();
 export type AiGenerateInput = z.infer<typeof AiGenerateSchema>;
+
+/**
+ * One question to the floating chatbot.
+ *
+ * No conversation history is sent. Two reasons, and the second is the real one:
+ * history multiplies tokens on a free tier whose binding limit is 8,000 per
+ * MINUTE, and a growing transcript is a growing prompt-injection surface — an
+ * instruction smuggled into message three would be replayed on every later
+ * turn. Each question stands alone, which a teacher asking "how do I teach
+ * fractions" between lessons does not notice.
+ */
+export const AiChatSchema = z
+  .object({
+    question: z.string().trim().min(1).max(LIMITS.aiQuestionChars),
+    /** How the reply is written. Not a content language — see CHAT_STYLES. */
+    style: z.enum(CHAT_STYLES).default('en'),
+    subjectId: uuid.nullable().default(null),
+    grade: z.string().trim().max(20).default(''),
+    idempotencyKey: z.string().min(8).max(128),
+  })
+  .strict();
 
 export const AiRegenerateSectionSchema = z
   .object({

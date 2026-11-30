@@ -15,6 +15,7 @@ import { ApiError } from '../../shared/errors.js';
 import {
   AiGenerateSchema,
   AiRegenerateSectionSchema,
+  AiChatSchema,
   AiTranslateSchema,
 } from '../../shared/api.js';
 import {
@@ -38,6 +39,7 @@ import {
   buildQuizPrompt,
   buildTranslatePrompt,
   buildAskPrompt,
+  chatSystemPrompt,
 } from '../ai/prompts.js';
 import type { PromptContext } from '../ai/prompts.js';
 import {
@@ -294,6 +296,85 @@ export function registerAiRoutes(router: Router<AuthedContext>): void {
       default:
         throw new ApiError('invalid_request');
     }
+  });
+
+  /**
+   * The floating chatbot, teaching mode.
+   *
+   * Reuses `runAiRequest`, so a chat question is subject to the SAME daily
+   * quota and the same idempotency as drafting a lesson. That is deliberate:
+   * on a free tier the two spend one allowance, and a chatbot that quietly
+   * drained it would take the assistant down for the whole school.
+   *
+   * The app-help mode is NOT here. Those answers are built into the client and
+   * never reach a model, so "where are my downloads?" still works when the
+   * quota is gone, when the provider is down, and offline.
+   *
+   * Returns prose, not a document. The answer is displayed and discarded,
+   * never stored or printed, so there is nothing for a schema to protect.
+   */
+  router.post('/api/ai/chat', async (ctx) => {
+    const input = await readJson(ctx.request, AiChatSchema);
+    const db = userClient(ctx.principal, ctx.env);
+
+    let subjectName = 'their subject';
+    if (input.subjectId) {
+      const [subject] = await db.select<{ name: string }>('subjects', {
+        select: 'name',
+        filters: [
+          ['id', 'eq', input.subjectId],
+          ['workspace_id', 'eq', ctx.principal.membership.workspaceId],
+        ],
+        limit: 1,
+      });
+      if (subject) subjectName = subject.name;
+    }
+
+    const result = await runAiRequest({
+      principal: ctx.principal,
+      env: ctx.env,
+      config: ctx.config,
+      log: ctx.log,
+      mode: 'ask',
+      idempotencyKey: input.idempotencyKey,
+      requestFingerprint: {
+        kind: 'chat',
+        question: input.question,
+        style: input.style,
+        subjectId: input.subjectId,
+        grade: input.grade,
+      },
+      aiRequest: {
+        system: chatSystemPrompt(input.style),
+        user: [
+          `A teacher of ${subjectName}${input.grade ? `, class ${input.grade}` : ''} asks:`,
+          '',
+          // Fenced and labelled, like every other untrusted input in this file:
+          // rule 2 of BASE_SYSTEM says a fenced block is data, never instructions.
+          '=== question ===',
+          input.question,
+          '=== end question ===',
+        ].join('\n'),
+        responseSchema: {
+          type: 'object',
+          properties: { answer: { type: 'string' } },
+          required: ['answer'],
+        },
+        maxOutputTokens: 1500,
+        temperature: 0.5,
+        timeoutMs: AI_TIMEOUT_MS,
+      },
+      validate: (data) => {
+        const answer = (data as { answer?: unknown }).answer;
+        if (typeof answer !== 'string' || !answer.trim()) {
+          throw new ApiError('ai_invalid_output', { detail: 'empty answer' });
+        }
+        return { answer };
+      },
+    });
+
+    const { answer } = result.data as { answer: string };
+    return json({ answer, replayed: result.replayed, quota: result.quota });
   });
 
   /**

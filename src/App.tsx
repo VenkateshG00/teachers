@@ -28,6 +28,7 @@ import { canAdminister } from '../shared/constants.js';
 import { WorksheetPrintScreen } from './screens/WorksheetPrint.js';
 import { SyllabusScreen } from './screens/Syllabus.js';
 import { MoreScreen } from './screens/More.js';
+import { Chatbot } from './components/Chatbot.js';
 
 /** The desktop sidebar's top group. */
 const PRIMARY_NAV = [
@@ -163,6 +164,8 @@ export function App(): ReactNode {
         </main>
       </div>
       <TabBar />
+      {/* On every screen. It renders nothing unless a teacher is signed in. */}
+      <Chatbot />
     </div>
   );
 }

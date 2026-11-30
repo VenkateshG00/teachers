@@ -139,6 +139,34 @@ export function weekdayFromIsoDow(isoDow: number): Weekday {
   return day;
 }
 
+/**
+ * How the chatbot writes BACK. Deliberately separate from `LANGUAGES`.
+ *
+ * `LANGUAGES` describes saved teaching material — a lesson, a worksheet, a
+ * quiz — and those have exactly two scripts a pupil can read. Tenglish is not
+ * one of them: you would not print a Tenglish worksheet or project it for a
+ * Telugu lesson, because pupils need correct Telugu script.
+ *
+ * Tenglish is for the CONVERSATION, where the audience is the teacher. Keeping
+ * it out of `LANGUAGES` is what stops it ever reaching a pupil-facing document.
+ *
+ * Note what is NOT here: anything about the language the teacher TYPES. The
+ * model already understands Tenglish input with no instruction at all
+ * (measured), so typing is free everywhere in the app and needs no setting.
+ */
+export const CHAT_STYLES = ['en', 'tenglish', 'both'] as const;
+export type ChatStyle = (typeof CHAT_STYLES)[number];
+
+export const CHAT_STYLE_LABELS: Record<ChatStyle, string> = {
+  en: 'English',
+  tenglish: 'Tenglish',
+  both: 'Telugu + English',
+};
+
+/** What the chatbot is being asked to do. */
+export const CHAT_TOPICS = ['teaching', 'app'] as const;
+export type ChatTopic = (typeof CHAT_TOPICS)[number];
+
 export const ASSISTANT_MODES = ['explain', 'quiz', 'worksheet', 'translate', 'ask'] as const;
 export type AssistantMode = (typeof ASSISTANT_MODES)[number];
 

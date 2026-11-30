@@ -14,7 +14,7 @@
  * anything. Its output is JSON that we validate and a teacher approves.
  */
 
-import type { AssistantMode, Language } from '../../shared/constants.js';
+import type { AssistantMode, ChatStyle, Language } from '../../shared/constants.js';
 import { SECTION_ORDER, SECTION_SPECS } from '../../shared/lesson.js';
 import type { SectionKind } from '../../shared/lesson.js';
 
@@ -48,6 +48,56 @@ const LANGUAGE_RULES: Record<Language, string> = {
   te: 'Write every field in Telugu script. Leave every "en" field as an empty string. Keep numbers, equations and proper nouns accurate; do not transliterate a mathematical symbol.',
   both: 'Fill BOTH the "en" and "te" fields of every text object so that they say the same thing. They are displayed side by side, so they must correspond item for item. Keep equations, quantities and proper nouns identical in both.',
 };
+
+/**
+ * How the chatbot should write its reply.
+ *
+ * The Tenglish entry carries WORKED EXAMPLES, and that is not decoration.
+ * Measured against gpt-oss-120b on 2026-11-30: asked plainly to "reply in
+ * Tenglish", the model returned pure English with zero Telugu content and
+ * simply ignored the instruction. Given these two examples it produced genuine
+ * Tenglish ("Photosynthesis ante plantlu sunlight ni use chesi food create
+ * chese process"). The examples cost roughly 200 tokens per request, which is
+ * why they are only sent when Tenglish is chosen.
+ */
+const CHAT_STYLE_RULES: Record<ChatStyle, string> = {
+  en: 'Reply in clear English.',
+  both:
+    'Reply in English first, then the same answer in Telugu script, separated by a blank line. ' +
+    'Keep numbers, equations and proper nouns identical in both.',
+  tenglish: `Reply in Tenglish: Telugu spoken naturally but written in the English alphabet, mixed with English technical words, the way Indian teachers actually talk in a staffroom. NEVER use Telugu script. Match this style exactly.
+
+Example
+Q: What is gravity?
+A: Gravity ante prathi vastuvu nu earth thana vaipuki laagey force. Newton ki apple padina story gurthu unda? Adi same concept. Heavy objects ki, light objects ki same acceleration untundi - mass matter cheyyadu.
+
+Example
+Q: How do I teach fractions?
+A: Fractions ki best way - roti or chocolate use cheyyandi. Oka roti ni 4 equal parts cheyyandi, appudu 1/4 ante enti ani adagandi. Visual ga chupinchakapothe pillalu confuse autharu.`,
+};
+
+/**
+ * The chatbot's system prompt.
+ *
+ * Narrower than the lesson-drafting one on purpose. It answers in PROSE, not
+ * JSON, because a conversation is not a document — and it has no tools, no
+ * database access and no knowledge of the school, so a prompt injection in a
+ * teacher's question can at worst produce a bad answer on screen.
+ */
+export function chatSystemPrompt(style: ChatStyle): string {
+  return [
+    'You are a teaching assistant talking to a school teacher in an English-medium Indian school, classes 1 to 10.',
+    '',
+    'Rules you always follow:',
+    '1. Be brief and practical. A teacher is asking between lessons, not reading an essay.',
+    '2. The teacher may write in English, in Telugu, or in Tenglish (Telugu written in English letters). Understand all three.',
+    '3. Never invent a citation, a page number, a textbook name or a syllabus reference. If an accurate answer needs material you were not given, say so plainly.',
+    '4. Never include a pupil\'s name, mark or personal detail, and never ask for one.',
+    '5. You are advising the teacher, not writing material for pupils. If they want a lesson or a quiz, tell them to use the Assistant, which saves it properly.',
+    '',
+    CHAT_STYLE_RULES[style],
+  ].join('\n');
+}
 
 const BASE_SYSTEM = `You are a lesson-planning assistant for a school teacher. You produce teaching material the teacher will review, edit and approve before any pupil sees it.
 

@@ -412,3 +412,203 @@
 .plain-list > li:last-child {
   border-bottom: 0;
 }
+
+/* ========================================================================== */
+/* The floating assistant                                                      */
+/* ========================================================================== */
+
+.chat-bubble {
+  position: fixed;
+  right: var(--space-4);
+  /* Clear of the phone tab bar and the home indicator, or it sits on top of
+     the navigation on exactly the devices most teachers use. */
+  bottom: calc(var(--tabbar-height) + var(--safe-bottom) + var(--space-4));
+  z-index: var(--z-sticky);
+  width: 56px;
+  height: 56px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--c-primary);
+  color: var(--c-primary-contrast);
+  font-size: 1.4rem;
+  box-shadow: var(--shadow-lg);
+  cursor: pointer;
+  transition: transform var(--duration-fast) var(--ease);
+}
+
+.chat-bubble:hover { transform: scale(1.05); }
+.chat-bubble:focus-visible { outline: 3px solid var(--c-focus); outline-offset: 2px; }
+
+@media (min-width: 900px) {
+  /* No tab bar on desktop, so it can sit lower. */
+  .chat-bubble { bottom: var(--space-5); }
+}
+
+.chat-panel {
+  position: fixed;
+  right: var(--space-4);
+  bottom: calc(var(--tabbar-height) + var(--safe-bottom) + var(--space-4) + 68px);
+  z-index: var(--z-dialog);
+  display: flex;
+  flex-direction: column;
+  width: min(380px, calc(100vw - var(--space-5)));
+  /* Bounded so the log scrolls rather than the panel growing past the screen. */
+  max-height: min(560px, 70vh);
+  background: var(--c-surface);
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-lg);
+  overflow: hidden;
+}
+
+@media (min-width: 900px) {
+  .chat-panel { bottom: calc(var(--space-5) + 68px); }
+}
+
+.chat-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  background: var(--c-primary);
+  color: var(--c-primary-contrast);
+}
+
+.chat-title { margin: 0; font-weight: var(--weight-semibold); }
+.chat-subtitle { margin: 0; font-size: var(--text-sm); opacity: 0.85; }
+
+.chat-close {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font-size: 1rem;
+  padding: var(--space-1);
+}
+
+.chat-controls {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  border-bottom: 1px solid var(--c-border);
+  background: var(--c-surface-sunken);
+}
+
+.chat-modes { display: flex; gap: var(--space-1); }
+
+.chat-mode {
+  border: 1px solid var(--c-border);
+  background: var(--c-surface);
+  border-radius: var(--radius-pill);
+  padding: var(--space-1) var(--space-3);
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+
+.chat-mode.is-on {
+  background: var(--c-primary-soft);
+  border-color: var(--c-primary);
+  font-weight: var(--weight-medium);
+}
+
+.chat-style select {
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius-sm);
+  padding: var(--space-1) var(--space-2);
+  font-size: var(--text-sm);
+  background: var(--c-surface);
+  color: inherit;
+}
+
+.chat-log {
+  flex: 1;
+  overflow-y: auto;
+  padding: var(--space-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.chat-empty { display: flex; flex-direction: column; gap: var(--space-2); }
+.chat-greeting { margin: 0; font-weight: var(--weight-medium); }
+.chat-hint { margin: 0; font-size: var(--text-sm); color: var(--c-text-muted); }
+
+.chat-chips {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+
+.chat-chip {
+  text-align: left;
+  border: 1px solid var(--c-border);
+  background: var(--c-surface);
+  border-radius: var(--radius-md);
+  padding: var(--space-2) var(--space-3);
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+
+.chat-chip:hover { background: var(--c-surface-sunken); }
+
+.chat-turn {
+  max-width: 85%;
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+}
+
+.chat-turn-teacher {
+  align-self: flex-end;
+  background: var(--c-primary-soft);
+}
+
+.chat-turn-assistant {
+  align-self: flex-start;
+  background: var(--c-surface-sunken);
+}
+
+/* The model answers in prose with real line breaks; honour them. */
+.chat-text { margin: 0; white-space: pre-wrap; }
+
+.chat-meta {
+  margin: var(--space-1) 0 0;
+  font-size: var(--text-xs);
+  color: var(--c-text-muted);
+}
+
+.chat-thinking { color: var(--c-text-muted); font-size: var(--text-sm); margin: 0; }
+
+.chat-input {
+  display: flex;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border-top: 1px solid var(--c-border);
+}
+
+.chat-input input {
+  flex: 1;
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius-pill);
+  padding: var(--space-2) var(--space-3);
+  background: var(--c-surface);
+  color: inherit;
+  /* 16px minimum, or iOS Safari zooms the whole page on focus. */
+  font-size: 16px;
+}
+
+.chat-input button {
+  border: 0;
+  border-radius: var(--radius-pill);
+  width: 40px;
+  background: var(--c-primary);
+  color: var(--c-primary-contrast);
+  cursor: pointer;
+}
+
+.chat-input button:disabled { opacity: 0.5; cursor: not-allowed; }
+
+@media print { .chat-bubble, .chat-panel { display: none; } }
