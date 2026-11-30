@@ -9,10 +9,11 @@
 
 import { ApiError } from '../../shared/errors.js';
 import {
-  CreateSlotSchema,
-  CreateExceptionSchema,
   CreateCalendarDaySchema,
+  CreateExceptionSchema,
+  CreateSlotSchema,
   DateRangeQuerySchema,
+  UpdateSlotSchema,
 } from '../../shared/api.js';
 import { json, noContent, readJson, parseQuery, requireUuid, Router } from '../http.js';
 import { userClient } from '../supabase.js';
@@ -351,6 +352,42 @@ export function registerScheduleRoutes(router: Router<AuthedContext>): void {
       { select: SLOT_FIELDS },
     );
     return json({ slot: row }, 201);
+  });
+
+  router.patch('/api/slots/:id', async (ctx, params) => {
+    const id = requireUuid(params, 'id');
+    const input = await readJson(ctx.request, UpdateSlotSchema);
+    const db = userClient(ctx.principal, ctx.env);
+
+    /*
+     * Only the supplied fields are written, so two teachers editing different
+     * columns of the same period do not overwrite each other.
+     *
+     * `workspace_id` and `owner_id` are absent by construction -- they are not
+     * in the schema at all, so there is no branch here that could copy them
+     * from the body (AGENTS.md rule 2).
+     */
+    const patch: Record<string, unknown> = {};
+    if (input.weekday !== undefined) patch.weekday = input.weekday;
+    if (input.startTime !== undefined) patch.start_time = input.startTime;
+    if (input.endTime !== undefined) patch.end_time = input.endTime;
+    if (input.classId !== undefined) patch.class_id = input.classId;
+    if (input.subjectId !== undefined) patch.subject_id = input.subjectId;
+    if (input.periodLabel !== undefined) patch.period_label = input.periodLabel;
+    if (input.room !== undefined) patch.room = input.room;
+    if (input.activeFrom !== undefined) patch.active_from = input.activeFrom;
+    if (input.activeUntil !== undefined) patch.active_until = input.activeUntil;
+    if (Object.keys(patch).length === 0) throw new ApiError('invalid_request');
+
+    const [row] = await db.update<SlotRow>('schedule_slots', patch, {
+      filters: [
+        ['id', 'eq', id],
+        ['workspace_id', 'eq', ctx.principal.membership.workspaceId],
+      ],
+      select: SLOT_FIELDS,
+    });
+    if (!row) throw new ApiError('not_found');
+    return json({ slot: row });
   });
 
   router.delete('/api/slots/:id', async (ctx, params) => {

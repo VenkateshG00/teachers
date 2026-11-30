@@ -17,7 +17,12 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { ListQuerySchema, UpdateSchoolSettingsSchema } from '../../shared/api.js';
+import {
+  CreateExceptionSchema,
+  ListQuerySchema,
+  UpdateSchoolSettingsSchema,
+  UpdateSlotSchema,
+} from '../../shared/api.js';
 
 const UUID = '11b0c7db-828a-4410-9d61-b2a0e46e9c64';
 
@@ -128,5 +133,88 @@ describe('UpdateSchoolSettingsSchema', () => {
     expect(UpdateSchoolSettingsSchema.safeParse({ aiPerWorkspacePerDay: 2001 }).success).toBe(false);
     expect(UpdateSchoolSettingsSchema.safeParse({ aiPerTeacherPerDay: -1 }).success).toBe(false);
     expect(UpdateSchoolSettingsSchema.safeParse({ aiPerTeacherPerDay: 0 }).success).toBe(true);
+  });
+});
+
+describe('UpdateSlotSchema', () => {
+  it('accepts a single field, so one edit does not resend the whole row', () => {
+    // Resending everything would let a stale form overwrite a change made on
+    // another device with values it merely displayed.
+    const result = UpdateSlotSchema.safeParse({ room: 'Lab 2' });
+    expect(result.success).toBe(true);
+  });
+
+  it('allows clearing the room', () => {
+    expect(UpdateSlotSchema.safeParse({ room: null }).success).toBe(true);
+  });
+
+  it('refuses a period that would end before it starts', () => {
+    expect(UpdateSlotSchema.safeParse({ startTime: '10:00', endTime: '09:00' }).success).toBe(false);
+    expect(UpdateSlotSchema.safeParse({ startTime: '09:00', endTime: '10:00' }).success).toBe(true);
+  });
+
+  it('accepts a one-sided time edit, which only the database can fully check', () => {
+    // With one side absent the comparison is unknowable here. The CHECK
+    // constraint in 0003_schedule.sql is the backstop, which is why it exists.
+    expect(UpdateSlotSchema.safeParse({ startTime: '10:00' }).success).toBe(true);
+  });
+
+  it('never accepts an ownership-bearing field', () => {
+    for (const field of ['workspaceId', 'workspace_id', 'ownerId', 'owner_id', 'id']) {
+      expect(UpdateSlotSchema.safeParse({ [field]: UUID }).success).toBe(false);
+    }
+  });
+
+  it('rejects a weekday that is not a weekday', () => {
+    expect(UpdateSlotSchema.safeParse({ weekday: 'funday' }).success).toBe(false);
+  });
+});
+
+describe('CreateExceptionSchema', () => {
+  it('requires a destination for a moved period', () => {
+    // A "moved" exception with no date would remove the period from the week
+    // and put it nowhere -- the period would simply disappear.
+    expect(
+      CreateExceptionSchema.safeParse({ slotId: UUID, originalDate: '2026-12-01', kind: 'moved' })
+        .success,
+    ).toBe(false);
+    expect(
+      CreateExceptionSchema.safeParse({
+        slotId: UUID,
+        originalDate: '2026-12-01',
+        kind: 'moved',
+        movedToDate: '2026-12-03',
+      }).success,
+    ).toBe(true);
+  });
+
+  it('accepts a cancellation with no destination', () => {
+    expect(
+      CreateExceptionSchema.safeParse({
+        slotId: UUID,
+        originalDate: '2026-12-01',
+        kind: 'cancelled',
+      }).success,
+    ).toBe(true);
+  });
+
+  it('requires a replacement subject for a replaced period', () => {
+    expect(
+      CreateExceptionSchema.safeParse({
+        slotId: UUID,
+        originalDate: '2026-12-01',
+        kind: 'replaced',
+      }).success,
+    ).toBe(false);
+  });
+
+  it('rejects an unknown exception kind', () => {
+    expect(
+      CreateExceptionSchema.safeParse({
+        slotId: UUID,
+        originalDate: '2026-12-01',
+        kind: 'postponed',
+      }).success,
+    ).toBe(false);
   });
 });

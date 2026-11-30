@@ -14,6 +14,38 @@ if it were finished; [docs/STATUS.md](docs/STATUS.md) holds the full picture.
 
 ## [Unreleased]
 
+### Added — the Planner can edit a timetable
+
+Until now the Planner was read-only: the schema, the API and the day-resolution
+logic all existed, but a teacher's only way to change their week was to
+re-import a spreadsheet. The brief's "recurring periods, holidays,
+cancellations, moved periods" were unreachable.
+
+- **Add a period** — weekday, class, subject, times, name, room.
+- **Change this period**, split into the two things it can mean, because
+  conflating them is how a teacher cancels a whole term by accident:
+  - *Just this day* — cancel this occurrence, or move it to another date and
+    optionally another time.
+  - *Every week* — change the recurring period's time or room, or delete it
+    from every week behind an explicit confirmation that says what is lost.
+- **Mark a holiday** on any day (holiday, non-teaching day or event).
+- **Cancelled periods are shown struck through** rather than vanishing. A blank
+  space where a period used to be reads as a bug; "cancelled" reads as a
+  decision. The server already carried them in `day.cancelled`.
+- **`PATCH /api/slots/:id`** is new; only POST and DELETE existed. Editing in
+  place rather than delete-and-recreate matters because `schedule_exceptions`
+  references the slot id, so recreating it would silently discard every
+  cancellation and move already recorded against that period. Only the fields
+  the teacher changed are sent, so a stale form cannot overwrite an edit made on
+  another device with values it merely displayed.
+
+Verified against the live database, not only in tests: create, partial edit
+(room changed while start time and label were preserved), cancel one date
+(period leaves `periods` and appears in `cancelled`), move to another date and
+time (leaves the 10th, appears on the 12th at 15:00 marked `moved`), and delete
+from every week. Both guards hold live — an inverted time range is refused, and
+`ownerId` in the body is rejected as an unrecognised key.
+
 ### Fixed — classroom-visible defects
 
 - **Class Mode no longer projects an unrelated quiz's answer key.** The offline

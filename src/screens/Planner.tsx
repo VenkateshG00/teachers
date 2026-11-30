@@ -12,10 +12,12 @@ import { api, downloadBlob } from '../lib/api.js';
 import { useAppState } from '../lib/app-state.js';
 import { useNavigate, useRoute } from '../lib/router.js';
 import {
-  Badge, Button, Callout, Card, Dialog, EmptyState, SkeletonLines,
+  Badge, Button, Callout, Card, Dialog, EmptyState, SelectField, SkeletonLines, TextField,
 } from '../components/ui.js';
 import { addDays, startOfWeek, todayInZone, formatTimeLabel, formatDateLabel, weekDates } from '../../shared/time.js';
-import type { TeachingDay } from '../../shared/day.js';
+import { WEEKDAYS, WEEKDAY_LABELS } from '../../shared/constants.js';
+import { CALENDAR_DAY_KINDS } from '../../shared/day.js';
+import type { ResolvedPeriod, TeachingDay } from '../../shared/day.js';
 
 interface PreviewRow {
   row: number;
@@ -44,6 +46,16 @@ export function PlannerScreen(): ReactNode {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
+  /* ---------------------------------------------------- editing the timetable */
+  const [classes, setClasses] = useState<{ id: string; label: string }[]>([]);
+  const [subjectList, setSubjectList] = useState<{ id: string; name: string }[]>([]);
+  /** The period a teacher has opened the actions dialog for. */
+  const [acting, setActing] = useState<ResolvedPeriod | null>(null);
+  const [addOpen, setAddOpen] = useState(false);
+  const [holidayFor, setHolidayFor] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
+
   const [importOpen, setImportOpen] = useState(false);
   const [preview, setPreview] = useState<PreviewResponse | null>(null);
   const [importing, setImporting] = useState(false);
@@ -57,12 +69,24 @@ export function PlannerScreen(): ReactNode {
     setLoading(true);
     setError(null);
     try {
-      const [schedule, subjectList] = await Promise.all([
+      const [schedule, subjectResponse, classResponse] = await Promise.all([
         api.get<{ days: TeachingDay[] }>(`/api/schedule?from=${from}&to=${to}`),
         api.get<{ subjects: { id: string; name: string }[] }>('/api/subjects'),
+        // Needed to add a period at all: a slot requires both a class and a
+        // subject, and neither can be typed as free text.
+        api.get<{ classes: { id: string; grade_label: string; section: string }[] }>(
+          '/api/classes',
+        ),
       ]);
       setDays(schedule.days);
-      setSubjects(Object.fromEntries(subjectList.subjects.map((s) => [s.id, s.name])));
+      setSubjects(Object.fromEntries(subjectResponse.subjects.map((s) => [s.id, s.name])));
+      setSubjectList(subjectResponse.subjects);
+      setClasses(
+        classResponse.classes.map((c) => ({
+          id: c.id,
+          label: c.section ? `${c.grade_label} ${c.section}` : c.grade_label,
+        })),
+      );
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'Could not load the week.');
     } finally {
@@ -73,6 +97,29 @@ export function PlannerScreen(): ReactNode {
   useEffect(() => {
     void load();
   }, [load]);
+
+  /**
+   * One wrapper for every edit, so each one reloads the week and reports its own
+   * failure. Reloading rather than patching local state is deliberate: an
+   * exception can move a period onto a different DAY, and the server owns the
+   * rule that resolves recurrence, holidays and overrides into the week a
+   * teacher sees (`shared/day.ts`). Re-deriving that in the client is how the
+   * two drift apart.
+   */
+  const edit = async (work: () => Promise<unknown>): Promise<boolean> => {
+    setBusy(true);
+    setActionError(null);
+    try {
+      await work();
+      await load();
+      return true;
+    } catch (caught) {
+      setActionError(caught instanceof Error ? caught.message : 'Could not save that change.');
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const uploadFile = async (file: File): Promise<void> => {
     setImporting(true);
@@ -135,6 +182,9 @@ export function PlannerScreen(): ReactNode {
       </div>
 
       <div className="row-wrap no-print">
+        <Button size="sm" variant="primary" onClick={() => setAddOpen(true)}>
+          Add a period
+        </Button>
         <Button size="sm" onClick={() => setImportOpen(true)}>
           Import a timetable
         </Button>
@@ -164,9 +214,10 @@ export function PlannerScreen(): ReactNode {
           body="Import your timetable from a spreadsheet, or add periods one at a time. Once your week is here, Today will show your next period and the lessons to prepare."
           action={
             <div className="row-wrap">
-              <Button variant="primary" onClick={() => setImportOpen(true)}>
-                Import a timetable
+              <Button variant="primary" onClick={() => setAddOpen(true)}>
+                Add a period
               </Button>
+              <Button onClick={() => setImportOpen(true)}>Import a timetable</Button>
             </div>
           }
         />
@@ -180,16 +231,53 @@ export function PlannerScreen(): ReactNode {
 
               {day.calendarDay ? (
                 <Badge tone="neutral">{day.calendarDay.label}</Badge>
-              ) : null}
+              ) : (
+                /* Marking a holiday is a Super Admin action server-side
+                   (`POST /api/calendar` calls requireSuperAdmin), so a teacher
+                   pressing it gets a clear refusal rather than a silent
+                   no-op. */
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="no-print"
+                  onClick={() => {
+                    setActionError(null);
+                    setHolidayFor(day.date);
+                  }}
+                >
+                  Mark a holiday
+                </Button>
+              )}
 
               {day.periods.length === 0 && day.isTeachingDay ? (
                 <p className="text-sm text-muted">No periods</p>
               ) : null}
 
+              {/*
+                Cancelled periods are shown, struck through, rather than simply
+                vanishing. A blank slot where a period used to be reads as a
+                mistake; "cancelled" reads as a decision, and the server already
+                carries them in `day.cancelled` for exactly this.
+              */}
+              {day.cancelled.length > 0 ? (
+                <div className="stack-sm" style={{ marginTop: 'var(--space-2)' }}>
+                  {day.cancelled.map((period) => (
+                    <p key={period.key} className="text-sm text-muted">
+                      <s>
+                        {formatTimeLabel(period.startTime)} {subjects[period.subjectId] ?? 'Lesson'}
+                      </s>{' '}
+                      — cancelled
+                    </p>
+                  ))}
+                </div>
+              ) : null}
+
               <div className="stack-sm" style={{ marginTop: 'var(--space-2)' }}>
                 {day.periods.map((period) => (
+                  /* A button cannot contain a button, so the plan action and the
+                     edit action are siblings rather than nested. */
+                  <div key={period.key} className="stack-sm">
                   <button
-                    key={period.key}
                     type="button"
                     className="period-row"
                     style={{ gridTemplateColumns: '1fr' }}
@@ -220,12 +308,107 @@ export function PlannerScreen(): ReactNode {
                       </span>
                     ) : null}
                   </button>
+                  {/* Only a real recurring slot can be edited. An `extra`
+                      period exists solely because an exception moved it here,
+                      so it has no rule of its own to change. */}
+                  {period.slotId ? (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="no-print"
+                      onClick={() => {
+                        setActionError(null);
+                        setActing(period);
+                      }}
+                    >
+                      Change this period
+                    </Button>
+                  ) : null}
+                  </div>
                 ))}
               </div>
             </div>
           ))}
         </div>
       )}
+
+      {/* ------------------------------------------------- add a period */}
+      <AddPeriodDialog
+        open={addOpen}
+        busy={busy}
+        error={actionError}
+        classes={classes}
+        subjects={subjectList}
+        onClose={() => {
+          setAddOpen(false);
+          setActionError(null);
+        }}
+        onSubmit={async (payload) => {
+          const ok = await edit(() => api.post('/api/slots', payload));
+          if (ok) setAddOpen(false);
+        }}
+      />
+
+      {/* --------------------------------- change one period, or its rule */}
+      <PeriodActionsDialog
+        period={acting}
+        busy={busy}
+        error={actionError}
+        subjectName={acting ? (subjects[acting.subjectId] ?? 'Lesson') : ''}
+        timezone={timezone}
+        onClose={() => {
+          setActing(null);
+          setActionError(null);
+        }}
+        onCancelDate={async (period) => {
+          const ok = await edit(() =>
+            api.post('/api/exceptions', {
+              slotId: period.slotId,
+              originalDate: period.date,
+              kind: 'cancelled',
+            }),
+          );
+          if (ok) setActing(null);
+        }}
+        onMove={async (period, toDate, startTime, endTime) => {
+          const ok = await edit(() =>
+            api.post('/api/exceptions', {
+              slotId: period.slotId,
+              originalDate: period.date,
+              kind: 'moved',
+              movedToDate: toDate,
+              // Sent only when the teacher changed them, so a plain move keeps
+              // the period's usual time rather than silently rewriting it.
+              movedToStartTime: startTime || null,
+              movedToEndTime: endTime || null,
+            }),
+          );
+          if (ok) setActing(null);
+        }}
+        onEditRule={async (period, patch) => {
+          const ok = await edit(() => api.patch(`/api/slots/${period.slotId}`, patch));
+          if (ok) setActing(null);
+        }}
+        onDeleteRule={async (period) => {
+          const ok = await edit(() => api.delete(`/api/slots/${period.slotId}`));
+          if (ok) setActing(null);
+        }}
+      />
+
+      {/* ------------------------------------------------ mark a holiday */}
+      <HolidayDialog
+        date={holidayFor}
+        busy={busy}
+        error={actionError}
+        onClose={() => {
+          setHolidayFor(null);
+          setActionError(null);
+        }}
+        onSubmit={async (date, kind, label) => {
+          const ok = await edit(() => api.post('/api/calendar', { date, kind, label }));
+          if (ok) setHolidayFor(null);
+        }}
+      />
 
       <Dialog
         title="Import a timetable"
@@ -347,5 +530,327 @@ export function PlannerScreen(): ReactNode {
         )}
       </Dialog>
     </div>
+  );
+}
+
+/* ========================================================================== */
+/* Dialogs                                                                     */
+/*                                                                             */
+/* Split out of PlannerScreen because each owns its own draft state. Keeping    */
+/* that state inside the parent meant a half-typed period survived closing and  */
+/* reopening the dialog; mounting on `open` discards it, which is what a        */
+/* teacher expects from Cancel.                                                 */
+/* ========================================================================== */
+
+interface NewSlot {
+  weekday: string;
+  startTime: string;
+  endTime: string;
+  classId: string;
+  subjectId: string;
+  periodLabel: string;
+  room: string | null;
+}
+
+function AddPeriodDialog({
+  open,
+  busy,
+  error,
+  classes,
+  subjects,
+  onClose,
+  onSubmit,
+}: {
+  readonly open: boolean;
+  readonly busy: boolean;
+  readonly error: string | null;
+  readonly classes: readonly { id: string; label: string }[];
+  readonly subjects: readonly { id: string; name: string }[];
+  readonly onClose: () => void;
+  readonly onSubmit: (payload: NewSlot) => void | Promise<void>;
+}): ReactNode {
+  const [weekday, setWeekday] = useState<string>(WEEKDAYS[0]);
+  const [startTime, setStartTime] = useState('09:30');
+  const [endTime, setEndTime] = useState('10:10');
+  const [classId, setClassId] = useState('');
+  const [subjectId, setSubjectId] = useState('');
+  const [periodLabel, setPeriodLabel] = useState('');
+  const [room, setRoom] = useState('');
+
+  // Both are required by the schema, and neither can be invented from a text
+  // field, so say so instead of showing a form that cannot be submitted.
+  const missingCatalog = classes.length === 0 || subjects.length === 0;
+  const ready = Boolean(classId) && Boolean(subjectId) && startTime < endTime;
+
+  return (
+    <Dialog title="Add a period" open={open} onClose={onClose}>
+      {error ? <Callout tone="danger">{error}</Callout> : null}
+
+      {missingCatalog ? (
+        <Callout tone="warning">
+          A period needs a class and a subject. Add those in Administration first.
+        </Callout>
+      ) : null}
+
+      <SelectField
+        label="Day of the week"
+        value={weekday}
+        options={WEEKDAYS.map((day) => ({ value: day, label: WEEKDAY_LABELS[day] }))}
+        onChange={setWeekday}
+        hint="This repeats every week. Use “Change this period” on a single day to cancel or move one occurrence."
+      />
+      <SelectField
+        label="Class"
+        value={classId}
+        placeholder="Choose a class"
+        options={classes.map((c) => ({ value: c.id, label: c.label }))}
+        onChange={setClassId}
+      />
+      <SelectField
+        label="Subject"
+        value={subjectId}
+        placeholder="Choose a subject"
+        options={subjects.map((s) => ({ value: s.id, label: s.name }))}
+        onChange={setSubjectId}
+      />
+      <div className="row-wrap">
+        <TextField label="Starts" type="time" value={startTime} onChange={setStartTime} />
+        <TextField
+          label="Ends"
+          type="time"
+          value={endTime}
+          onChange={setEndTime}
+          error={startTime < endTime ? undefined : 'Must be after the start time.'}
+        />
+      </div>
+      <TextField
+        label="Period name (optional)"
+        value={periodLabel}
+        onChange={setPeriodLabel}
+        hint="For example “Period 3”."
+      />
+      <TextField label="Room (optional)" value={room} onChange={setRoom} />
+
+      <div className="row-wrap">
+        <Button
+          variant="primary"
+          loading={busy}
+          disabled={!ready || missingCatalog}
+          onClick={() =>
+            void onSubmit({
+              weekday,
+              startTime,
+              endTime,
+              classId,
+              subjectId,
+              periodLabel,
+              room: room.trim() || null,
+            })
+          }
+        >
+          Add period
+        </Button>
+        <Button variant="ghost" onClick={onClose}>
+          Cancel
+        </Button>
+      </div>
+    </Dialog>
+  );
+}
+
+function PeriodActionsDialog({
+  period,
+  busy,
+  error,
+  subjectName,
+  timezone,
+  onClose,
+  onCancelDate,
+  onMove,
+  onEditRule,
+  onDeleteRule,
+}: {
+  readonly period: ResolvedPeriod | null;
+  readonly busy: boolean;
+  readonly error: string | null;
+  readonly subjectName: string;
+  readonly timezone: string;
+  readonly onClose: () => void;
+  readonly onCancelDate: (period: ResolvedPeriod) => void | Promise<void>;
+  readonly onMove: (
+    period: ResolvedPeriod,
+    toDate: string,
+    startTime: string,
+    endTime: string,
+  ) => void | Promise<void>;
+  readonly onEditRule: (
+    period: ResolvedPeriod,
+    patch: Record<string, unknown>,
+  ) => void | Promise<void>;
+  readonly onDeleteRule: (period: ResolvedPeriod) => void | Promise<void>;
+}): ReactNode {
+  const [moveTo, setMoveTo] = useState('');
+  const [moveStart, setMoveStart] = useState('');
+  const [moveEnd, setMoveEnd] = useState('');
+  const [ruleStart, setRuleStart] = useState('');
+  const [ruleEnd, setRuleEnd] = useState('');
+  const [ruleRoom, setRuleRoom] = useState('');
+  const [confirmDelete, setConfirmDelete] = useState(false);
+
+  if (!period) return null;
+
+  return (
+    <Dialog
+      title={`${subjectName} · ${formatTimeLabel(period.startTime)}`}
+      open
+      onClose={onClose}
+    >
+      {error ? <Callout tone="danger">{error}</Callout> : null}
+
+      <Callout tone="info">
+        This period repeats every week. Changes under “Just this day” affect only{' '}
+        {formatDateLabel(period.date, timezone)}; changes under “Every week” affect the
+        recurring period.
+      </Callout>
+
+      <Card title="Just this day">
+        <Button
+          loading={busy}
+          onClick={() => void onCancelDate(period)}
+        >
+          Cancel this period on {formatDateLabel(period.date, timezone)}
+        </Button>
+
+        <div className="row-wrap" style={{ marginTop: 'var(--space-3)' }}>
+          <TextField label="Move to date" type="date" value={moveTo} onChange={setMoveTo} />
+          <TextField label="New start (optional)" type="time" value={moveStart} onChange={setMoveStart} />
+          <TextField label="New end (optional)" type="time" value={moveEnd} onChange={setMoveEnd} />
+        </div>
+        <Button
+          loading={busy}
+          disabled={!moveTo}
+          onClick={() => void onMove(period, moveTo, moveStart, moveEnd)}
+        >
+          Move this occurrence
+        </Button>
+      </Card>
+
+      <Card title="Every week">
+        <div className="row-wrap">
+          <TextField
+            label="Starts"
+            type="time"
+            value={ruleStart || period.startTime}
+            onChange={setRuleStart}
+          />
+          <TextField
+            label="Ends"
+            type="time"
+            value={ruleEnd || period.endTime}
+            onChange={setRuleEnd}
+          />
+        </div>
+        <TextField
+          label="Room"
+          value={ruleRoom || period.room || ''}
+          onChange={setRuleRoom}
+        />
+        <Button
+          loading={busy}
+          onClick={() => {
+            /* Only changed fields are sent. Posting the whole row back would
+               let this form overwrite an edit made elsewhere with values it
+               merely displayed. */
+            const patch: Record<string, unknown> = {};
+            if (ruleStart && ruleStart !== period.startTime) patch.startTime = ruleStart;
+            if (ruleEnd && ruleEnd !== period.endTime) patch.endTime = ruleEnd;
+            if (ruleRoom !== '' && ruleRoom !== (period.room ?? '')) patch.room = ruleRoom;
+            if (Object.keys(patch).length === 0) {
+              onClose();
+              return;
+            }
+            void onEditRule(period, patch);
+          }}
+        >
+          Save the weekly period
+        </Button>
+
+        <hr />
+        {confirmDelete ? (
+          <>
+            <Callout tone="danger">
+              This removes the period from every week, including dates already past. Lessons you
+              have written are not deleted, but they will no longer be attached to a period.
+            </Callout>
+            <div className="row-wrap">
+              <Button variant="danger" loading={busy} onClick={() => void onDeleteRule(period)}>
+                Yes, delete it
+              </Button>
+              <Button variant="ghost" onClick={() => setConfirmDelete(false)}>
+                Keep it
+              </Button>
+            </div>
+          </>
+        ) : (
+          <Button variant="ghost" onClick={() => setConfirmDelete(true)}>
+            Delete this period from every week
+          </Button>
+        )}
+      </Card>
+    </Dialog>
+  );
+}
+
+function HolidayDialog({
+  date,
+  busy,
+  error,
+  onClose,
+  onSubmit,
+}: {
+  readonly date: string | null;
+  readonly busy: boolean;
+  readonly error: string | null;
+  readonly onClose: () => void;
+  readonly onSubmit: (date: string, kind: string, label: string) => void | Promise<void>;
+}): ReactNode {
+  const [kind, setKind] = useState<string>(CALENDAR_DAY_KINDS[0]);
+  const [label, setLabel] = useState('');
+
+  if (!date) return null;
+
+  return (
+    <Dialog title={`Mark ${date}`} open onClose={onClose}>
+      {error ? <Callout tone="danger">{error}</Callout> : null}
+      <Callout tone="info">
+        A holiday or non-teaching day removes that day&apos;s periods from the week and from
+        Today. An event leaves the timetable as it is.
+      </Callout>
+      <SelectField
+        label="Kind of day"
+        value={kind}
+        options={CALENDAR_DAY_KINDS.map((k) => ({ value: k, label: k.replace(/_/g, ' ') }))}
+        onChange={setKind}
+      />
+      <TextField
+        label="What to call it"
+        value={label}
+        onChange={setLabel}
+        hint="Shown on the day, for example “Sankranti” or “Sports day”."
+      />
+      <div className="row-wrap">
+        <Button
+          variant="primary"
+          loading={busy}
+          disabled={!label.trim()}
+          onClick={() => void onSubmit(date, kind, label.trim())}
+        >
+          Save
+        </Button>
+        <Button variant="ghost" onClick={onClose}>
+          Cancel
+        </Button>
+      </div>
+    </Dialog>
   );
 }

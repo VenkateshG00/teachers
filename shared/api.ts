@@ -124,6 +124,37 @@ export const CreateSlotSchema = z
     path: ['endTime'],
   });
 
+/**
+ * Edit a recurring period in place.
+ *
+ * Every field optional, because the planner edits one thing at a time -- a
+ * room, a time -- and sending the whole row back would make a stale form
+ * overwrite a change made on another device.
+ *
+ * Editing rather than delete-and-recreate matters: a slot's id is referenced by
+ * `schedule_exceptions`, so recreating it would silently discard every
+ * cancellation and move already recorded against that period.
+ */
+export const UpdateSlotSchema = z
+  .object({
+    weekday: z.enum(WEEKDAYS).optional(),
+    startTime: localTime.optional(),
+    endTime: localTime.optional(),
+    classId: uuid.optional(),
+    subjectId: uuid.optional(),
+    periodLabel: z.string().trim().max(40).optional(),
+    room: z.string().trim().max(40).nullable().optional(),
+    activeFrom: isoDate.nullable().optional(),
+    activeUntil: isoDate.nullable().optional(),
+  })
+  .strict()
+  .refine((v) => v.startTime === undefined || v.endTime === undefined || v.startTime < v.endTime, {
+    // Only checkable when both are supplied. A one-sided edit that would invert
+    // the period is caught by the database CHECK, which is why that exists too.
+    message: 'the period must not end before it starts',
+    path: ['endTime'],
+  });
+
 export const CreateExceptionSchema = z
   .object({
     slotId: uuid,
