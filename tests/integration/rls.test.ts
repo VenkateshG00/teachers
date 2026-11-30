@@ -820,6 +820,73 @@ describe('the administrator role', () => {
     expect(await countAs(USERS.officeAdmin, 'quiz_results')).toBe(0);
   });
 
+  it('SEES THE ROSTER — without which suspension is unreachable', async () => {
+    /*
+     * The bug 0017 fixed. 0014 widened the routes to `requireAdmin` but left
+     * `memberships_select_admin` on `app_is_super_admin`, so an administrator
+     * passed every authorisation check and then read ONE row -- their own, via
+     * memberships_select_self. They could never obtain the membership id that
+     * PATCH /api/admin/teachers/:id/status needs, so the role's headline power
+     * was unreachable through the interface. No error; the screen was blank.
+     *
+     * A widened route over an unwidened policy fails by returning NOTHING,
+     * which is the hardest failure to notice.
+     */
+    const rows = await db.asUser<{ id: string }>(
+      USERS.officeAdmin,
+      'select id from memberships',
+    );
+    expect(rows.length).toBeGreaterThan(1);
+  });
+
+  it('reads the audit log and the AI usage it is told it can read', async () => {
+    // Migration 0014's comment promised both. Before 0017 an administrator read
+    // zero rows from each.
+    await expect(
+      db.asUser(USERS.officeAdmin, 'select count(*) from audit_events'),
+    ).resolves.toBeDefined();
+    await expect(
+      db.asUser(USERS.officeAdmin, 'select count(*) from ai_usage'),
+    ).resolves.toBeDefined();
+  });
+
+  it('may set term dates and holidays, which its routes already allow', async () => {
+    // POST /api/terms and POST /api/calendar were switched to requireAdmin,
+    // so before 0017 an administrator passed the route and then hit
+    // "new row violates row-level security policy".
+    await expect(
+      db.asUser(
+        USERS.officeAdmin,
+        `insert into terms (workspace_id, name, start_date, end_date)
+         values ($1, 'Admin-created term', '2027-01-05', '2027-03-20')`,
+        [ws.id],
+      ),
+    ).resolves.toBeDefined();
+  });
+
+  it('may NOT suspend the owner, even by direct SQL', async () => {
+    /*
+     * 0015 kept a trigger as defence in depth but only guarded `role`. The
+     * grant on memberships is permanent, so the day an UPDATE policy returns --
+     * which is exactly what 0014 did, for a real reason -- an administrator
+     * could suspend the owner with one direct call and only the route stood in
+     * the way. 0017 guards `status` for non-teacher rows too.
+     */
+    await db
+      .asUser(
+        USERS.officeAdmin,
+        `update memberships set status = 'suspended' where user_id = $1`,
+        [USERS.admin],
+      )
+      .catch(() => undefined);
+
+    const rows = await db.asService<{ status: string }>(
+      `select status from memberships where user_id = $1`,
+      [USERS.admin],
+    );
+    expect(rows[0]!.status).toBe('active');
+  });
+
   it('sees the shared catalogue, like any member', async () => {
     // The role restricts; it does not take away what every teacher has.
     expect(await countAs(USERS.officeAdmin, 'subjects')).toBeGreaterThan(0);

@@ -35,6 +35,65 @@ nine times — settings, memberships, the shared catalogue — and **zero** time
 lessons, quizzes or results. Adding a role must not quietly widen the strongest
 guarantee the product makes.
 
+### Fixed — the administrator role did not actually work
+
+Found by an adversarial audit of `0014` **after** it was deployed. The routes
+were widened to `requireAdmin`; the POLICIES behind them were not. The routes
+read through the caller's own client, so an administrator passed every
+authorisation check and then read **zero rows**. No error, no clue: the
+administration area opened and was blank.
+
+The roster was the worst of it. `memberships_select_admin` still required the
+owner, so `memberships_select_self` was the only policy that matched and an
+administrator saw exactly one row — their own. They could therefore never obtain
+the membership `id` that suspension needs, so the role's headline power was
+unreachable even though every check behind it would have passed.
+
+Migration `0017` widens the three reads an administrator was promised
+(`memberships`, `audit_events`, `ai_usage` — metadata only, no teacher content)
+and the two writes their routes already allowed (`terms`, `calendar_days`).
+
+**The lesson, since this was the third appearance of the same shape in one day:**
+changing who may call a route is half a change. The policy decides what the call
+returns, and a widened route over an unwidened policy fails by returning
+*nothing* — the hardest failure to notice.
+
+Also in `0017`:
+
+- **The membership trigger guarded `role` but not `status`.** `0015` kept it as
+  defence in depth for the day an UPDATE policy returns — which is exactly what
+  `0014` did, for a real reason — but suspending the owner was left entirely to
+  the route. Now guarded in the database for any non-teacher row.
+- **`subjects_write_admin` was dropped.** It granted INSERT on the shared
+  catalogue but not UPDATE or DELETE, so an administrator could create a subject
+  only the owner could ever fix; and the route still refuses shared subjects to
+  non-owners, so the only way to reach the policy was a direct PostgREST call
+  that also skipped the audit write. A write path that exists only outside the
+  API and leaves no audit trail is worse than no write path.
+
+### Fixed — accountability and two more stale role checks
+
+- **The audit log did not record which role an invitation granted**, so
+  appointing an administrator was indistinguishable from inviting a teacher in
+  the owner's own log. Now recorded.
+- **An administrator could revoke the owner's pending administrator
+  invitation** — appointment-adjacent, and the one place the owner-protection
+  symmetry had not been applied.
+- **`src/screens/Settings.tsx` still told an administrator they were a
+  "Teacher"**, and `MembershipRow.role` was typed as a two-value union over a
+  three-value column, which typechecked only while every comparison happened to
+  use `!==`.
+
+### Added — tests for the guards that had none
+
+The three `if`s carrying the entire API-layer separation had no coverage, and
+two of them have no database backstop at all: inviting an administrator and
+changing a non-teacher's status both go through the service-role client, where
+RLS cannot help. 14 unit tests now cover `requireAdmin`, `requireSuperAdmin`,
+`canAdminister` and the role catalogue — including that `canAdminister` and
+`requireAdmin` agree for **every** role, so the interface and the server cannot
+drift apart in either direction.
+
 ### Security — two escalation holes closed before deploying
 
 Both were introduced by `0014` and found by auditing it, and they share a shape

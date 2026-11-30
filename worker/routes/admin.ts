@@ -25,12 +25,19 @@ import { availableAiProviders } from '../env.js';
 import { requireAdmin, requireSuperAdmin } from '../auth.js';
 import { audit } from '../audit.js';
 import type { AuthedContext } from '../context.js';
+import type { Role } from '../../shared/constants.js';
 
 interface MembershipRow {
   id: string;
   user_id: string | null;
   invited_email: string | null;
-  role: 'super_admin' | 'teacher';
+  /*
+   * The full Role union, not `'super_admin' | 'teacher'`. A two-value type over
+   * a three-value column typechecks only while every comparison happens to use
+   * `!==`, and it invites the next `=== 'super_admin' ? ... : 'teacher'` --
+   * which is exactly how an administrator came to be labelled "Teacher".
+   */
+  role: Role;
   status: 'invited' | 'active' | 'suspended';
   invited_at: string;
   activated_at: string | null;
@@ -137,7 +144,7 @@ export function registerAdminRoutes(router: Router<AuthedContext>): void {
       outcome: 'ok',
       // The email address itself is NOT recorded in metadata; the membership row
       // holds it and the audit entry points at that row (security check 35).
-      metadata: { status: emailSent ? 'email_sent' : 'email_unavailable' },
+      metadata: { role: input.role, status: emailSent ? 'email_sent' : 'email_unavailable' },
     });
 
     if (!emailSent) ctx.log.warn({ code: 'invite.email_unavailable', note: emailProblem ?? '' });
@@ -164,7 +171,7 @@ export function registerAdminRoutes(router: Router<AuthedContext>): void {
     // Only an UNCLAIMED invitation can be revoked this way; an active teacher is
     // suspended instead, which is a different, reversible action.
     const rows = await db.select<MembershipRow>('memberships', {
-      select: 'id,status,user_id',
+      select: 'id,role,status,user_id',
       filters: [
         ['id', 'eq', id],
         ['workspace_id', 'eq', ctx.principal.membership.workspaceId],
@@ -173,6 +180,13 @@ export function registerAdminRoutes(router: Router<AuthedContext>): void {
     });
     const row = rows[0];
     if (!row) throw new ApiError('not_found');
+    /*
+     * Revoking a pending ADMINISTRATOR invitation is appointment-adjacent: it
+     * undoes something only the owner could issue. An administrator may revoke
+     * a teacher's invitation, which is ordinary administration.
+     */
+    if (row.role !== 'teacher') requireSuperAdmin(ctx.principal);
+
     if (row.status !== 'invited') {
       throw new ApiError('conflict', { detail: 'only an outstanding invite can be revoked' });
     }

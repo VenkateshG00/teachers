@@ -5,7 +5,7 @@ import type { ReactNode } from 'react';
 import { api } from '../lib/api.js';
 import { useAppState, useMe } from '../lib/app-state.js';
 import { Button, Callout, Card, SelectField, TextField } from '../components/ui.js';
-import { LANGUAGES, LANGUAGE_LABELS } from '../../shared/constants.js';
+import { ROLE_LABELS, LANGUAGES, LANGUAGE_LABELS } from '../../shared/constants.js';
 import type { Language } from '../../shared/constants.js';
 import { getPublicConfig } from '../lib/auth.js';
 
@@ -132,7 +132,7 @@ export function SettingsScreen(): ReactNode {
           options={LANGUAGES.map((l) => ({ value: l, label: LANGUAGE_LABELS[l] }))}
         />
         <p className="text-sm text-muted">
-          Signed in as {me.user.email ?? 'this account'} · {me.membership.role === 'super_admin' ? 'Super Admin' : 'Teacher'}
+          Signed in as {me.user.email ?? 'this account'} · {ROLE_LABELS[me.membership.role] ?? me.membership.role}
         </p>
         <Button variant="primary" loading={busy} onClick={() => void save()}>
           Save
