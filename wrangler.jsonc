@@ -36,8 +36,8 @@
   "vars": {
     "APP_NAME": "LessonWell",
     "SCHOOL_TIMEZONE": "Asia/Kolkata",
-    "AI_PROVIDER": "gemini",
-    "AI_MODEL": "gemini-2.5-flash",
+    "AI_PROVIDER": "groq",
+    "AI_MODEL": "openai/gpt-oss-120b",
     "AI_ENABLED": "true",
     "ENVIRONMENT": "production"
   },

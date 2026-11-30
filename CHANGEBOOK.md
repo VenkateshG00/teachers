@@ -14,6 +14,58 @@ if it were finished; [docs/STATUS.md](docs/STATUS.md) holds the full picture.
 
 ## [Unreleased]
 
+### Added — the AI assistant is live
+
+- **GroqCloud adapter** (`worker/ai/groq.ts`), and the assistant now works end to
+  end on the deployed origin: a Class 6 bilingual lesson generated in 8.6s with
+  2,181 Telugu characters, validated by `shared/lesson.ts`, quota ledger
+  advancing, and a retry of the same idempotency key replaying instead of
+  spending a second unit.
+- **The Super Admin chooses the provider** (migration `0012`, admin settings).
+  Takes effect on the next request, with no redeploy. Keys are NOT moved into
+  the database — they stay Worker secrets, so a key cannot reach a settings
+  response, a backup or an audit row. The route refuses a provider whose key is
+  absent at save time, so the failure appears in front of the person who can fix
+  it rather than on a teacher's next button press.
+
+### Fixed
+
+- **The admin settings panel had never saved anything.** Both Save buttons sent
+  snake_case (`ai_per_teacher_per_day`) while `UpdateSchoolSettingsSchema` is
+  `.strict()` camelCase, so every save was rejected with "Unrecognized keys".
+  The mass-assignment guard was working exactly as designed and caught a real
+  client bug. The read shape and the write shape are now separate named types
+  (`Settings`, `SettingsPatch`) so they cannot be confused again.
+
+### Notes from connecting it
+
+Three things only a live call could establish, each now a test:
+
+- `gpt-oss-120b` is a **reasoning** model: it spends completion tokens thinking
+  before writing. A ceiling that is too low returns `finish_reason: "length"`
+  with **empty** content — measured directly. Checking the finish reason before
+  the empty-text check is what makes that report "cut short" instead of sending
+  a teacher after a fault that is not there.
+- The thinking arrives in a **separate `reasoning` field**. Concatenated into
+  the content it would break `JSON.parse` on perfectly good generations.
+- `reasoning_effort` is the main lever on free-tier throughput. Measured on one
+  short bilingual request: low 18 reasoning tokens, medium 600, high 1288, for
+  comparable visible output. Exposed as a setting and **not** defaulted, because
+  defaulting it would trade lesson quality for throughput unasked.
+
+The free tier's binding constraint is **tokens per minute, not requests per
+day**: the key's own headers report 1,000 requests/day but only 8,000
+tokens/minute, and one full lesson costs about 3,000 tokens.
+
+### Not Grok
+
+An earlier pass of this work built an adapter for **xAI's Grok** (`api.x.ai`),
+which is a different company from **GroqCloud** (`api.groq.com`) and has no free
+tier. That adapter was removed rather than kept: carrying an unused paid
+provider would contradict the $0 rule in AGENTS.md for no benefit. The names
+differ by one letter, so `shared/constants.ts`, `worker/ai/groq.ts` and the
+admin screen's own hint all spell the distinction out.
+
 ### Security
 
 - **An invitation can no longer be claimed by an account whose address is not

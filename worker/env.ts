@@ -10,6 +10,9 @@
  * failing at the moment of use.
  */
 
+import { AI_PROVIDERS } from '../shared/constants.js';
+import type { AiProviderName } from '../shared/constants.js';
+
 export interface Env {
   // Static assets, bound in wrangler.jsonc.
   readonly ASSETS: Fetcher;
@@ -20,6 +23,8 @@ export interface Env {
   readonly AI_PROVIDER?: string;
   readonly AI_MODEL?: string;
   readonly AI_ENABLED?: string;
+  /** Groq reasoning models only: 'low' | 'medium' | 'high'. See worker/ai/groq.ts. */
+  readonly AI_REASONING_EFFORT?: string;
   readonly ENVIRONMENT?: string;
 
   // --- secrets (wrangler secret put) ---
@@ -34,6 +39,12 @@ export interface Env {
    */
   readonly SUPABASE_JWT_SECRET?: string;
   readonly GEMINI_API_KEY?: string;
+  /**
+   * GroqCloud. Has a free tier. NOT xAI's Grok, which is a different company
+   * and has none — the names differ by one letter and the difference decides
+   * whether this project still costs nothing to run. See worker/ai/groq.ts.
+   */
+  readonly GROQ_API_KEY?: string;
   readonly VAPID_PUBLIC_KEY?: string;
   readonly VAPID_PRIVATE_KEY?: string;
   readonly VAPID_SUBJECT?: string;
@@ -54,12 +65,35 @@ export interface Config {
   readonly environment: 'development' | 'production';
   readonly isProduction: boolean;
   readonly aiProvider: string;
+  /** Groq reasoning models only; undefined means use the provider's default. */
+  readonly aiReasoningEffort?: 'low' | 'medium' | 'high';
   readonly aiModel: string;
   readonly capabilities: Capabilities;
 }
 
 function present(value: string | undefined): value is string {
   return typeof value === 'string' && value.trim().length > 0;
+}
+
+/**
+ * Which providers this deployment can actually serve: an adapter exists AND its
+ * key is present.
+ *
+ * Needed because the admin screen must not offer a choice that cannot work. The
+ * provider lives in the database and the keys live in Worker secrets, so the
+ * two can disagree — a school could pick Gemini on a deployment where only the
+ * Groq key is set. Answering "which are available" from the Worker is what
+ * keeps that from becoming a button that always fails.
+ *
+ * Returns names only. It must never return, or hint at, a key.
+ */
+export function availableAiProviders(env: Env): AiProviderName[] {
+  const available: AiProviderName[] = [];
+  for (const name of AI_PROVIDERS) {
+    const key = name === 'groq' ? env.GROQ_API_KEY : env.GEMINI_API_KEY;
+    if (present(key)) available.push(name);
+  }
+  return available;
 }
 
 export function readConfig(env: Env): Config {
@@ -71,7 +105,22 @@ export function readConfig(env: Env): Config {
   // turned it off. `AI_ENABLED=false` is the documented kill switch for the day a
   // free quota runs out and the school would rather see the manual editor.
   const aiEnabled = env.AI_ENABLED !== 'false';
-  const ai = aiEnabled && present(env.GEMINI_API_KEY);
+  /*
+   * The key must match the SELECTED provider. Checking "any key is present"
+   * would report the assistant as available while `resolveProvider` throws on
+   * every request, which is worse than reporting it off: the UI would offer a
+   * button that always fails.
+   */
+  const provider = env.AI_PROVIDER?.trim() || 'gemini';
+  const rawEffort = env.AI_REASONING_EFFORT?.trim();
+  // An unrecognised value is ignored rather than sent on, so a typo degrades to
+  // the provider default instead of a 400 on every AI request.
+  const reasoningEffort =
+    rawEffort === 'low' || rawEffort === 'medium' || rawEffort === 'high' ? rawEffort : undefined;
+
+  const providerKeyPresent =
+    provider === 'groq' ? present(env.GROQ_API_KEY) : present(env.GEMINI_API_KEY);
+  const ai = aiEnabled && providerKeyPresent;
 
   // Partial VAPID configuration is treated as unconfigured rather than as a
   // runtime error at send time.
@@ -83,8 +132,19 @@ export function readConfig(env: Env): Config {
     timezone: env.SCHOOL_TIMEZONE?.trim() || 'Asia/Kolkata',
     environment,
     isProduction: environment === 'production',
-    aiProvider: env.AI_PROVIDER?.trim() || 'gemini',
-    aiModel: env.AI_MODEL?.trim() || 'gemini-2.5-flash',
+    aiProvider: provider,
+    /*
+     * The default model must follow the provider, or selecting `groq` without
+     * also setting AI_MODEL would send Gemini's model name to Groq and fail on
+     * every call with an unhelpful 404. gpt-oss-120b is chosen because Groq
+     * documents it as a PRODUCTION model that supports json_schema structured
+     * output; the Llama models support only JSON-object mode, and the qwen one
+     * is marked preview ("should not be used in production").
+     */
+    aiModel:
+      env.AI_MODEL?.trim() ||
+      (provider === 'groq' ? 'openai/gpt-oss-120b' : 'gemini-2.5-flash'),
+    aiReasoningEffort: reasoningEffort,
     capabilities: { database, ai, push },
   };
 }
@@ -109,5 +169,24 @@ export function configProblems(env: Env): string[] {
       problems.push('SUPABASE_URL is not a valid URL');
     }
   }
+
+  /*
+   * A provider named with no key, or an unrecognised provider, is a silent
+   * failure otherwise: the assistant reports itself off and nothing says why.
+   * Surfaced here so /api/health names the missing variable.
+   */
+  const provider = env.AI_PROVIDER?.trim() || 'gemini';
+  if (provider === 'groq') {
+    if (!present(env.GROQ_API_KEY)) {
+      problems.push('AI_PROVIDER is groq but GROQ_API_KEY is not set (assistant disabled)');
+    }
+  } else if (provider === 'gemini') {
+    if (!present(env.GEMINI_API_KEY)) {
+      problems.push('AI_PROVIDER is gemini but GEMINI_API_KEY is not set (assistant disabled)');
+    }
+  } else {
+    problems.push(`AI_PROVIDER "${provider}" is not a provider this build implements`);
+  }
+
   return problems;
 }

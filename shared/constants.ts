@@ -5,6 +5,33 @@
  */
 
 /** Output languages. Independent of the subject: a Science lesson can be written in Telugu. */
+/**
+ * AI providers this build has an adapter for. Mirrors the CHECK constraint on
+ * `workspaces.ai_provider` (migration 0012) — add to both or the database will
+ * refuse a value the UI offers.
+ *
+ * Order matters: it is the order the admin screen lists them in, and the first
+ * entry is the default for a new workspace.
+ */
+export const AI_PROVIDERS = ['groq', 'gemini'] as const;
+export type AiProviderName = (typeof AI_PROVIDERS)[number];
+
+/**
+ * What to call each one in front of a person, and whether it can be free.
+ *
+ * `groq` is GroqCloud (console.groq.com), NOT xAI's Grok (api.x.ai). They are
+ * different companies, the names differ by one letter, and only one of them has
+ * a free tier — so the label is spelled out to stop a Super Admin picking the
+ * wrong thing on the strength of a headline.
+ */
+export const AI_PROVIDER_LABELS: Record<AiProviderName, string> = {
+  groq: 'Groq (GroqCloud) — free tier',
+  gemini: 'Google Gemini — free tier',
+};
+
+export const AI_REASONING_EFFORTS = ['low', 'medium', 'high'] as const;
+export type AiReasoningEffort = (typeof AI_REASONING_EFFORTS)[number];
+
 export const LANGUAGES = ['en', 'te', 'both'] as const;
 export type Language = (typeof LANGUAGES)[number];
 

@@ -21,6 +21,7 @@ import { ApiError } from '../../shared/errors.js';
 import { InviteTeacherSchema, SetMembershipStatusSchema, UpdateSchoolSettingsSchema } from '../../shared/api.js';
 import { json, readJson, requireUuid, Router } from '../http.js';
 import { serviceClient, userClient } from '../supabase.js';
+import { availableAiProviders } from '../env.js';
 import { requireSuperAdmin } from '../auth.js';
 import { audit } from '../audit.js';
 import type { AuthedContext } from '../context.js';
@@ -261,12 +262,18 @@ export function registerAdminRoutes(router: Router<AuthedContext>): void {
     const db = userClient(ctx.principal, ctx.env);
     const [row] = await db.select('workspaces', {
       select:
-        'id,name,timezone,teaching_days,default_language,ai_per_teacher_per_day,ai_per_workspace_per_day',
+        'id,name,timezone,teaching_days,default_language,ai_per_teacher_per_day,ai_per_workspace_per_day,ai_provider,ai_model,ai_reasoning_effort',
       filters: [['id', 'eq', ctx.principal.membership.workspaceId]],
       limit: 1,
     });
     if (!row) throw new ApiError('not_found');
-    return json({ settings: row });
+    /*
+     * `availableProviders` is what the deployment can actually serve, so the
+     * admin screen can grey out a choice instead of offering one that fails on
+     * first use. Names only -- never a key, and never whether a key "looks"
+     * valid, because that would turn this endpoint into an oracle.
+     */
+    return json({ settings: row, availableProviders: availableAiProviders(ctx.env) });
   });
 
   router.patch('/api/admin/settings', async (ctx) => {
@@ -296,16 +303,48 @@ export function registerAdminRoutes(router: Router<AuthedContext>): void {
     if (input.aiPerWorkspacePerDay !== undefined) {
       patch.ai_per_workspace_per_day = input.aiPerWorkspacePerDay;
     }
+    if (input.aiProvider !== undefined) {
+      /*
+       * Refused here rather than at generation time. Storing a provider whose
+       * key is absent would turn the assistant off for the whole school the
+       * next time a teacher pressed the button, with the cause sitting in a
+       * settings row nobody is looking at. Failing the save puts the message in
+       * front of the person who can fix it, while they are looking at it.
+       *
+       * `.strict()` and `z.enum(AI_PROVIDERS)` already rejected anything that
+       * is not an implemented adapter; this is the second half -- implemented
+       * AND configured.
+       */
+      if (!availableAiProviders(ctx.env).includes(input.aiProvider)) {
+        throw new ApiError('validation_failed', {
+          fields: {
+            aiProvider:
+              'No API key is configured for that provider on this deployment. ' +
+              'Set it as a Worker secret first.',
+          },
+        });
+      }
+      patch.ai_provider = input.aiProvider;
+    }
+    // null clears the pin and returns to the Worker default for the provider.
+    if (input.aiModel !== undefined) patch.ai_model = input.aiModel;
+    if (input.aiReasoningEffort !== undefined) {
+      patch.ai_reasoning_effort = input.aiReasoningEffort;
+    }
     if (Object.keys(patch).length === 0) throw new ApiError('invalid_request');
 
     const [row] = await db.update('workspaces', patch, {
       filters: [['id', 'eq', workspaceId]],
       select:
-        'id,name,timezone,teaching_days,default_language,ai_per_teacher_per_day,ai_per_workspace_per_day',
+        'id,name,timezone,teaching_days,default_language,ai_per_teacher_per_day,ai_per_workspace_per_day,ai_provider,ai_model,ai_reasoning_effort',
     });
 
     const aiChanged =
-      input.aiPerTeacherPerDay !== undefined || input.aiPerWorkspacePerDay !== undefined;
+      input.aiPerTeacherPerDay !== undefined ||
+      input.aiPerWorkspacePerDay !== undefined ||
+      input.aiProvider !== undefined ||
+      input.aiModel !== undefined ||
+      input.aiReasoningEffort !== undefined;
     await audit(ctx.env, ctx.log, {
       workspaceId,
       actorId: ctx.principal.user.userId,

@@ -200,7 +200,12 @@ export interface SelectFieldProps {
   readonly label: string;
   readonly value: string;
   readonly onChange: (value: string) => void;
-  readonly options: readonly { value: string; label: string }[];
+  /**
+   * `disabled` marks a choice that exists but cannot be selected here. Shown
+   * rather than hidden, so the reason can be read in the label instead of the
+   * option appearing to be missing.
+   */
+  readonly options: readonly { value: string; label: string; disabled?: boolean }[];
   readonly hint?: string;
   readonly error?: string;
   readonly disabled?: boolean;
@@ -233,7 +238,7 @@ export function SelectField({
       >
         {placeholder ? <option value="">{placeholder}</option> : null}
         {options.map((option) => (
-          <option key={option.value} value={option.value}>
+          <option key={option.value} value={option.value} disabled={option.disabled}>
             {option.label}
           </option>
         ))}

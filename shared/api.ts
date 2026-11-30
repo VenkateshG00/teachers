@@ -14,6 +14,8 @@
 
 import { z } from 'zod';
 import {
+  AI_PROVIDERS,
+  AI_REASONING_EFFORTS,
   ASSISTANT_MODES,
   CONTENT_STATUSES,
   LANGUAGES,
@@ -393,6 +395,21 @@ export const UpdateSchoolSettingsSchema = z
     aiPerTeacherPerDay: z.number().int().min(0).max(500).optional(),
     aiPerWorkspacePerDay: z.number().int().min(0).max(2000).optional(),
     defaultLanguage: z.enum(LANGUAGES).optional(),
+    /*
+     * Which AI to use. An allowlist, not free text: the value reaches a
+     * provider factory, and `.strict()` plus `z.enum` is what stops an
+     * unexpected string getting that far. Whether the chosen provider is
+     * actually usable (an adapter exists AND its key is present) is checked in
+     * the Worker, because that depends on the deployment rather than the request.
+     *
+     * There is deliberately no field for an API key. Keys are Worker secrets;
+     * accepting one here would put it in a request body, a database row, an
+     * audit entry and every later settings response.
+     */
+    aiProvider: z.enum(AI_PROVIDERS).optional(),
+    // null clears the pin and returns to the Worker's default for the provider.
+    aiModel: shortText(120).nullable().optional(),
+    aiReasoningEffort: z.enum(AI_REASONING_EFFORTS).nullable().optional(),
   })
   .strict();
 

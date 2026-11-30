@@ -17,8 +17,16 @@ import { api } from '../lib/api.js';
 import {
   Badge, Button, Callout, Card, Dialog, SelectField, SkeletonLines, TextField,
 } from '../components/ui.js';
-import { LANGUAGES, LANGUAGE_LABELS, WEEKDAYS, WEEKDAY_LABELS } from '../../shared/constants.js';
-import type { Language } from '../../shared/constants.js';
+import {
+  AI_PROVIDER_LABELS,
+  AI_PROVIDERS,
+  AI_REASONING_EFFORTS,
+  LANGUAGES,
+  LANGUAGE_LABELS,
+  WEEKDAYS,
+  WEEKDAY_LABELS,
+} from '../../shared/constants.js';
+import type { AiProviderName, AiReasoningEffort, Language } from '../../shared/constants.js';
 
 interface Teacher {
   id: string;
@@ -31,6 +39,7 @@ interface Teacher {
   suspended_reason: string | null;
 }
 
+/** As the server returns it: snake_case, straight from the workspaces row. */
 interface Settings {
   id: string;
   name: string;
@@ -39,6 +48,31 @@ interface Settings {
   default_language: Language;
   ai_per_teacher_per_day: number;
   ai_per_workspace_per_day: number;
+  ai_provider: AiProviderName;
+  ai_model: string | null;
+  ai_reasoning_effort: AiReasoningEffort | null;
+}
+
+/**
+ * As the server ACCEPTS it: camelCase, mirroring `UpdateSchoolSettingsSchema`.
+ *
+ * This type exists because its absence was a real bug. The panel used to send
+ * `Partial<Settings>` -- the snake_case read shape -- and the request schema is
+ * `.strict()`, so every save was rejected with "Unrecognized keys" and both
+ * Save buttons silently did nothing. The read shape and the write shape are
+ * different shapes; naming them separately is what stops them being confused
+ * again.
+ */
+interface SettingsPatch {
+  name?: string;
+  timezone?: string;
+  teachingDays?: string[];
+  defaultLanguage?: Language;
+  aiPerTeacherPerDay?: number;
+  aiPerWorkspacePerDay?: number;
+  aiProvider?: AiProviderName;
+  aiModel?: string | null;
+  aiReasoningEffort?: AiReasoningEffort | null;
 }
 
 interface AuditEvent {
@@ -296,6 +330,9 @@ function TeachersPanel(): ReactNode {
 
 function SettingsPanel(): ReactNode {
   const [settings, setSettings] = useState<Settings | null>(null);
+  // Which providers this deployment can actually serve. A provider with no key
+  // is shown but not selectable, so the reason is visible rather than guessed.
+  const [available, setAvailable] = useState<AiProviderName[]>([]);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
@@ -303,18 +340,25 @@ function SettingsPanel(): ReactNode {
 
   useEffect(() => {
     void api
-      .get<{ settings: Settings }>('/api/admin/settings')
-      .then((r) => setSettings(r.settings))
+      .get<{ settings: Settings; availableProviders?: AiProviderName[] }>('/api/admin/settings')
+      .then((r) => {
+        setSettings(r.settings);
+        setAvailable(r.availableProviders ?? []);
+      })
       .catch(() => setError('Could not load school settings.'))
       .finally(() => setLoading(false));
   }, []);
 
-  const save = async (patch: Partial<Settings>): Promise<void> => {
+  const save = async (patch: SettingsPatch): Promise<void> => {
     setBusy(true);
     setNotice(null);
     try {
-      const response = await api.patch<{ settings: Settings }>('/api/admin/settings', patch);
+      const response = await api.patch<{
+        settings: Settings;
+        availableProviders?: AiProviderName[];
+      }>('/api/admin/settings', patch);
       setSettings(response.settings);
+      if (response.availableProviders) setAvailable(response.availableProviders);
       setNotice('Saved.');
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'Could not save.');
@@ -380,12 +424,83 @@ function SettingsPanel(): ReactNode {
             void save({
               name: settings.name,
               timezone: settings.timezone,
-              default_language: settings.default_language,
-              teaching_days: settings.teaching_days,
+              defaultLanguage: settings.default_language,
+              teachingDays: settings.teaching_days,
             })
           }
         >
           Save school settings
+        </Button>
+      </Card>
+
+      <Card title="Which AI to use">
+        <Callout tone="info">
+          The assistant is drafted by whichever provider you choose here. The change takes effect
+          on the next request — there is nothing to redeploy. API keys are not set here and are
+          never shown: they are held by the server, so a key cannot reach this page or anyone
+          reading it.
+        </Callout>
+
+        <SelectField
+          label="AI provider"
+          value={settings.ai_provider}
+          options={AI_PROVIDERS.map((name) => ({
+            value: name,
+            label:
+              AI_PROVIDER_LABELS[name] +
+              (available.includes(name) ? '' : ' — no key configured on the server'),
+            disabled: !available.includes(name),
+          }))}
+          onChange={(value) =>
+            setSettings({
+              ...settings,
+              ai_provider: value as AiProviderName,
+              // A pinned model belongs to the provider it was pinned under.
+              // Carrying it across would send one provider's model name to
+              // another and fail every request with an unhelpful 404.
+              ai_model: null,
+            })
+          }
+          hint="Groq is GroqCloud (console.groq.com), which has a free tier. It is not xAI's Grok — different company, no free tier."
+        />
+
+        <TextField
+          label="Model (optional)"
+          value={settings.ai_model ?? ''}
+          onChange={(value) => setSettings({ ...settings, ai_model: value.trim() || null })}
+          hint="Leave empty to use the recommended model for the chosen provider. Set one only if you have a reason to pin it."
+        />
+
+        {settings.ai_provider === 'groq' ? (
+          <SelectField
+            label="Reasoning effort"
+            value={settings.ai_reasoning_effort ?? ''}
+            options={[
+              { value: '', label: 'Provider default' },
+              ...AI_REASONING_EFFORTS.map((effort) => ({ value: effort, label: effort })),
+            ]}
+            onChange={(value) =>
+              setSettings({
+                ...settings,
+                ai_reasoning_effort: (value || null) as AiReasoningEffort | null,
+              })
+            }
+            hint="Groq's models think before answering, and the thinking counts against the same per-minute token allowance as the answer. 'low' fits roughly twice as many requests into a minute; higher settings may produce better lessons."
+          />
+        ) : null}
+
+        <Button
+          variant="primary"
+          loading={busy}
+          onClick={() =>
+            void save({
+              aiProvider: settings.ai_provider,
+              aiModel: settings.ai_model,
+              aiReasoningEffort: settings.ai_reasoning_effort,
+            })
+          }
+        >
+          Save AI provider
         </Button>
       </Card>
 
@@ -417,8 +532,8 @@ function SettingsPanel(): ReactNode {
           loading={busy}
           onClick={() =>
             void save({
-              ai_per_teacher_per_day: settings.ai_per_teacher_per_day,
-              ai_per_workspace_per_day: settings.ai_per_workspace_per_day,
+              aiPerTeacherPerDay: settings.ai_per_teacher_per_day,
+              aiPerWorkspacePerDay: settings.ai_per_workspace_per_day,
             })
           }
         >

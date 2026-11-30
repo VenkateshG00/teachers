@@ -29,20 +29,67 @@ import type { Principal } from '../auth.js';
 import { serviceClient } from '../supabase.js';
 import { todayInZone } from '../../shared/time.js';
 import { createGeminiProvider } from './gemini.js';
+import { createGroqProvider } from './groq.js';
 import type { AiProvider, AiRequest } from './provider.js';
 
-export function resolveProvider(env: Env, config: Config): AiProvider {
+/** The adapter default when no model is pinned. Mirrors worker/env.ts. */
+function defaultModelFor(provider: string): string {
+  return provider === 'groq' ? 'openai/gpt-oss-120b' : 'gemini-2.5-flash';
+}
+
+/** What a workspace has chosen, as stored by migration 0012. */
+export interface WorkspaceAiChoice {
+  readonly provider?: string | null;
+  readonly model?: string | null;
+  readonly reasoningEffort?: 'low' | 'medium' | 'high' | null;
+}
+
+/**
+ * The provider for this request.
+ *
+ * Precedence is workspace setting first, deployment config second. The admin
+ * screen is the place a school changes this (the owner asked for it there), and
+ * a deploy-time variable is only the fallback for a workspace that has never
+ * chosen -- which is why every override is `?? config...` rather than a merge.
+ *
+ * A model is NOT inherited across a provider change: pinning `gemini-2.5-flash`
+ * and then switching to Groq must not send Gemini's model name to Groq. So a
+ * workspace model only applies when the workspace also chose the provider it
+ * was pinned under; otherwise the adapter's own default for the chosen provider
+ * is used.
+ */
+export function resolveProvider(
+  env: Env,
+  config: Config,
+  choice: WorkspaceAiChoice = {},
+): AiProvider {
   if (!config.capabilities.ai) {
     throw new ApiError('feature_not_configured', { detail: 'no ai provider configured' });
   }
-  switch (config.aiProvider) {
+
+  const provider = choice.provider?.trim() || config.aiProvider;
+  const usingWorkspaceProvider = Boolean(choice.provider?.trim());
+  const model =
+    (usingWorkspaceProvider ? choice.model?.trim() : undefined) ||
+    (usingWorkspaceProvider ? defaultModelFor(provider) : config.aiModel);
+  const effort = choice.reasoningEffort ?? config.aiReasoningEffort;
+
+  switch (provider) {
     case 'gemini':
-      return createGeminiProvider(env.GEMINI_API_KEY!, config.aiModel);
+      if (!env.GEMINI_API_KEY) {
+        throw new ApiError('feature_not_configured', { detail: 'gemini selected but no key' });
+      }
+      return createGeminiProvider(env.GEMINI_API_KEY, model);
+    case 'groq':
+      if (!env.GROQ_API_KEY) {
+        throw new ApiError('feature_not_configured', { detail: 'groq selected but no key' });
+      }
+      return createGroqProvider(env.GROQ_API_KEY, model, effort ?? undefined);
     default:
-      // A provider named in config but not implemented is a configuration error,
-      // not a silent fallback to a different (possibly paid) provider.
+      // A provider named in settings but not implemented is a configuration
+      // error, not a silent fallback to a different (possibly paid) provider.
       throw new ApiError('feature_not_configured', {
-        detail: `unknown ai provider ${config.aiProvider}`,
+        detail: `unknown ai provider ${provider}`,
       });
   }
 }
@@ -177,7 +224,42 @@ export async function runAiRequest(options: RunOptions): Promise<AiRunResult> {
   if (!requestId) throw new ApiError('internal_error', { detail: 'no request id reserved' });
 
   // --- 2. Call --------------------------------------------------------------
-  const provider = resolveProvider(env, config);
+  /*
+   * One extra read, deliberately. The provider is a workspace setting now, so a
+   * Super Admin switching it must take effect on the next request rather than
+   * at the next deploy. The cost is one indexed primary-key select against a
+   * call that already takes seconds.
+   */
+  let choice: WorkspaceAiChoice = {};
+  try {
+    const [row] = await db.select<{
+      ai_provider: string | null;
+      ai_model: string | null;
+      ai_reasoning_effort: 'low' | 'medium' | 'high' | null;
+    }>('workspaces', {
+      select: 'ai_provider,ai_model,ai_reasoning_effort',
+      filters: [['id', 'eq', principal.membership.workspaceId]],
+      limit: 1,
+    });
+    if (row) {
+      choice = {
+        provider: row.ai_provider,
+        model: row.ai_model,
+        reasoningEffort: row.ai_reasoning_effort,
+      };
+    }
+  } catch {
+    /*
+     * Falling back to the deployment default is better than failing a
+     * generation the teacher has already spent a unit of quota on.
+     *
+     * The error itself is NOT logged: `LogFields` has no free-text field on
+     * purpose, and a PostgREST error can carry row content.
+     */
+    log.warn({ code: 'ai.provider_settings_unreadable' });
+  }
+
+  const provider = resolveProvider(env, config, choice);
   const outcome = await provider.generate(options.aiRequest);
 
   const finish = async (

@@ -1,11 +1,15 @@
 /**
  * The provider interface.
  *
- * One active provider at launch (Gemini). The interface exists so a Claude, OpenAI,
- * Grok or Workers AI adapter can be added later "when a real need and an approved
- * free configuration exist" — not as speculative abstraction, but because the brief
- * names that requirement and because it keeps provider-specific JSON out of the
- * route handlers.
+ * Two adapters, both with a free tier: Gemini and Groq (GroqCloud — NOT xAI's
+ * Grok, which is a different company with no free tier). The interface earned
+ * itself: adding Groq touched this file, the factory in service.ts and the
+ * config, and no route handler at all.
+ *
+ * What the interface has to flatten: the two providers disagree about almost
+ * every field name and about where the generated text sits in the response, and
+ * they fail differently. Keeping that inside the adapters is why `AiOutcome` has
+ * five cases and not an error string.
  *
  * What a provider is allowed to be: a function from a bounded request to validated
  * JSON. It has NO tools, NO callbacks and NO access to the database or the request
