@@ -386,7 +386,12 @@ export async function runAiRequest(options: RunOptions): Promise<AiRunResult> {
   if (outcome.status === 'quota') {
     // The provider's own daily cap, which can bite before ours does.
     await finish('error', null, outcome.latencyMs);
-    throw new ApiError('ai_quota_exhausted', { detail: 'provider returned 429' });
+    /*
+     * The PROVIDER refused, not our own ledger. On Groq's free tier a 429 is
+     * usually the 8,000-tokens-per-minute organisation ceiling, which clears
+     * in a minute -- so this must not say "daily limit reached".
+     */
+    throw new ApiError('ai_busy', { detail: 'provider returned 429' });
   }
   if (outcome.status === 'error') {
     await finish('error', null, outcome.latencyMs);

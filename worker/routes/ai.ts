@@ -40,6 +40,7 @@ import {
   buildTranslatePrompt,
   buildAskPrompt,
   chatSystemPrompt,
+  fence,
 } from '../ai/prompts.js';
 import type { PromptContext } from '../ai/prompts.js';
 import {
@@ -314,6 +315,19 @@ export function registerAiRoutes(router: Router<AuthedContext>): void {
    * never stored or printed, so there is nothing for a schema to protect.
    */
   router.post('/api/ai/chat', async (ctx) => {
+    if (!ctx.config.capabilities.ai) throw new ApiError('feature_not_configured');
+    /*
+     * The `ai` bucket, 10/minute, not the default `write` bucket at 90.
+     *
+     * Omitting this was a real hole: `limitFor` in worker/index.ts returns
+     * 'write' for any non-GET path, so chat was bounded at 90 requests a
+     * minute. With `ai_per_teacher_per_day` at 25, a teacher could spend their
+     * whole day -- and 42% of the school's -- in seconds, by holding Enter. The
+     * per-day quota cannot stop a burst, because `app_ai_reserve` counts
+     * COMPLETED calls and a pending request holds no slot.
+     */
+    await enforceRateLimit(ctx.env, ctx.log, 'ai', ctx.principal.user.userId);
+
     const input = await readJson(ctx.request, AiChatSchema);
     const db = userClient(ctx.principal, ctx.env);
 
@@ -348,19 +362,30 @@ export function registerAiRoutes(router: Router<AuthedContext>): void {
         system: chatSystemPrompt(input.style),
         user: [
           `A teacher of ${subjectName}${input.grade ? `, class ${input.grade}` : ''} asks:`,
-          '',
-          // Fenced and labelled, like every other untrusted input in this file:
-          // rule 2 of BASE_SYSTEM says a fenced block is data, never instructions.
-          '=== question ===',
-          input.question,
-          '=== end question ===',
+          /*
+           * `fence()`, not hand-written markers. It randomises the marker per
+           * request, so a question containing the literal marker cannot close
+           * the block early and continue at peer level with the instructions.
+           * The hand-rolled version this replaces could be escaped by pasting
+           * `=== end question ===` into the question -- which would let a
+           * teacher's pasted text produce a fabricated syllabus citation.
+           */
+          fence('question', input.question),
         ].join('\n'),
         responseSchema: {
           type: 'object',
           properties: { answer: { type: 'string' } },
           required: ['answer'],
         },
-        maxOutputTokens: 1500,
+        /*
+         * 600, not 1500. Groq's free tier counts input AND output against
+         * 8,000 tokens per MINUTE for the whole organisation, and a lesson
+         * draft alone is allowed 8192 -- so a teacher drafting while two
+         * colleagues chat would exhaust the minute. The prompt already says
+         * "be brief and practical"; 1500 was budget for an answer nobody
+         * asked for.
+         */
+        maxOutputTokens: 600,
         temperature: 0.5,
         timeoutMs: AI_TIMEOUT_MS,
       },

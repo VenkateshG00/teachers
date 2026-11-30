@@ -54,8 +54,57 @@ self.addEventListener('activate', (event: ExtendableEvent) => {
  * client router then renders from IndexedDB. Only same-origin navigations are
  * handled, and only as a fallback when the network fails.
  */
+/**
+ * Assets that are cached ON FIRST USE rather than at install.
+ *
+ * KaTeX is 440 KB — 259 KB of JavaScript and 160 KB of fonts — and most
+ * lessons contain no maths at all. Precaching it would make every teacher
+ * download it before opening anything, which on a 2G connection is the
+ * difference between a usable install and an abandoned one. So it is fetched
+ * the first time a maths lesson is opened, and kept from then on.
+ *
+ * Cache-first, because these filenames are content-hashed (`katex-tZ1cVlMg.js`)
+ * or versioned by the build, so a cached copy can never be stale: a new build
+ * produces a new name.
+ */
+const RUNTIME_CACHE = 'lessonwell-runtime-v1';
+
+function isOnDemandAsset(url: URL): boolean {
+  return (
+    url.origin === self.location.origin &&
+    (/^\/assets\/katex-.*\.js$/.test(url.pathname) || url.pathname.startsWith('/fonts/katex/'))
+  );
+}
+
 self.addEventListener('fetch', (event: FetchEvent) => {
   const { request } = event;
+
+  if (request.method === 'GET') {
+    const assetUrl = new URL(request.url);
+    /*
+     * Checked BEFORE the /api guard below is reached, but it can never match
+     * an API path: `isOnDemandAsset` requires /assets/katex-*.js or
+     * /fonts/katex/. The service worker must never handle /api (AGENTS.md
+     * rule 4), and this does not.
+     */
+    if (isOnDemandAsset(assetUrl)) {
+      event.respondWith(
+        (async () => {
+          const cache = await caches.open(RUNTIME_CACHE);
+          const cached = await cache.match(request);
+          if (cached) return cached;
+          const response = await fetch(request);
+          // Only a complete, successful response is worth keeping; caching an
+          // error would make maths permanently broken for that teacher.
+          if (response.ok && response.status === 200) {
+            await cache.put(request, response.clone());
+          }
+          return response;
+        })(),
+      );
+      return;
+    }
+  }
 
   if (request.mode !== 'navigate') return;
 

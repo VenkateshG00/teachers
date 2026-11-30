@@ -236,7 +236,23 @@ export function PlannerScreen(): ReactNode {
               <p className="week-day-header">{formatDateLabel(day.date, timezone)}</p>
 
               {day.calendarDay ? (
-                <Badge tone="neutral">{day.calendarDay.label}</Badge>
+                <div className="row-wrap">
+                  <Badge tone="neutral">{day.calendarDay.label}</Badge>
+                  {/* Without this, a holiday on the wrong date was
+                      unrecoverable: it removes the day's periods from the week
+                      and from Today, and nothing could put them back. */}
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="no-print"
+                    loading={busy}
+                    onClick={() =>
+                      void edit(() => api.delete(`/api/calendar/${day.date}`))
+                    }
+                  >
+                    Not a holiday
+                  </Button>
+                </div>
               ) : (
                 /* Marking a holiday is a Super Admin action server-side
                    (`POST /api/calendar` calls requireSuperAdmin), so a teacher

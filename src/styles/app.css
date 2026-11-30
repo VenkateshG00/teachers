@@ -452,8 +452,17 @@
   display: flex;
   flex-direction: column;
   width: min(380px, calc(100vw - var(--space-5)));
-  /* Bounded so the log scrolls rather than the panel growing past the screen. */
-  max-height: min(560px, 70vh);
+  /*
+   * `dvh`, and sized against the actual offset above, not a bare 70vh.
+   *
+   * The bubble sits ~144px up (tab bar + safe area + spacing + its own
+   * height). With `70vh` on a landscape phone (~375px tall) the panel was
+   * 144 + 262 = 406px — taller than the screen — so its header and the mode
+   * toggle were pushed off the top with no way to scroll them back, and the
+   * "Using LessonWell" mode became unreachable. `dvh` also tracks the
+   * on-screen keyboard, which caused the same thing in portrait.
+   */
+  max-height: min(560px, calc(100dvh - 170px));
   background: var(--c-surface);
   border: 1px solid var(--c-border);
   border-radius: var(--radius-xl);
@@ -612,3 +621,27 @@
 .chat-input button:disabled { opacity: 0.5; cursor: not-allowed; }
 
 @media print { .chat-bubble, .chat-panel { display: none; } }
+
+
+/*
+ * On a short viewport the popover becomes a sheet.
+ *
+ * Below about 520px tall — any phone in landscape, or portrait with the
+ * keyboard raised — there is no room for a floating panel above the tab bar,
+ * so it takes the screen instead of being clipped.
+ */
+@media (max-height: 520px) {
+  .chat-panel {
+    inset: var(--space-3);
+    width: auto;
+    max-height: none;
+  }
+}
+
+/*
+ * The chat panel must sit under an open dialog, not race it.
+ *
+ * Both were --z-dialog, so a dialog opened while the chat was open stacked by
+ * DOM order rather than intent.
+ */
+.chat-panel { z-index: calc(var(--z-dialog) - 1); }

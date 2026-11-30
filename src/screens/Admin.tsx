@@ -94,8 +94,8 @@ interface ViewAsResponse {
   lessons: { id: string; title: string; status: string; period_date: string | null }[];
   slots: { id: string; weekday: string; start_time: string; period_label: string }[];
   topics: { id: string; title: string; unit: string; status: string }[];
-  tasks: { id: string; title: string; due_date: string | null; status: string }[];
-  results: { id: string; present_count: number; average_percent: number | null; recorded_on: string }[];
+  tasks: { id: string; title: string; due_date: string | null; completed: boolean }[];
+  results: { id: string; present_count: number; average_percent: number | null; taken_on: string }[];
 }
 
 interface AuditEvent {
@@ -884,7 +884,7 @@ function ViewAsDialog({
           <ul className="plain-list">
             {data.results.map((result) => (
               <li key={result.id}>
-                {result.recorded_on} · {result.present_count} present ·{' '}
+                {result.taken_on} · {result.present_count} present ·{' '}
                 {result.average_percent === null ? 'no average' : `${result.average_percent}%`}
               </li>
             ))}

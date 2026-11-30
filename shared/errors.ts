@@ -28,6 +28,13 @@ export const ERROR_CODES = {
   // 429
   rate_limited: 429,
   ai_quota_exhausted: 429,
+  /*
+   * Distinct from `ai_quota_exhausted` on purpose. The provider's own 429 on a
+   * free tier is almost always the TOKENS-PER-MINUTE ceiling, which clears in
+   * sixty seconds -- telling a teacher to come back tomorrow for that is simply
+   * false, and on a busy afternoon it is the message they would see most.
+   */
+  ai_busy: 429,
   // 500+
   internal_error: 500,
   ai_unavailable: 503,
@@ -57,6 +64,8 @@ export const ERROR_MESSAGES: Record<ErrorCode, string> = {
   rate_limited: 'Too many requests. Please wait a moment and try again.',
   ai_quota_exhausted:
     'The free daily AI limit has been reached. Planning, editing and saved lessons still work.',
+  ai_busy:
+    'The school\u2019s AI is busy right now. Try again in a minute \u2014 planning, editing and saved lessons still work.',
   internal_error: 'Something went wrong. Please try again.',
   ai_unavailable: 'The AI assistant is unavailable right now. You can still write the lesson yourself.',
   ai_invalid_output: 'The AI returned something unusable. Try again or write the section yourself.',

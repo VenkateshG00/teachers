@@ -296,15 +296,28 @@ export function registerAdminRoutes(router: Router<AuthedContext>): void {
         limit: 100,
       }),
       db.select<Record<string, unknown>>('tasks', {
-        select: 'id,title,due_date,status',
+        // `completed boolean`, NOT `status`. Naming a column that does not
+        // exist makes PostgREST return 42703, which surfaces as a 500 and took
+        // the whole endpoint down -- see the comment on quiz_results below.
+        select: 'id,title,due_date,completed',
         filters: [ws],
         order: 'due_date.asc',
         limit: 25,
       }),
       db.select<Record<string, unknown>>('quiz_results', {
-        select: 'id,quiz_id,class_id,present_count,average_percent,recorded_on',
+        /*
+         * `taken_on`, NOT `recorded_on`.
+         *
+         * These two wrong column names shipped and broke view-as completely:
+         * every call 500'd, so an administrator only ever saw "Could not open
+         * that account". My own live checks passed because they exercised the
+         * REFUSAL paths -- own account, unknown uuid, non-uuid -- and never the
+         * success path, since the workspace has only one member. Verifying that
+         * something is correctly refused is not verifying that it works.
+         */
+        select: 'id,quiz_id,class_id,present_count,average_percent,taken_on',
         filters: [ws],
-        order: 'recorded_on.desc',
+        order: 'taken_on.desc',
         limit: 25,
       }),
     ]);

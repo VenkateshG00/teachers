@@ -460,6 +460,47 @@ export function registerScheduleRoutes(router: Router<AuthedContext>): void {
     return json({ days: rows });
   });
 
+  /**
+   * Un-mark a day.
+   *
+   * Marking a holiday removes that day's periods from the week and from Today,
+   * and there was no way to undo it — so a wrong date in the picker was an
+   * unrecoverable data entry, repairable only through raw SQL. Found by an
+   * end-to-end test of the deployed app, not by review.
+   */
+  router.delete('/api/calendar/:date', async (ctx, params) => {
+    requireAdmin(ctx.principal);
+
+    /*
+     * Keyed by DATE, not by id. `(workspace_id, date)` is unique, and the date
+     * is what the planner already has in hand — `CalendarDay` carries no id,
+     * so an id-keyed route would have been unreachable from the one screen
+     * that needs it.
+     */
+    const date = params.date ?? '';
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+      throw new ApiError('validation_failed', { fields: { date: 'Expected YYYY-MM-DD.' } });
+    }
+
+    const db = userClient(ctx.principal, ctx.env);
+    await db.delete('calendar_days', {
+      filters: [
+        ['date', 'eq', date],
+        ['workspace_id', 'eq', ctx.principal.membership.workspaceId],
+      ],
+    });
+
+    await audit(ctx.env, ctx.log, {
+      workspaceId: ctx.principal.membership.workspaceId,
+      actorId: ctx.principal.user.userId,
+      action: 'catalog.calendar_update',
+      targetType: 'calendar_day',
+      targetId: date,
+      metadata: { kind: 'removed' },
+    });
+    return noContent();
+  });
+
   router.post('/api/calendar', async (ctx) => {
     requireAdmin(ctx.principal);
     const input = await readJson(ctx.request, CreateCalendarDaySchema);

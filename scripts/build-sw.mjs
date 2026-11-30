@@ -64,7 +64,30 @@ const { count, size, warnings } = await injectManifest({
   // The PUBLIC app shell only. No private content is ever precached — the
   // service worker has no /api handler at all (see src/sw.ts).
   globPatterns: ['**/*.{js,css,html,svg,woff2,webmanifest}', 'icons/*.png'],
-  globIgnores: ['sw.js', 'sw.js.map', '**/node_modules/**'],
+  globIgnores: [
+    'sw.js',
+    'sw.js.map',
+    '**/node_modules/**',
+    /*
+     * KaTeX is NOT precached, and that is a deliberate trade for rural
+     * connectivity. Precaching it added 440 KB to the install -- 259 KB of
+     * JavaScript and 160 KB of fonts -- which EVERY teacher would download
+     * before opening anything, including the ones who never teach maths.
+     *
+     * What it costs: a teacher who saves a maths lesson for offline use
+     * without having opened any maths online will see the source text
+     * (`x^2 + 3x`) instead of typeset notation. `src/components/Maths.tsx`
+     * degrades to exactly that, so the meaning is present and only the
+     * typesetting is missing. Once any maths lesson has been opened online the
+     * runtime cache keeps it.
+     *
+     * The app shell was already 811 KB. Adding half as much again, for a
+     * feature most lessons do not use, is the wrong default on a 2G
+     * connection.
+     */
+    'assets/katex-*.js',
+    'fonts/katex/**',
+  ],
   maximumFileSizeToCacheInBytes: 3 * 1024 * 1024,
 });
 

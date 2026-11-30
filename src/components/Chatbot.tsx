@@ -63,7 +63,7 @@ const HELP: readonly { keywords: readonly string[]; question: string; answer: st
       'Planner → "Add a period". Choose the day, class, subject and times. It then repeats every week. To change one single day — a cancellation or a move — use "Change this period" on that day and pick "Just this day".',
   },
   {
-    keywords: ['holiday', 'cancel', 'leave', 'no school'],
+    keywords: ['holiday', 'mark a holiday', 'no school', 'non-teaching'],
     question: 'How do I mark a holiday?',
     answer:
       'In Planner, press "Mark a holiday" on the day. A holiday or non-teaching day removes that day’s periods from the week and from Today. An event leaves the timetable as it is.',
@@ -75,13 +75,13 @@ const HELP: readonly { keywords: readonly string[]; question: string; answer: st
       'Syllabus holds the topics for each class. Tap a topic’s status to move it along: Not started → In progress → Taught. The percentage on Review is simply how many of your topics are marked Taught, so it fills in as you teach.',
   },
   {
-    keywords: ['class mode', 'projector', 'board', 'screen', 'reveal', 'answer'],
+    keywords: ['class mode', 'projector', 'reveal', 'show the lesson', 'big screen'],
     question: 'How do I show a lesson on the projector?',
     answer:
       'Open the lesson and press "Class Mode". It shows one thing at a time in large type. Quiz answers are never on screen until you press "Reveal answer", so pupils cannot read ahead.',
   },
   {
-    keywords: ['after class', 'result', 'mark', 'record', 'score'],
+    keywords: ['after class', 'result', 'record', 'score', 'how the class went'],
     question: 'Where do I record how a class went?',
     answer:
       'After class — in the menu, or from the button at the end of Class Mode. Record what you covered, how the class did, and anything to teach again. Review is built entirely from what you put there.',
@@ -93,7 +93,8 @@ const HELP: readonly { keywords: readonly string[]; question: string; answer: st
       'Assistant → choose Quiz or Worksheet, pick the subject and topic, and it drafts one for you to edit. Printed worksheets never include the answer key; that stays with you.',
   },
   {
-    keywords: ['ai', 'limit', 'quota', 'not working', 'stopped'],
+    // 'ai' alone matched inside "explain", "email" and "details".
+    keywords: ['ai limit', 'daily limit', 'quota', 'assistant stopped', 'not working'],
     question: 'Why has the assistant stopped working?',
     answer:
       'The school has a daily limit on AI requests, because the service is free and the free allowance is shared. When it runs out the assistant pauses until tomorrow and everything else keeps working. Your administrator can see the usage in Administration.',
@@ -105,45 +106,126 @@ const HELP: readonly { keywords: readonly string[]; question: string; answer: st
       'Yes. You can type your question in English, Telugu or Tenglish (Telugu written in English letters) and it will understand you. Use the picker above to choose which language the answers come back in.',
   },
   {
-    keywords: ['password', 'sign in', 'login', 'account'],
+    keywords: ['password', 'sign in', 'log in', 'login', 'my account'],
     question: 'How do I change my password?',
     answer:
       'Your settings, from the menu. If you cannot sign in at all, ask your school administrator — they can see your account and re-send an invitation.',
   },
 ];
 
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
+ * Matches a question against the table above.
+ *
+ * WORD BOUNDARIES, not substrings. The first version used `includes()`, and
+ * the keyword `ai` therefore matched inside expl**ai**n, em**ai**l, det**ai**ls
+ * and ag**ai**n — so "How do I explain fractions to Class 5?", which is
+ * verbatim one of the teaching-mode suggestion chips, returned a lecture about
+ * the daily AI limit. Ten such collisions were found.
+ *
+ * It also now REFUSES rather than guessing on a single weak hit. The table's
+ * premise is that its answers are exactly right; a confident wrong answer
+ * about where a teacher's downloads are is worse than saying "I do not know".
+ * So a match needs either two keywords or one multi-word phrase.
+ */
 function findHelp(question: string): string | null {
   const text = question.toLowerCase();
-  // Most keyword hits wins, so "offline quiz" prefers the download answer over
-  // the quiz one only if it matches more of it.
-  let best: { score: number; answer: string } | null = null;
+  let best: { score: number; phrase: boolean; answer: string } | null = null;
+
   for (const entry of HELP) {
-    const score = entry.keywords.filter((k) => text.includes(k)).length;
-    if (score > 0 && (!best || score > best.score)) best = { score, answer: entry.answer };
+    let score = 0;
+    let phrase = false;
+    for (const keyword of entry.keywords) {
+      if (new RegExp(`\\b${escapeRegExp(keyword)}\\b`).test(text)) {
+        score += 1;
+        if (keyword.includes(' ')) phrase = true;
+      }
+    }
+    if (score === 0) continue;
+    const better = !best || score > best.score || (score === best.score && phrase && !best.phrase);
+    if (better) best = { score, phrase, answer: entry.answer };
   }
-  return best?.answer ?? null;
+
+  // One bare keyword is not enough to answer confidently.
+  if (!best || (best.score < 2 && !best.phrase)) return null;
+  return best.answer;
 }
 
 export function Chatbot(): ReactNode {
-  const { phase, language } = useAppState();
+  const { phase, language, online } = useAppState();
   const [open, setOpen] = useState(false);
+  /*
+   * Defaults to help when the AI cannot be reached, so an offline teacher's
+   * first question is answered instead of failing. Previously the default was
+   * always 'teaching', so they learned help existed only after a failure.
+   */
   const [mode, setMode] = useState<Mode>('teaching');
   const [style, setStyle] = useState<ChatStyle>(language === 'te' ? 'both' : 'en');
   const [question, setQuestion] = useState('');
   const [turns, setTurns] = useState<Turn[]>([]);
   const [busy, setBusy] = useState(false);
+  const bubbleRef = useRef<HTMLButtonElement | null>(null);
   const endRef = useRef<HTMLDivElement | null>(null);
   const nextId = useRef(1);
+  /*
+   * One key per QUESTION, not per send. Minted inline, a retry of the same
+   * question got a fresh key, so the replay branch never fired and a flaky
+   * connection or a double-tap spent a second unit of a 25-a-day allowance.
+   */
+  const keyRef = useRef<{ question: string; key: string } | null>(null);
+  /*
+   * A ref, not the `busy` state, because `setBusy(true)` is asynchronous:
+   * two clicks inside one React batch both read `busy === false` and both
+   * send. The suggestion chips made that easy to do by accident.
+   */
+  const sending = useRef(false);
 
-  // Only for a signed-in teacher. On the sign-in screen there is nothing to ask
-  // about and no quota to spend.
-  const available = phase === 'ready';
+  /*
+   * The help mode is supposed to work when a teacher is stuck — which includes
+   * offline. Gating the whole widget on `phase === 'ready'` broke exactly that
+   * case: a cold start with no network cannot reach /api/config, so the phase
+   * becomes 'error' and the offline help table was unreachable. The one
+   * scenario the comment promised was the one it failed.
+   *
+   * So: the widget appears for anything past loading and sign-in, and the
+   * TEACHING mode is what requires a ready session, since only that spends
+   * quota and needs a workspace.
+   */
+  const available = phase !== 'loading' && phase !== 'signed_out' && phase !== 'unconfigured';
+  const canAskAi = phase === 'ready' && online;
 
   useEffect(() => {
     if (open) endRef.current?.scrollIntoView({ block: 'end' });
   }, [turns, open]);
 
+  /*
+   * Escape closes, and focus returns to the bubble.
+   *
+   * Deliberately NOT a focus trap, unlike `Dialog`: this is a non-modal
+   * popover over a page that stays usable, so trapping would be wrong. But a
+   * keyboard user still needs a way out, and without the restore, closing
+   * drops focus to <body> and they lose their place.
+   */
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') {
+        setOpen(false);
+        bubbleRef.current?.focus();
+      }
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [open]);
+
   if (!available) return null;
+
+  // Follows the connection rather than being set once: a teacher who loses
+  // signal mid-lesson should not have to notice and switch modes themselves.
+  const effectiveMode: Mode = canAskAi ? mode : 'help';
 
   const say = (from: Turn['from'], text: string, local = false): void => {
     setTurns((previous) => [...previous, { id: nextId.current++, from, text, local }]);
@@ -151,29 +233,36 @@ export function Chatbot(): ReactNode {
 
   const ask = async (text: string): Promise<void> => {
     const trimmed = text.trim();
-    if (!trimmed || busy) return;
+    if (!trimmed || sending.current) return;
     say('teacher', trimmed);
     setQuestion('');
 
-    if (mode === 'help') {
+    if (effectiveMode === 'help') {
       // No network, no model, no quota. Works offline.
       const answer = findHelp(trimmed);
       say(
         'assistant',
         answer ??
-          'I do not have an answer for that one. Try asking about downloads, the timetable, Class Mode, the syllabus, or recording results after a class — or switch to "About teaching" to ask the AI.',
+          'I do not have an answer for that one. Try asking about downloads, the timetable, Class Mode, the syllabus, or recording results after a class — or switch to "Teaching" to ask the AI.',
         true,
       );
       return;
     }
 
+    sending.current = true;
     setBusy(true);
+    if (keyRef.current?.question !== trimmed) {
+      keyRef.current = { question: trimmed, key: newIdempotencyKey() };
+    }
     try {
       const response = await api.post<{ answer: string }>('/api/ai/chat', {
         question: trimmed,
         style,
-        idempotencyKey: newIdempotencyKey(),
+        idempotencyKey: keyRef.current.key,
       });
+      // Only on success: a failed question keeps its key so a retry replays
+      // instead of spending another unit.
+      keyRef.current = null;
       say('assistant', response.answer);
     } catch (caught) {
       /*
@@ -184,6 +273,7 @@ export function Chatbot(): ReactNode {
       const message = caught instanceof Error ? caught.message : 'That did not work.';
       say('assistant', `${message}\n\n"Using LessonWell" still works — it does not use the AI.`);
     } finally {
+      sending.current = false;
       setBusy(false);
     }
   };
@@ -191,14 +281,16 @@ export function Chatbot(): ReactNode {
   return (
     <>
       <button
+        ref={bubbleRef}
         type="button"
         className="chat-bubble no-print"
         aria-expanded={open}
-        aria-controls="chat-panel"
+        /* No `aria-controls`: the panel is unmounted when closed, and pointing
+           at an id that does not exist is invalid ARIA. */
         onClick={() => setOpen((v) => !v)}
-        title={open ? 'Close the assistant' : 'Ask the assistant'}
       >
         <span aria-hidden="true">{open ? '✕' : '✦'}</span>
+        {/* The accessible name lives here only, so it is not announced twice. */}
         <span className="sr-only">{open ? 'Close the assistant' : 'Ask the assistant'}</span>
       </button>
 
@@ -208,10 +300,17 @@ export function Chatbot(): ReactNode {
             <div>
               <p className="chat-title">Assistant</p>
               <p className="chat-subtitle">
-                {mode === 'help' ? 'About using LessonWell' : 'About teaching'}
+                {effectiveMode === 'help' ? 'About using LessonWell' : 'About teaching'}
               </p>
             </div>
-            <button type="button" className="chat-close" onClick={() => setOpen(false)}>
+            <button
+              type="button"
+              className="chat-close"
+              onClick={() => {
+                setOpen(false);
+                bubbleRef.current?.focus();
+              }}
+            >
               <span aria-hidden="true">✕</span>
               <span className="sr-only">Close</span>
             </button>
@@ -221,21 +320,23 @@ export function Chatbot(): ReactNode {
             <div className="chat-modes" role="group" aria-label="What to ask about">
               <button
                 type="button"
-                className={`chat-mode ${mode === 'teaching' ? 'is-on' : ''}`}
+                className={`chat-mode ${effectiveMode === 'teaching' ? 'is-on' : ''}`}
+                disabled={!canAskAi}
+                title={canAskAi ? undefined : 'Needs a connection'}
                 onClick={() => setMode('teaching')}
               >
                 Teaching
               </button>
               <button
                 type="button"
-                className={`chat-mode ${mode === 'help' ? 'is-on' : ''}`}
+                className={`chat-mode ${effectiveMode === 'help' ? 'is-on' : ''}`}
                 onClick={() => setMode('help')}
               >
                 Using LessonWell
               </button>
             </div>
 
-            {mode === 'teaching' ? (
+            {effectiveMode === 'teaching' ? (
               <label className="chat-style">
                 <span className="sr-only">Answer language</span>
                 <select
@@ -252,11 +353,13 @@ export function Chatbot(): ReactNode {
             ) : null}
           </div>
 
-          <div className="chat-log">
+          {/* Announced to a screen reader as answers arrive; without this the
+              user gets silence after sending. */}
+          <div className="chat-log" role="log" aria-live="polite" aria-busy={busy}>
             {turns.length === 0 ? (
               <div className="chat-empty">
                 <p className="chat-greeting">
-                  {mode === 'help'
+                  {effectiveMode === 'help'
                     ? 'Ask me how something works.'
                     : 'Ask me anything about teaching your class.'}
                 </p>
@@ -265,7 +368,7 @@ export function Chatbot(): ReactNode {
                   {mode === 'teaching' ? ' This uses the school’s daily AI allowance.' : ''}
                 </p>
                 <div className="chat-chips">
-                  {(mode === 'help'
+                  {(effectiveMode === 'help'
                     ? HELP.slice(0, 4).map((h) => h.question)
                     : [
                         'How do I explain fractions to Class 5?',
@@ -277,6 +380,7 @@ export function Chatbot(): ReactNode {
                       key={chip}
                       type="button"
                       className="chat-chip"
+                      disabled={busy}
                       onClick={() => void ask(chip)}
                     >
                       {chip}
@@ -307,7 +411,7 @@ export function Chatbot(): ReactNode {
               type="text"
               value={question}
               onChange={(event) => setQuestion(event.target.value)}
-              placeholder={mode === 'help' ? 'How do I…?' : 'Ask about teaching…'}
+              placeholder={effectiveMode === 'help' ? 'How do I…?' : 'Ask about teaching…'}
               aria-label="Your question"
               maxLength={1000}
             />

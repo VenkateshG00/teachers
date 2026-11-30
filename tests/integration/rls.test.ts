@@ -936,3 +936,50 @@ describe('the administrator role', () => {
     ]);
   });
 });
+
+describe('the columns the view-as route selects', () => {
+  /*
+   * These exist because two of them did not.
+   *
+   * `GET /api/admin/view-as/:id` shipped selecting `tasks.status` and
+   * `quiz_results.recorded_on`. Neither column exists -- they are `completed`
+   * and `taken_on` -- so PostgREST returned 42703, the Worker mapped it to a
+   * 500, and the feature was broken for every administrator from the moment it
+   * deployed. TypeScript cannot catch it: a select list is a string.
+   *
+   * My own live verification missed it because it exercised the REFUSAL paths
+   * (own account, unknown uuid, malformed uuid) and never the success path,
+   * since the workspace has one member. Proving something is correctly refused
+   * is not proving it works.
+   *
+   * Running the literal column lists against the real migrations is the
+   * cheapest guard: a renamed or dropped column fails here rather than in
+   * front of a head teacher.
+   */
+  const SELECTS: [string, string][] = [
+    ['lessons', 'id,title,status,period_date,subject_id,class_id,updated_at'],
+    ['schedule_slots', 'id,weekday,start_time,end_time,subject_id,class_id,period_label,room'],
+    ['syllabus_topics', 'id,title,unit,status,subject_id,class_id,sequence'],
+    ['tasks', 'id,title,due_date,completed'],
+    ['quiz_results', 'id,quiz_id,class_id,present_count,average_percent,taken_on'],
+    ['memberships', 'id,user_id,role,status,invited_email'],
+    ['profiles', 'display_name'],
+  ];
+
+  it.each(SELECTS)('every column view-as reads from %s exists', async (table, columns) => {
+    await expect(
+      db.asService(`select ${columns} from ${table} limit 1`),
+    ).resolves.toBeDefined();
+  });
+
+  it('orders by columns that exist', async () => {
+    // `order: 'taken_on.desc'` was `recorded_on.desc`, which would have failed
+    // even after the select list was corrected.
+    await expect(
+      db.asService('select id from quiz_results order by taken_on desc limit 1'),
+    ).resolves.toBeDefined();
+    await expect(
+      db.asService('select id from tasks order by due_date asc limit 1'),
+    ).resolves.toBeDefined();
+  });
+});

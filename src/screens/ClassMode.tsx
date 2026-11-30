@@ -18,6 +18,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { api } from '../lib/api.js';
+import { Maths } from '../components/Maths.js';
 import { useAppState, useMe } from '../lib/app-state.js';
 import { useNavigate } from '../lib/router.js';
 import { Badge, Button, Callout, Loading } from '../components/ui.js';
@@ -347,7 +348,10 @@ function SectionStage({
 
       {showEnglish && section.body.en ? (
         <p className="class-mode-body" lang="en">
-          {section.body.en}
+          {/* Maths notation is typeset; everything else is plain React text.
+              Telugu deliberately does NOT go through this — the script is
+              shaped by the browser and KaTeX would mangle it. */}
+          <Maths text={section.body.en} />
         </p>
       ) : null}
       {showTelugu && section.body.te ? (
@@ -360,7 +364,11 @@ function SectionStage({
         <ul className="class-mode-list">
           {section.items.map((item, index) => (
             <li key={index}>
-              {showEnglish && item.en ? <span lang="en">{item.en}</span> : null}
+              {showEnglish && item.en ? (
+                <span lang="en">
+                  <Maths text={item.en} />
+                </span>
+              ) : null}
               {showEnglish && item.en && showTelugu && item.te ? <br /> : null}
               {showTelugu && item.te ? <span lang="te">{item.te}</span> : null}
             </li>
