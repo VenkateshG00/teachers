@@ -14,6 +14,47 @@ if it were finished; [docs/STATUS.md](docs/STATUS.md) holds the full picture.
 
 ## [Unreleased]
 
+### Fixed — five dead chains, each one button
+
+A product review walked a teacher from sign-in to recording a lesson and found
+four features that could not be reached at all. Every one had a working
+endpoint and no way to call it.
+
+- **A teacher can set a password.** `setPassword()` had existed since the first
+  build with **zero callers**, while three documents told teachers to change it
+  "from Settings". Without it every teacher signs in by emailed magic link
+  every time, on a free project whose email delivery has never been tested —
+  forty teachers on a Monday is forty emails that may not arrive, with no
+  fallback.
+- **A lesson can be written without the AI.** `POST /api/lessons` had exactly
+  one caller: saving an AI draft. So when the daily allowance ran out, or the
+  provider was down, **nobody in the school could create a lesson** — while the
+  Assistant's own callout claimed "you can still write lessons yourself". Now
+  there is a "Write it myself" button, deliberately not disabled by quota.
+- **A quiz is approved when it is saved.** `PATCH /api/quizzes/:id` implements
+  approval properly, including `validateQuizForApproval`, and had no caller.
+  The Assistant told teachers to "approve it from Resources", which has no such
+  control. The consequence ran down a chain: After class only offers approved
+  quizzes, so no result could be recorded, so **Review's results were
+  permanently empty**.
+- **A lesson can be published to the library.** `POST /api/resources/publish`
+  had no caller, so Resources promised "Approved lessons and quizzes you
+  publish appear here" while nothing could put one there — leaving the PRD's
+  central reuse problem unimplemented.
+- **A quiz can be attached to its lesson.** The Assistant had always READ
+  `?lesson=` and nothing ever SENT it, so every quiz had `lesson_id = null`.
+  Class Mode's "Add quiz" therefore found nothing and **did nothing, silently,
+  in front of a class**, and an offline bundle never contained a quiz. One
+  missing query parameter broke three features. The lesson editor now has
+  "Make a quiz", and Class Mode says why when there is none instead of
+  swallowing it.
+
+Verified as a chain against the deployed app, not as five separate calls:
+blank lesson → approve → publish → appears in the library; quiz created linked
+to that lesson → approve → found by `lessonId` → offered by the approved
+filter. Test rows deleted afterwards and the library confirmed empty.
+
+
 ### Added — DIKSHA search in Resources
 
 Find state-board material on DIKSHA (Government of India) and save a **link**

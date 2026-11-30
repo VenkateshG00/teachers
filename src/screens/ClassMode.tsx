@@ -43,6 +43,7 @@ export function ClassModeScreen({ lessonId }: { lessonId: string }): ReactNode {
   const navigate = useNavigate();
 
   const [lesson, setLesson] = useState<PresentationLesson | null>(null);
+  const [quizNotice, setQuizNotice] = useState<string | null>(null);
   const [quiz, setQuiz] = useState<{ id: string; title: string; presentation: PresentationQuiz } | null>(null);
   const [stage, setStage] = useState<Stage>({ kind: 'section', index: 0 });
   const [revealed, setRevealed] = useState<Record<string, QuizAnswer | null>>({});
@@ -178,7 +179,16 @@ export function ClassModeScreen({ lessonId }: { lessonId: string }): ReactNode {
         `/api/quizzes?scope=mine&lessonId=${lessonId}&limit=1`,
       );
       const linked = list.quizzes[0];
-      if (!linked) return;
+      if (!linked) {
+        /*
+         * Said, not swallowed. This returned silently, so a teacher pressing
+         * "Add quiz" in front of a class saw the app do literally nothing and
+         * had no idea why. Until the lesson editor gained "Make a quiz", no
+         * quiz was ever linked, so this was the ONLY outcome.
+         */
+        setQuizNotice('No quiz is attached to this lesson yet. Make one from the lesson editor.');
+        return;
+      }
       const response = await api.get<{ title: string; presentation: PresentationQuiz }>(
         `/api/quizzes/${linked.id}/presentation`,
       );
@@ -288,6 +298,7 @@ export function ClassModeScreen({ lessonId }: { lessonId: string }): ReactNode {
               Add quiz
             </Button>
           ) : null}
+          {quizNotice ? <span className="text-sm text-muted">{quizNotice}</span> : null}
           <Button
             variant="ghost"
             size="sm"

@@ -56,6 +56,8 @@ export function LessonEditorScreen({ lessonId }: { lessonId: string }): ReactNod
   const [title, setTitle] = useState('');
   const [version, setVersion] = useState(0);
   const [status, setStatus] = useState<'draft' | 'approved' | 'archived'>('draft');
+  const [publishing, setPublishing] = useState(false);
+  const [published, setPublished] = useState(false);
   const [saveState, setSaveState] = useState<SaveState>('idle');
   const [saveError, setSaveError] = useState<string | undefined>(undefined);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -237,6 +239,25 @@ export function LessonEditorScreen({ lessonId }: { lessonId: string }): ReactNod
     [lessonId, body.language, instruction, regenerateKey, markDirty],
   );
 
+  /** Put this lesson in the school library, so a colleague can find it. */
+  const publish = async (): Promise<void> => {
+    setPublishing(true);
+    setNotice(null);
+    try {
+      await api.post('/api/resources/publish', {
+        kind: 'lesson',
+        id: lessonId,
+        title: title.trim() || 'Untitled lesson',
+      });
+      setPublished(true);
+      setNotice('Published. Colleagues can find it in Resources — share it from there.');
+    } catch (caught) {
+      setNotice(caught instanceof Error ? caught.message : 'Could not publish that.');
+    } finally {
+      setPublishing(false);
+    }
+  };
+
   /** Save this lesson, its presentation and its quiz onto the device. */
   const download = async (): Promise<void> => {
     setDownloading(true);
@@ -371,11 +392,51 @@ export function LessonEditorScreen({ lessonId }: { lessonId: string }): ReactNod
               <Button size="sm" variant="ghost" onClick={() => navigate(`/print/worksheet/${lessonId}`)}>
                 Print worksheet
               </Button>
+                {/*
+                  Puts the lesson in the school library so a colleague teaching
+                  the parallel section can find it. `POST /api/resources/publish`
+                  has existed since the first build with NO caller, so Resources
+                  promised "Approved lessons and quizzes you publish appear here"
+                  while nothing could ever put one there — leaving the PRD's
+                  central reuse problem unimplemented.
+
+                  Only on an APPROVED lesson, because the route refuses a draft.
+                */}
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  loading={publishing}
+                  disabled={published}
+                  onClick={() => void publish()}
+                >
+                  {published ? 'In the library' : 'Publish to library'}
+                </Button>
             </>
           ) : null}
           <Button size="sm" onClick={() => navigate(`/class/${lessonId}`)}>
             Class Mode
           </Button>
+            {/*
+              The ONLY thing that ever sets `?lesson=`.
+              The Assistant has always READ it and nothing ever SENT it — so
+              every quiz had `lesson_id = null`, Class Mode's "Add quiz" found
+              nothing and did nothing in front of a class, and an offline
+              bundle never contained a quiz. One missing query parameter broke
+              three features.
+            */}
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() =>
+                navigate(
+                  `/assistant?mode=quiz&lesson=${lessonId}` +
+                    (lesson?.subject_id ? `&subject=${lesson.subject_id}` : '') +
+                    (lesson?.class_id ? `&class=${lesson.class_id}` : ''),
+                )
+              }
+            >
+              Make a quiz
+            </Button>
           <Button size="sm" variant="ghost" onClick={() => window.print()}>
             Print
           </Button>

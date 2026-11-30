@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { api } from '../lib/api.js';
+import { setPassword } from '../lib/auth.js';
 import { useAppState, useMe } from '../lib/app-state.js';
 import { Button, Callout, Card, SelectField, TextField } from '../components/ui.js';
 import { ROLE_LABELS, LANGUAGES, LANGUAGE_LABELS } from '../../shared/constants.js';
@@ -15,6 +16,36 @@ export function SettingsScreen(): ReactNode {
   const [displayName, setDisplayName] = useState(me.user.displayName);
   const [language, setLanguage] = useState<Language>(me.user.preferredLanguage);
   const [busy, setBusy] = useState(false);
+  const [password, setPasswordValue] = useState('');
+  const [confirm, setConfirm] = useState('');
+  const [savingPassword, setSavingPassword] = useState(false);
+  const [passwordNotice, setPasswordNotice] = useState<string | null>(null);
+  const [passwordError, setPasswordError] = useState<string | null>(null);
+
+  /**
+   * Sets a password on the teacher's own account.
+   *
+   * Supabase does this against the CURRENT session, so there is no "old
+   * password" field and no way to change somebody else's — the session is the
+   * authorisation. Clearing the fields on success matters: a password left
+   * sitting in a form on a shared staffroom machine is the thing this feature
+   * is meant to avoid.
+   */
+  const savePassword = async (): Promise<void> => {
+    setSavingPassword(true);
+    setPasswordError(null);
+    setPasswordNotice(null);
+    try {
+      await setPassword(password);
+      setPasswordValue('');
+      setConfirm('');
+      setPasswordNotice('Password saved. You can now sign in with it.');
+    } catch (caught) {
+      setPasswordError(caught instanceof Error ? caught.message : 'Could not set that password.');
+    } finally {
+      setSavingPassword(false);
+    }
+  };
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -136,6 +167,49 @@ export function SettingsScreen(): ReactNode {
         </p>
         <Button variant="primary" loading={busy} onClick={() => void save()}>
           Save
+        </Button>
+      </Card>
+
+      {/*
+        A password, at last.
+        `setPassword` has existed in src/lib/auth.ts since the first build with
+        ZERO callers, while three documents told teachers to change their
+        password "from Settings". Without it every teacher signs in by emailed
+        magic link every single time — on a free Supabase project whose email
+        delivery has never been load-tested. Forty teachers on a Monday is
+        forty emails that may not arrive, with no fallback at all.
+      */}
+      <Card title="Password">
+        <p className="text-sm text-muted">
+          Set a password so you can sign in without waiting for an email. You can still use the
+          emailed link whenever you prefer.
+        </p>
+
+        {passwordNotice ? <Callout tone="success">{passwordNotice}</Callout> : null}
+        {passwordError ? <Callout tone="danger">{passwordError}</Callout> : null}
+
+        <TextField
+          label="New password"
+          type="password"
+          value={password}
+          onChange={setPasswordValue}
+          autoComplete="new-password"
+          hint="At least 8 characters. Use something you will remember on a Monday morning."
+        />
+        <TextField
+          label="Type it again"
+          type="password"
+          value={confirm}
+          onChange={setConfirm}
+          autoComplete="new-password"
+          error={confirm !== '' && confirm !== password ? 'These do not match.' : undefined}
+        />
+        <Button
+          loading={savingPassword}
+          disabled={password.length < 8 || password !== confirm}
+          onClick={() => void savePassword()}
+        >
+          Save password
         </Button>
       </Card>
 

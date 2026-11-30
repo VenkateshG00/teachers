@@ -14,6 +14,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { api, ApiClientError, newIdempotencyKey } from '../lib/api.js';
+import { emptyLessonBody } from '../../shared/lesson.js';
 import { useAppState, useMe } from '../lib/app-state.js';
 import { useNavigate, useRoute } from '../lib/router.js';
 import {
@@ -46,7 +47,17 @@ export function AssistantScreen(): ReactNode {
   const route = useRoute();
   const navigate = useNavigate();
 
-  const [mode, setMode] = useState<AssistantMode>('explain');
+  const [mode, setMode] = useState<AssistantMode>(() => {
+    /*
+     * Honours `?mode=` so "Make a quiz" from the lesson editor arrives on the
+     * quiz tab rather than the explain tab. Validated against the real list,
+     * because this comes from a URL a teacher can edit.
+     */
+    const requested = route.search.get('mode');
+    return (ASSISTANT_MODES as readonly string[]).includes(requested ?? '')
+      ? (requested as AssistantMode)
+      : 'explain';
+  });
   const [subjects, setSubjects] = useState<Subject[]>([]);
   const [classes, setClasses] = useState<ClassRow[]>([]);
   const [topics, setTopics] = useState<Topic[]>([]);
@@ -192,11 +203,80 @@ export function AssistantScreen(): ReactNode {
         lessonId: lessonIdForQuiz,
         body: quizDraft.body,
       });
+      /*
+       * Approved here, not "from Resources".
+       *
+       * The old message told the teacher to approve it somewhere that has no
+       * such control, and `PATCH /api/quizzes/:id` -- which implements
+       * approval properly, including `validateQuizForApproval` -- had no
+       * caller at all. The consequence ran down a whole chain: After class
+       * only offers APPROVED quizzes, so no result could ever be recorded, so
+       * Review's results were permanently empty.
+       *
+       * Approving at the moment of saving is also the honest moment: the
+       * teacher has the questions in front of them and has just been shown any
+       * arithmetic warning. A failure here leaves the quiz saved as a draft,
+       * which is the safe direction.
+       */
+      let approved = false;
+      try {
+        await api.patch(`/api/quizzes/${created.quiz.id}`, {
+          status: 'approved',
+          expectedVersion: 0,
+        });
+        approved = true;
+      } catch {
+        // Kept as a draft. Said plainly below rather than silently.
+      }
+
       setSaved(created.quiz.id);
       setQuizDraft(null);
-      setNotice('Quiz saved as a draft. Approve it from Resources before using it in class.');
+      setNotice(
+        approved
+          ? 'Quiz saved and approved. You can use it in class and record results after.'
+          : 'Quiz saved as a draft. It could not be approved automatically — open it and check every question has an answer.',
+      );
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'Could not save the quiz.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  /**
+   * Create a lesson with no AI at all.
+   *
+   * Until now `POST /api/lessons` had exactly one caller — saving an AI draft
+   * — so when the daily allowance ran out, or the provider was down, NOBODY in
+   * the school could create a lesson. The callout on this screen claimed "you
+   * can still write lessons yourself", which was simply untrue.
+   *
+   * The teacher lands in the editor with the same empty structure an AI draft
+   * would have produced, and writes it themselves. Nothing here touches the
+   * quota, so it works on a day the assistant does not.
+   */
+  const startBlankLesson = async (): Promise<void> => {
+    if (!subjectId) {
+      setError('Choose a subject first.');
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      const created = await api.post<{ lesson: { id: string } }>('/api/lessons', {
+        title: topic.trim() || 'Untitled lesson',
+        subjectId,
+        classId: classId || null,
+        topicId: topicId || null,
+        termId: null,
+        periodKey: periodKey ?? null,
+        periodDate: periodDate ?? null,
+        durationMinutes: duration,
+        body: emptyLessonBody(language),
+      });
+      navigate(`/lessons/${created.lesson.id}`);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'Could not create the lesson.');
     } finally {
       setBusy(false);
     }
@@ -252,7 +332,7 @@ export function AssistantScreen(): ReactNode {
       {quota?.reason === 'not_configured' ? (
         <Callout tone="info">
           No AI provider is configured for this school. You can still write lessons yourself —
-          every editor on this screen works without it.
+          use “Write it myself” below.
         </Callout>
       ) : null}
 
@@ -371,6 +451,24 @@ export function AssistantScreen(): ReactNode {
           >
             {mode === 'ask' ? 'Ask' : 'Create a draft'}
           </Button>
+
+            {/*
+              The way out when the AI is not available — which is every day
+              after the allowance runs out, and any day the provider is down.
+              Deliberately NOT disabled by quota: creating an empty lesson is
+              an ordinary write, and this is the control that makes the "you
+              can still write lessons yourself" claim true.
+            */}
+            {mode !== 'ask' ? (
+              <Button
+                size="lg"
+                loading={busy}
+                disabled={!subjectId}
+                onClick={() => void startBlankLesson()}
+              >
+                Write it myself
+              </Button>
+            ) : null}
         </div>
       </Card>
 
