@@ -14,6 +14,22 @@ if it were finished; [docs/STATUS.md](docs/STATUS.md) holds the full picture.
 
 ## [Unreleased]
 
+### Security
+
+- **An invitation can no longer be claimed by an account whose address is not
+  confirmed** (migration `0011`). `app_claim_invitation` matched an outstanding
+  invitation on the caller's address and its comment called that address
+  "verified" — it never checked. Safe only while nobody can hold an account for
+  an address they do not control, which the live project did not guarantee:
+  `disable_signup = false` with `mailer_autoconfirm = true`, and the anon key is
+  public by design. A stranger could sign up as a pending invitee and take that
+  teacher's membership, including quiz answer keys and class results. Two tests
+  cover it, and the test harness's `auth.users` stub gained the
+  `email_confirmed_at` column it had been missing — the same class of gap as the
+  absent GRANTs: the harness modelling a schema production actually has.
+  **The decisive fix is the operator's**: turn off "Allow new users to sign up".
+  See [docs/SECURITY.md](docs/SECURITY.md) and [docs/STATUS.md](docs/STATUS.md).
+
 ### Deployed
 
 - **First production deployment**, 2026-11-30, to

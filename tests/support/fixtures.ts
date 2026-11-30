@@ -31,7 +31,12 @@ export async function seedWorkspace(db: TestDb): Promise<Workspace> {
     [USERS.outsider, 'outsider@example.test'],
   ];
   for (const [id, email] of people) {
-    await db.asService('insert into auth.users (id, email) values ($1, $2)', [id, email]);
+    // These stand for people who have actually signed in, so their addresses are
+    // confirmed. A test that needs an UNCONFIRMED address inserts its own row.
+    await db.asService(
+      'insert into auth.users (id, email, email_confirmed_at) values ($1, $2, now())',
+      [id, email],
+    );
   }
 
   const [workspace] = await db.asService<{ id: string }>(

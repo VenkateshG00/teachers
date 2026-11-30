@@ -568,10 +568,10 @@ describe('claiming an invitation', () => {
     // The case the on_auth_user_created trigger structurally cannot cover: the
     // account exists BEFORE the invitation is written, so the trigger has
     // already fired and will never fire again.
-    await db.asService('insert into auth.users (id, email) values ($1, $2)', [
-      INVITEE,
-      'late.joiner@example.test',
-    ]);
+    await db.asService(
+      'insert into auth.users (id, email, email_confirmed_at) values ($1, $2, now())',
+      [INVITEE, 'late.joiner@example.test'],
+    );
     await db.asService(
       `insert into memberships (workspace_id, invited_email, role, status)
        values ($1, 'late.joiner@example.test', 'teacher', 'invited')`,
@@ -613,6 +613,64 @@ describe('claiming an invitation', () => {
     expect(result!.claimed).toBe(false);
     expect(result!.workspace_id).toBeNull();
     expect(await countAs(USERS.outsider, 'subjects')).toBe(0);
+  });
+
+  it('refuses an account whose address is not confirmed', async () => {
+    /*
+     * The hole migration 0011 closes. `app_claim_invitation` matches an
+     * outstanding invitation on the caller's own address, which is only safe
+     * while nobody can hold an account for an address they do not control.
+     *
+     * The deployed project was found with public signup enabled AND
+     * autoconfirm on, and the anon key is public by design (GET /api/config).
+     * So a stranger could sign up as a pending invitee and claim a teacher's
+     * membership -- which carries quiz answer keys and class results.
+     *
+     * An unconfirmed address is an unproven claim to an inbox, and claiming an
+     * invitation is precisely where that distinction decides access.
+     */
+    const UNCONFIRMED = '77777777-7777-7777-7777-777777777777';
+    await db.asService('insert into auth.users (id, email) values ($1, $2)', [
+      UNCONFIRMED,
+      'impostor.target@example.test',
+    ]);
+    await db.asService(
+      `insert into memberships (workspace_id, invited_email, role, status)
+       values ($1, 'impostor.target@example.test', 'teacher', 'invited')`,
+      [ws.id],
+    );
+
+    const [result] = await db.asUser<{ claimed: boolean; workspace_id: string | null }>(
+      UNCONFIRMED,
+      'select * from app_claim_invitation()',
+    );
+    expect(result!.claimed).toBe(false);
+    expect(result!.workspace_id).toBeNull();
+    expect(await countAs(UNCONFIRMED, 'subjects')).toBe(0);
+
+    // The invitation is untouched, so the real teacher can still claim it.
+    const [invitation] = await db.asService<{ user_id: string | null; status: string }>(
+      `select user_id, status from memberships
+        where invited_email = 'impostor.target@example.test'`,
+    );
+    expect(invitation!.user_id).toBeNull();
+    expect(invitation!.status).toBe('invited');
+  });
+
+  it('accepts the same account once its address is confirmed', async () => {
+    // The other half of the check: confirmation is what was missing, not the
+    // invitation. This also proves 0011 did not simply break the feature.
+    const UNCONFIRMED = '77777777-7777-7777-7777-777777777777';
+    await db.asService('update auth.users set email_confirmed_at = now() where id = $1', [
+      UNCONFIRMED,
+    ]);
+
+    const [result] = await db.asUser<{ claimed: boolean; workspace_id: string | null }>(
+      UNCONFIRMED,
+      'select * from app_claim_invitation()',
+    );
+    expect(result!.claimed).toBe(true);
+    expect(result!.workspace_id).toBe(ws.id);
   });
 
   it('is not callable by an anonymous visitor', async () => {

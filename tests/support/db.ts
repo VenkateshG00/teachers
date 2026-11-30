@@ -54,6 +54,12 @@ create schema if not exists storage;
 create table auth.users (
   id                  uuid primary key,
   email               text unique,
+  -- Supabase sets this when the address is proven, and leaves it null until
+  -- then. app_claim_invitation requires it (migration 0011), so the column must
+  -- exist here or that check is untested. Deliberately NOT defaulted to now():
+  -- a fixture must opt in to a confirmed address, so the unconfirmed case is
+  -- the one you get by accident.
+  email_confirmed_at  timestamptz,
   raw_user_meta_data  jsonb not null default '{}'::jsonb,
   created_at          timestamptz not null default now()
 );

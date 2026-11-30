@@ -52,6 +52,20 @@ There is no sign-up screen and no server path that creates an account for a stra
   (`supabase/migrations/0001_core.sql:185-213`) creates their profile and claims any
   outstanding invitation for that address. The client never writes to `memberships`.
 
+> **Found NOT done on the live project, 2026-11-30.** The deployed Supabase
+> project had `disable_signup = false` and `mailer_autoconfirm = true`, read from
+> its own `/auth/v1/settings`. The anon key is public by design, so the chain was:
+> read the key from `GET /api/config`, sign up as a *pending invitee's* address,
+> have it auto-confirmed with no proof of the inbox, then `POST
+> /api/claim-invitation` and hold that teacher's membership — lessons, quizzes
+> **with answer keys**, and class results. A school's invited addresses are often
+> guessable, so they were the whole secret. Migration 0011 now requires a
+> confirmed address before an invitation can be claimed, which removes the last
+> step the database can see; **turning the signup setting off is still the
+> decisive fix and only the operator can do it.** Invitations do not depend on
+> that setting: `POST /api/admin/invites` creates the account through the
+> service-role `/auth/v1/invite` endpoint.
+
 Operator responsibility: Supabase's own **"Allow new users to sign up"** setting must be
 disabled in the project's Auth configuration. The client-side `shouldCreateUser: false`
 and the absence of a registration screen make casual sign-up impossible, but the

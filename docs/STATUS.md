@@ -80,6 +80,17 @@ Preview URLs are disabled in `wrangler.jsonc` on purpose: each is a public
 hostname serving a past version, so a build whose defect has since been fixed
 would stay reachable by link.
 
+### Outstanding owner action, security-relevant
+
+**Supabase "Allow new users to sign up" is still ON.** Read from the live
+project's `/auth/v1/settings` on 2026-11-30: `disable_signup: false`,
+`mailer_autoconfirm: true`. Because the anon key is public by design, a stranger
+can create an account for an address they do not control. Migration 0011 stops
+such an account claiming an invitation, but the setting itself is the real fix,
+and unbounded account creation also consumes the free tier this project is
+budgeted to. Authentication → Sign In / Providers → turn it off. Invitations
+keep working: they go through the service-role `/auth/v1/invite` endpoint.
+
 ### What has NOT been run
 
 - No live Gemini call. The provider adapter has never spoken to Google.
