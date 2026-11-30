@@ -161,7 +161,7 @@ export function TodayScreen(): ReactNode {
       ) : (
         <EmptyState
           title="No periods scheduled today"
-          body="Add your timetable and Today will show your next period, its lesson, and a warm-up quiz."
+          body="Add your timetable and Today will show your next period, its lesson, and the day's tasks."
           action={
             <Link to="/planner" className="btn btn-primary">
               Set up your timetable

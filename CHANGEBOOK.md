@@ -14,6 +14,39 @@ if it were finished; [docs/STATUS.md](docs/STATUS.md) holds the full picture.
 
 ## [Unreleased]
 
+### Fixed — classroom-visible defects
+
+- **Class Mode no longer projects an unrelated quiz's answer key.** The offline
+  bundler asked for the teacher's 50 most recently updated quizzes and took the
+  first one, then stored that quiz's presentation **and its answers** against
+  this lesson. In airplane mode the projector showed a quiz from another subject
+  and "Reveal answer" showed its answers, in front of a class. The online path
+  had been half-fixed by filtering a page of 100 client-side, which left a
+  second bug: past 100 quizzes the right one falls off the page and the lesson
+  silently appears to have none. Both now pass `lessonId` and filter **in SQL**
+  (`ListQuerySchema`, `GET /api/quizzes`).
+- **A carry-forward can be closed.** `resolved_at` was only ever read, never
+  written by anything, so every carried topic stayed in "Worth revisiting" for
+  the life of the workspace — which teaches a teacher to ignore the most
+  actionable part of Review. `PATCH /api/carry-forward/:id` plus a "Mark taught"
+  button. Owner-scoped, because a colleague cannot know that your class has been
+  taught; re-opening is allowed; and the schema takes a boolean, not a
+  timestamp, so a wrong device clock cannot backdate when a topic was taught.
+- **The offline download ceiling now exists.** `LIMITS.offlineLessons` (200) had
+  **zero references** anywhere, so the brief's acceptance criterion was simply
+  untrue. Enforced in `saveForOffline`, with re-downloading a lesson already
+  held always allowed — refusing it would block refreshing the very lesson a
+  teacher is about to teach, exactly when they are at the limit.
+- **Today no longer promises a feature that does not exist** ("a warm-up quiz").
+
+### Added — tests for the schemas that had none
+
+`shared/api.ts` is the mass-assignment boundary and had no test file at all.
+That gap had already cost twice: the admin settings panel's dead Save buttons,
+and the missing `lessonId` filter above. 15 cases now pin the field names the
+client must send, that ownership fields are refused, that only implemented AI
+providers are accepted, and that **no spelling of an API key is accepted**.
+
 ### Added — the AI assistant is live
 
 - **GroqCloud adapter** (`worker/ai/groq.ts`), and the assistant now works end to

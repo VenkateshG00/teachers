@@ -22,6 +22,7 @@
  *    server's split, so an offline Class Mode cannot accidentally render them.
  */
 
+import { LIMITS } from '../../shared/constants.js';
 import type { PresentationLesson, PresentationQuiz } from '../../shared/present.js';
 import type { QuizAnswer } from '../../shared/quiz.js';
 
@@ -150,7 +151,37 @@ export interface DownloadBundle {
  * of a class. If verification fails, the entry stays `ready: false` and the UI
  * says the download is incomplete.
  */
+/**
+ * Thrown when the per-account download ceiling is reached.
+ *
+ * A named error rather than a false return, because "we did not save it because
+ * you are at the limit" and "we tried to save it and the read-back failed" need
+ * different words: one is a tidy-up instruction, the other is a fault.
+ */
+export class DownloadLimitReached extends Error {
+  constructor(readonly limit: number) {
+    super(`Only ${limit} lessons can be saved for offline use.`);
+    this.name = 'DownloadLimitReached';
+  }
+}
+
 export async function saveForOffline(userId: string, bundle: DownloadBundle): Promise<boolean> {
+  /*
+   * The ceiling from the brief (LIMITS.offlineLessons), which until now existed
+   * as a constant with ZERO references -- so the acceptance criterion
+   * "the per-account download ceiling is 200 lessons" was simply not true.
+   *
+   * Counted before writing, and re-downloading a lesson already held is always
+   * allowed: it replaces an entry rather than adding one, and refusing it would
+   * block refreshing an edited lesson precisely when a teacher is at the limit
+   * and most needs the one they are about to teach.
+   */
+  const existing = await listDownloads(userId);
+  const alreadyHeld = existing.some((entry) => entry.lessonId === bundle.lessonId);
+  if (!alreadyHeld && existing.length >= LIMITS.offlineLessons) {
+    throw new DownloadLimitReached(LIMITS.offlineLessons);
+  }
+
   await put(userId, 'presentation', bundle.lessonId, bundle.presentation);
 
   if (bundle.quiz) {

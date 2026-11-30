@@ -164,14 +164,19 @@ export function ClassModeScreen({ lessonId }: { lessonId: string }): ReactNode {
     if (!online) return;
     try {
       /*
-       * Match the quiz to THIS lesson. Taking quizzes[0] put whichever quiz the
-       * teacher had most recently touched on the projector — any subject, any
-       * class — and "Reveal answer" then showed that unrelated quiz's answers.
+       * Match the quiz to THIS lesson, IN SQL.
+       *
+       * Two bugs lived here. Taking quizzes[0] put whichever quiz the teacher
+       * had most recently touched on the projector — any subject, any class —
+       * and "Reveal answer" showed that unrelated quiz's answers. Fixing it by
+       * filtering a page of 100 client-side left the second: past 100 quizzes
+       * the right one falls off the page and the lesson silently appears to
+       * have no quiz at all. A `lessonId` filter removes both.
        */
-      const list = await api.get<{ quizzes: { id: string; title: string; lesson_id: string | null }[] }>(
-        `/api/quizzes?scope=mine&limit=100`,
+      const list = await api.get<{ quizzes: { id: string; title: string }[] }>(
+        `/api/quizzes?scope=mine&lessonId=${lessonId}&limit=1`,
       );
-      const linked = list.quizzes.find((q) => q.lesson_id === lessonId);
+      const linked = list.quizzes[0];
       if (!linked) return;
       const response = await api.get<{ title: string; presentation: PresentationQuiz }>(
         `/api/quizzes/${linked.id}/presentation`,

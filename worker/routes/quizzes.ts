@@ -45,6 +45,9 @@ export function registerQuizRoutes(router: Router<AuthedContext>): void {
     if (query.subjectId) filters.push(['subject_id', 'eq', query.subjectId]);
     if (query.classId) filters.push(['class_id', 'eq', query.classId]);
     if (query.status) filters.push(['status', 'eq', query.status]);
+    // Filtered in SQL, not by the caller. A client that fetches a page and
+    // picks a match can only ever be right about the quizzes on that page.
+    if (query.lessonId) filters.push(['lesson_id', 'eq', query.lessonId]);
     if (query.scope === 'mine') filters.push(['owner_id', 'eq', ctx.principal.user.userId]);
 
     const rows = await db.select('quizzes', {

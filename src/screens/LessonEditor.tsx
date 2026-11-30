@@ -244,9 +244,23 @@ export function LessonEditorScreen({ lessonId }: { lessonId: string }): ReactNod
     try {
       const [presentation, quizzes] = await Promise.all([
         api.get<{ presentation: PresentationLesson }>(`/api/lessons/${lessonId}/presentation`),
-        api.get<{ quizzes: { id: string; title: string }[] }>(`/api/quizzes?scope=mine&limit=50`),
+        /*
+         * Filtered BY LESSON in SQL. This used to fetch the teacher's 50 most
+         * recently updated quizzes and take the first one, so the bundle stored
+         * an unrelated quiz's presentation AND its answer key against this
+         * lesson -- and in airplane mode Class Mode projected that quiz and
+         * revealed those answers in front of a class.
+         *
+         * Asking the server for the right row is the fix. Picking from a page
+         * client-side can only ever be right about the quizzes on that page.
+         */
+        api.get<{ quizzes: { id: string; title: string }[] }>(
+          `/api/quizzes?scope=mine&lessonId=${lessonId}&limit=1`,
+        ),
       ]);
 
+      // No quiz for this lesson means no quiz in the bundle. Previously this
+      // branch was unreachable, because some quiz was almost always returned.
       const linked = quizzes.quizzes[0] ?? null;
       let quizBundle = null;
       let answers = null;

@@ -42,6 +42,7 @@ export function ReviewScreen(): ReactNode {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [converting, setConverting] = useState<string | null>(null);
+  const [resolving, setResolving] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
   const from = startOfWeek(anchor);
@@ -67,6 +68,31 @@ export function ReviewScreen(): ReactNode {
   useEffect(() => {
     void load();
   }, [load]);
+
+  /** Close a carry-forward, then reload so the list reflects it. */
+
+  const resolveCarryForward = async (id: string): Promise<void> => {
+
+    setResolving(id);
+
+    try {
+
+      await api.patch(`/api/carry-forward/${id}`, { resolved: true });
+
+      await load();
+
+    } catch (caught) {
+
+      setError(caught instanceof Error ? caught.message : 'Could not update that.');
+
+    } finally {
+
+      setResolving(null);
+
+    }
+
+  };
+
 
   const convertToTask = async (reason: string): Promise<void> => {
     setConverting(reason);
@@ -207,14 +233,38 @@ export function ReviewScreen(): ReactNode {
                       <Badge tone={suggestion.kind === 'low_quiz_average' ? 'warning' : 'info'}>
                         {suggestion.kind.replace(/_/g, ' ')}
                       </Badge>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        loading={converting === suggestion.reason}
-                        onClick={() => void convertToTask(suggestion.reason)}
-                      >
-                        Make a task
-                      </Button>
+                      <div className="row">
+                        {/*
+                          A carried-forward topic is the one suggestion a
+                          teacher can actually finish, so it gets the action
+                          that finishes it. Without this, `resolved_at` was
+                          never written by anything and the list grew for the
+                          life of the workspace — which teaches a teacher to
+                          stop reading the section.
+
+                          The id comes from the suggestion's own evidence, so
+                          the button acts on the record the text is about.
+                        */}
+                        {suggestion.kind === 'carried_forward' &&
+                        suggestion.evidence[0]?.type === 'carry_forward' ? (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            loading={resolving === suggestion.evidence[0].id}
+                            onClick={() => void resolveCarryForward(suggestion.evidence[0]!.id)}
+                          >
+                            Mark taught
+                          </Button>
+                        ) : null}
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          loading={converting === suggestion.reason}
+                          onClick={() => void convertToTask(suggestion.reason)}
+                        >
+                          Make a task
+                        </Button>
+                      </div>
                     </div>
                     <p>{suggestion.reason}</p>
                     {/* The evidence is named, so a teacher can check the claim. */}

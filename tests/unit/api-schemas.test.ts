@@ -1,0 +1,132 @@
+/**
+ * Request and query schemas from `shared/api.ts`.
+ *
+ * These schemas are a security boundary, not a convenience: every one is
+ * `.strict()`, which is the mass-assignment guard (AGENTS.md rule 2). They had
+ * no test at all, and that gap has now cost twice:
+ *
+ *   - the admin settings panel sent snake_case keys to a camelCase `.strict()`
+ *     schema, so every Save was rejected and both buttons silently did nothing;
+ *   - `ListQuerySchema` had no way to say "for THIS lesson", so the offline
+ *     bundler took the first of a page of quizzes and stored that quiz's ANSWER
+ *     KEY against an unrelated lesson.
+ *
+ * So the tests below check two things the type system cannot: that the
+ * ownership-bearing fields are refused, and that the field NAMES are the ones
+ * the client actually sends.
+ */
+
+import { describe, it, expect } from 'vitest';
+import { ListQuerySchema, UpdateSchoolSettingsSchema } from '../../shared/api.js';
+
+const UUID = '11b0c7db-828a-4410-9d61-b2a0e46e9c64';
+
+describe('ListQuerySchema', () => {
+  it('accepts lessonId, so content can be narrowed to one lesson', () => {
+    // Without this the offline bundler cannot ask for the right quiz, and the
+    // consequence is an unrelated answer key on a projector.
+    const result = ListQuerySchema.safeParse({ lessonId: UUID });
+    expect(result.success).toBe(true);
+    if (result.success) expect(result.data.lessonId).toBe(UUID);
+  });
+
+  it('rejects a lessonId that is not a uuid', () => {
+    expect(ListQuerySchema.safeParse({ lessonId: 'not-a-uuid' }).success).toBe(false);
+    // Reaching PostgREST as a raw filter value is exactly what must not happen.
+    expect(ListQuerySchema.safeParse({ lessonId: "' or '1'='1" }).success).toBe(false);
+  });
+
+  it('leaves lessonId undefined when absent, so the filter is simply not applied', () => {
+    const result = ListQuerySchema.parse({});
+    expect(result.lessonId).toBeUndefined();
+  });
+
+  it('refuses an unknown key rather than ignoring it', () => {
+    // The strictness that caught the admin panel's snake_case payload.
+    const result = ListQuerySchema.safeParse({ lesson_id: UUID });
+    expect(result.success).toBe(false);
+  });
+
+  it('never accepts an ownership-bearing field', () => {
+    for (const field of ['workspaceId', 'workspace_id', 'ownerId', 'owner_id']) {
+      expect(ListQuerySchema.safeParse({ [field]: UUID }).success).toBe(false);
+    }
+  });
+
+  it('defaults scope to the caller own content, not to everything', () => {
+    // A default of 'all' would widen every list endpoint at once.
+    expect(ListQuerySchema.parse({}).scope).toBe('mine');
+  });
+
+  it('caps limit so one request cannot ask for the whole table', () => {
+    expect(ListQuerySchema.safeParse({ limit: 100_000 }).success).toBe(false);
+    expect(ListQuerySchema.safeParse({ limit: 0 }).success).toBe(false);
+  });
+
+  it('coerces limit and offset from query strings', () => {
+    const result = ListQuerySchema.parse({ limit: '10', offset: '20' });
+    expect(result.limit).toBe(10);
+    expect(result.offset).toBe(20);
+  });
+});
+
+describe('UpdateSchoolSettingsSchema', () => {
+  it('uses the camelCase names the client must send', () => {
+    /*
+     * The regression this pins. The admin panel sent the snake_case READ shape
+     * (`ai_per_teacher_per_day`) to this schema for its whole existence, and
+     * `.strict()` rejected every save with "Unrecognized keys". Nothing failed
+     * loudly, because the panel showed the error in a place nobody connected to
+     * the Save button.
+     */
+    const result = UpdateSchoolSettingsSchema.safeParse({
+      aiPerTeacherPerDay: 25,
+      aiPerWorkspacePerDay: 60,
+      defaultLanguage: 'en',
+      teachingDays: ['monday'],
+    });
+    expect(result.success).toBe(true);
+  });
+
+  it('rejects the snake_case shape outright', () => {
+    const result = UpdateSchoolSettingsSchema.safeParse({ ai_per_teacher_per_day: 25 });
+    expect(result.success).toBe(false);
+  });
+
+  it('accepts only providers this build has an adapter for', () => {
+    expect(UpdateSchoolSettingsSchema.safeParse({ aiProvider: 'groq' }).success).toBe(true);
+    expect(UpdateSchoolSettingsSchema.safeParse({ aiProvider: 'gemini' }).success).toBe(true);
+    // Not implemented here. Must be refused before it reaches a provider
+    // factory, whatever a settings row might contain.
+    expect(UpdateSchoolSettingsSchema.safeParse({ aiProvider: 'openai' }).success).toBe(false);
+    expect(UpdateSchoolSettingsSchema.safeParse({ aiProvider: 'grok' }).success).toBe(false);
+  });
+
+  it('has no field for an API key, in any spelling', () => {
+    // Keys are Worker secrets. Accepting one here would put it in a request
+    // body, a workspaces row, an audit entry and every settings response.
+    for (const field of ['apiKey', 'api_key', 'groqApiKey', 'GROQ_API_KEY', 'key', 'aiApiKey']) {
+      expect(UpdateSchoolSettingsSchema.safeParse({ [field]: 'gsk_secret' }).success).toBe(false);
+    }
+  });
+
+  it('allows a null model, to clear a pin and return to the default', () => {
+    const result = UpdateSchoolSettingsSchema.safeParse({ aiModel: null });
+    expect(result.success).toBe(true);
+  });
+
+  it('accepts only the documented reasoning efforts', () => {
+    expect(UpdateSchoolSettingsSchema.safeParse({ aiReasoningEffort: 'low' }).success).toBe(true);
+    expect(UpdateSchoolSettingsSchema.safeParse({ aiReasoningEffort: null }).success).toBe(true);
+    expect(UpdateSchoolSettingsSchema.safeParse({ aiReasoningEffort: 'max' }).success).toBe(false);
+  });
+
+  it('keeps the AI ceilings inside the range the database also enforces', () => {
+    // Mirrors the CHECK constraints in 0001_core.sql, so a bad value is a 400
+    // rather than a 500 from Postgres.
+    expect(UpdateSchoolSettingsSchema.safeParse({ aiPerTeacherPerDay: 501 }).success).toBe(false);
+    expect(UpdateSchoolSettingsSchema.safeParse({ aiPerWorkspacePerDay: 2001 }).success).toBe(false);
+    expect(UpdateSchoolSettingsSchema.safeParse({ aiPerTeacherPerDay: -1 }).success).toBe(false);
+    expect(UpdateSchoolSettingsSchema.safeParse({ aiPerTeacherPerDay: 0 }).success).toBe(true);
+  });
+});

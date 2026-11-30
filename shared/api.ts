@@ -442,6 +442,16 @@ export const ImportCommitSchema = z
 
 /* --------------------------------------------------------------------- queries */
 
+/**
+ * Close or re-open a carry-forward.
+ *
+ * A boolean, not a timestamp: the server decides when "now" is. Accepting a
+ * client-supplied date would let a device with a wrong clock, or a crafted
+ * request, backdate when a topic was taught — and that record feeds the Review
+ * screen a head teacher reads.
+ */
+export const ResolveCarryForwardSchema = z.object({ resolved: z.boolean() }).strict();
+
 export const ListQuerySchema = z
   .object({
     limit: z.coerce.number().int().min(1).max(LIMITS.pageSize).default(50),
@@ -449,6 +459,16 @@ export const ListQuerySchema = z
     subjectId: uuid.optional(),
     classId: uuid.optional(),
     termId: uuid.optional(),
+    /**
+     * Narrow to the content attached to one lesson.
+     *
+     * Added because its absence was a classroom-visible defect: the offline
+     * bundler had no way to ask "the quiz for THIS lesson", so it took the
+     * first of the teacher's 50 most recently updated quizzes and stored that
+     * quiz's ANSWER KEY against this lesson. In airplane mode Class Mode then
+     * projected an unrelated quiz and revealed its answers.
+     */
+    lessonId: uuid.optional(),
     grade: z.string().trim().max(20).optional(),
     language: z.enum(LANGUAGES).optional(),
     status: z.enum(CONTENT_STATUSES).optional(),

@@ -15,11 +15,12 @@
 
 import { ApiError } from '../../shared/errors.js';
 import {
-  CreateLessonSchema,
-  UpdateLessonSchema,
-  CopyLessonSchema,
   CarryForwardSchema,
+  CopyLessonSchema,
+  CreateLessonSchema,
   ListQuerySchema,
+  ResolveCarryForwardSchema,
+  UpdateLessonSchema,
 } from '../../shared/api.js';
 import { LessonBodySchema } from '../../shared/lesson.js';
 import type { LessonBody } from '../../shared/lesson.js';
@@ -320,6 +321,42 @@ export function registerLessonRoutes(router: Router<AuthedContext>): void {
     });
 
     return json({ carryForward: row }, 201);
+  });
+
+  /**
+   * Close a carry-forward: "I have now taught this."
+   *
+   * Without it `resolved_at` was only ever READ, never written, so every
+   * carry-forward stayed in "Worth revisiting" forever. The list grew for the
+   * life of the workspace and the Review screen's most actionable section was
+   * the one that could never be cleared — which teaches a teacher to ignore it.
+   *
+   * Scoped to the owner, not just the workspace: a carry-forward is one
+   * teacher's note about their own class, and a colleague marking it taught
+   * would be asserting something they cannot know. RLS already restricts the
+   * rows; this makes the intent explicit at the route.
+   */
+  router.patch('/api/carry-forward/:id', async (ctx, params) => {
+    const id = requireUuid(params, 'id');
+    const input = await readJson(ctx.request, ResolveCarryForwardSchema);
+    const db = userClient(ctx.principal, ctx.env);
+
+    const [row] = await db.update(
+      'carry_forwards',
+      // Re-opening is allowed: a teacher who closes one by mistake should not
+      // need an administrator to undo it.
+      { resolved_at: input.resolved ? new Date().toISOString() : null },
+      {
+        filters: [
+          ['id', 'eq', id],
+          ['workspace_id', 'eq', ctx.principal.membership.workspaceId],
+          ['owner_id', 'eq', ctx.principal.user.userId],
+        ],
+        select: 'id,topic_id,from_period_date,to_period_date,to_period_key,reason,note,resolved_at',
+      },
+    );
+    if (!row) throw new ApiError('not_found');
+    return json({ carryForward: row });
   });
 
   router.get('/api/carry-forward', async (ctx) => {
