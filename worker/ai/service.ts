@@ -23,25 +23,55 @@
  */
 
 import { ApiError } from '../../shared/errors.js';
+import { availableAiProviders } from '../env.js';
 import type { Config, Env } from '../env.js';
 import type { Logger } from '../log.js';
 import type { Principal } from '../auth.js';
+import type { AiProviderName } from '../../shared/constants.js';
 import { serviceClient } from '../supabase.js';
 import { todayInZone } from '../../shared/time.js';
 import { createGeminiProvider } from './gemini.js';
 import { createGroqProvider } from './groq.js';
-import type { AiProvider, AiRequest } from './provider.js';
+import type { AiOutcome, AiProvider, AiRequest } from './provider.js';
 
 /** The adapter default when no model is pinned. Mirrors worker/env.ts. */
 function defaultModelFor(provider: string): string {
   return provider === 'groq' ? 'openai/gpt-oss-120b' : 'gemini-2.5-flash';
 }
 
-/** What a workspace has chosen, as stored by migration 0012. */
+/** What a workspace has chosen, as stored by migrations 0012 and 0013. */
 export interface WorkspaceAiChoice {
   readonly provider?: string | null;
   readonly model?: string | null;
   readonly reasoningEffort?: 'low' | 'medium' | 'high' | null;
+  readonly fallbackProvider?: string | null;
+}
+
+/**
+ * Whether a failed outcome is worth trying the other provider for.
+ *
+ * TRUE for a spent limit, a refused key, and the provider's own faults: a
+ * second provider genuinely might answer.
+ *
+ * FALSE for everything else, and that half matters more. A 400 or 422 means OUR
+ * request was wrong, so the fallback would fail identically — it would just
+ * cost a second call and double the latency before showing the same error. A
+ * timeout is excluded for a different reason: the request may still be running
+ * at the first provider, and on a free tier its tokens are already spent.
+ * `invalid_output` is excluded because the model answered and we rejected it;
+ * asking a different model to produce the same JSON is a quality retry, not
+ * failover, and the teacher should decide whether to spend that.
+ */
+export function worthFailingOverFor(outcome: AiOutcome): boolean {
+  if (outcome.status === 'quota') return true;
+  if (outcome.status !== 'error') return false;
+  return (
+    outcome.reason === 'http_401' ||
+    outcome.reason === 'http_403' ||
+    outcome.reason === 'http_500' ||
+    outcome.reason === 'http_502' ||
+    outcome.reason === 'http_503'
+  );
 }
 
 /**
@@ -236,8 +266,9 @@ export async function runAiRequest(options: RunOptions): Promise<AiRunResult> {
       ai_provider: string | null;
       ai_model: string | null;
       ai_reasoning_effort: 'low' | 'medium' | 'high' | null;
+      ai_fallback_provider: string | null;
     }>('workspaces', {
-      select: 'ai_provider,ai_model,ai_reasoning_effort',
+      select: 'ai_provider,ai_model,ai_reasoning_effort,ai_fallback_provider',
       filters: [['id', 'eq', principal.membership.workspaceId]],
       limit: 1,
     });
@@ -246,6 +277,7 @@ export async function runAiRequest(options: RunOptions): Promise<AiRunResult> {
         provider: row.ai_provider,
         model: row.ai_model,
         reasoningEffort: row.ai_reasoning_effort,
+        fallbackProvider: row.ai_fallback_provider,
       };
     }
   } catch {
@@ -259,8 +291,59 @@ export async function runAiRequest(options: RunOptions): Promise<AiRunResult> {
     log.warn({ code: 'ai.provider_settings_unreadable' });
   }
 
-  const provider = resolveProvider(env, config, choice);
-  const outcome = await provider.generate(options.aiRequest);
+  let provider = resolveProvider(env, config, choice);
+  let outcome = await provider.generate(options.aiRequest);
+
+  /*
+   * One failover attempt, to a DIFFERENT provider.
+   *
+   * No second quota reservation: this is still one logical request, already
+   * reserved above, and charging a teacher twice because their school's first
+   * provider was exhausted would be absurd. The idempotency key is unchanged
+   * too, so a client retry still replays rather than re-spending.
+   *
+   * Only one attempt, and never back to the provider just tried. A chain would
+   * let a single teacher's one request burn several providers' limits on a bad
+   * afternoon, and the time budget matters as well -- a Worker request a teacher
+   * is waiting on cannot keep trying.
+   */
+  const fallbackName = choice.fallbackProvider?.trim();
+  if (
+    fallbackName &&
+    fallbackName !== provider.name &&
+    worthFailingOverFor(outcome) &&
+    availableAiProviders(env).includes(fallbackName as AiProviderName)
+  ) {
+    // Typed fields, so this cannot carry prompt text or a key: `LogFields` has
+    // no free-text member by design.
+    log.warn({
+      code: 'ai.failover',
+      aiProvider: provider.name,
+      aiFallbackProvider: fallbackName,
+      aiStatus: outcome.status,
+    });
+    try {
+      const fallback = resolveProvider(env, config, {
+        provider: fallbackName,
+        // A model pinned for the first provider is meaningless to the second,
+        // and sending it would fail with a 404 that looks like the fallback
+        // itself being broken.
+        model: null,
+        reasoningEffort: choice.reasoningEffort,
+      });
+      const second = await fallback.generate(options.aiRequest);
+      // Keep the better outcome. If the fallback also fails, the teacher should
+      // see the FIRST provider's reason -- that is the one they configured.
+      if (second.status === 'ok') {
+        provider = fallback;
+        outcome = second;
+      }
+    } catch {
+      // A misconfigured fallback must not turn a clean "limit reached" into an
+      // internal error. The original outcome stands.
+      log.warn({ code: 'ai.failover_unavailable' });
+    }
+  }
 
   const finish = async (
     status: 'ok' | 'invalid_output' | 'timeout' | 'error',

@@ -51,21 +51,17 @@
    * Telugu needs a font with real Telugu coverage; the Latin default stacks
    * have none.
    *
-   * CURRENT STATE, stated plainly: no Telugu webfont is bundled. The stack
-   * below names "Noto Sans Telugu" first, which resolves only if the device
-   * already has it, and then falls back to the system Telugu faces that
-   * Android, Windows and macOS ship. In practice Telugu renders on every
-   * target device, but the exact face — and therefore the metrics the spacing
-   * below was tuned against — is the device's choice, not ours.
+   * Noto Sans Telugu is now BUNDLED (`public/fonts/`, declared in base.css), so
+   * Telugu renders in a face we chose and tuned the spacing below against,
+   * rather than whatever the device happens to ship. The brief calls Telugu
+   * typography a hard requirement, and "it usually looks fine on Android" is
+   * not the same as knowing what a teacher's projector will show.
    *
-   * To make it deterministic: add a subset Noto Sans Telugu woff2 to
-   * public/fonts/, declare an @font-face in base.css with font-display: swap,
-   * and preload it from index.html. The CSP already allows font-src 'self',
-   * and the service worker precache glob already includes woff2, so a bundled
-   * font would work offline with no further change. It is not done here
-   * because a font file could not be fetched in the build environment.
+   * The bundled file is kept in the stack's first position, and the system
+   * faces stay behind it: if the font request ever fails, Telugu still renders
+   * rather than falling back to boxes.
    *
-   * See docs/DESIGN_SYSTEM.md §4.
+   * See public/fonts/README.md for provenance and the OFL obligations.
    */
   --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto,
     "Helvetica Neue", Arial, sans-serif;

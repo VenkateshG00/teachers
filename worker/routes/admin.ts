@@ -262,7 +262,7 @@ export function registerAdminRoutes(router: Router<AuthedContext>): void {
     const db = userClient(ctx.principal, ctx.env);
     const [row] = await db.select('workspaces', {
       select:
-        'id,name,timezone,teaching_days,default_language,ai_per_teacher_per_day,ai_per_workspace_per_day,ai_provider,ai_model,ai_reasoning_effort',
+        'id,name,timezone,teaching_days,default_language,ai_per_teacher_per_day,ai_per_workspace_per_day,ai_provider,ai_model,ai_reasoning_effort,ai_fallback_provider',
       filters: [['id', 'eq', ctx.principal.membership.workspaceId]],
       limit: 1,
     });
@@ -331,12 +331,55 @@ export function registerAdminRoutes(router: Router<AuthedContext>): void {
     if (input.aiReasoningEffort !== undefined) {
       patch.ai_reasoning_effort = input.aiReasoningEffort;
     }
+    if (input.aiFallbackProvider !== undefined) {
+      if (input.aiFallbackProvider !== null) {
+        if (!availableAiProviders(ctx.env).includes(input.aiFallbackProvider)) {
+          throw new ApiError('validation_failed', {
+            fields: {
+              aiFallbackProvider:
+                'No API key is configured for that provider on this deployment. ' +
+                'Set it as a Worker secret first.',
+            },
+          });
+        }
+        /*
+         * A fallback identical to the primary is refused rather than silently
+         * ignored. Saving it would read as working failover on a settings page
+         * while doing nothing at all — and the school would only find out on
+         * the day the provider went down.
+         */
+        /*
+         * The primary may be changing in this same request, so the one being
+         * saved takes precedence over the one already stored. Comparing only
+         * against the stored value would let a single save set both providers
+         * to the same thing.
+         */
+        let primary: string | undefined = patch.ai_provider as string | undefined;
+        if (primary === undefined) {
+          const [current] = await db.select<{ ai_provider: string }>('workspaces', {
+            select: 'ai_provider',
+            filters: [['id', 'eq', workspaceId]],
+            limit: 1,
+          });
+          primary = current?.ai_provider;
+        }
+        if (primary && input.aiFallbackProvider === primary) {
+          throw new ApiError('validation_failed', {
+            fields: {
+              aiFallbackProvider:
+                'The fallback must be a different provider from the main one.',
+            },
+          });
+        }
+      }
+      patch.ai_fallback_provider = input.aiFallbackProvider;
+    }
     if (Object.keys(patch).length === 0) throw new ApiError('invalid_request');
 
     const [row] = await db.update('workspaces', patch, {
       filters: [['id', 'eq', workspaceId]],
       select:
-        'id,name,timezone,teaching_days,default_language,ai_per_teacher_per_day,ai_per_workspace_per_day,ai_provider,ai_model,ai_reasoning_effort',
+        'id,name,timezone,teaching_days,default_language,ai_per_teacher_per_day,ai_per_workspace_per_day,ai_provider,ai_model,ai_reasoning_effort,ai_fallback_provider',
     });
 
     const aiChanged =

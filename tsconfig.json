@@ -29,6 +29,7 @@
     "tests/unit/http.test.ts",
     "tests/unit/ai-provider.test.ts",
     "tests/unit/ai-prompts.test.ts",
-    "tests/unit/ai-groq.test.ts"
+    "tests/unit/ai-groq.test.ts",
+    "tests/unit/ai-failover.test.ts"
   ]
 }

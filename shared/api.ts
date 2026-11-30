@@ -441,6 +441,16 @@ export const UpdateSchoolSettingsSchema = z
     // null clears the pin and returns to the Worker's default for the provider.
     aiModel: shortText(120).nullable().optional(),
     aiReasoningEffort: z.enum(AI_REASONING_EFFORTS).nullable().optional(),
+    /**
+     * Tried once when the chosen provider is out of quota or refuses the call.
+     * null disables failover.
+     *
+     * A second PROVIDER, not a second key: every API key in one Groq account
+     * draws on one organisation-wide pool, so extra keys buy nothing, and
+     * extra accounts are forbidden by Groq's acceptable-use policy. Two
+     * different companies' free tiers are genuinely independent.
+     */
+    aiFallbackProvider: z.enum(AI_PROVIDERS).nullable().optional(),
   })
   .strict();
 

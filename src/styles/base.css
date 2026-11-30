@@ -1,5 +1,33 @@
 /* Reset, element defaults, and the shared component classes. */
 
+/*
+ * Bundled Telugu face. See public/fonts/README.md for provenance and the OFL
+ * obligations (the licence text ships beside the font because the OFL requires
+ * it to travel with the file).
+ *
+ * `font-weight: 400 600` is not a typo: this is a VARIABLE font and one file
+ * serves both weights, which is why there is a single @font-face here rather
+ * than one per weight.
+ *
+ * `font-display: swap` is deliberate. Telugu text appears in a fallback face
+ * first and reflows when the bundled one arrives. The alternative, `block`,
+ * hides the text for up to three seconds — and a teacher opening a lesson in
+ * front of a waiting class should see words immediately, even briefly in the
+ * wrong face.
+ *
+ * `unicode-range` keeps the browser from downloading this file at all on a
+ * page with no Telugu on it, which is most of the interface in English mode.
+ */
+@font-face {
+  font-family: "Noto Sans Telugu";
+  src: url("/fonts/noto-sans-telugu-subset.woff2") format("woff2");
+  font-weight: 400 600;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+0951-0952, U+0964-0965, U+0B83, U+0C00-0C7F, U+1CD5-1CD6,
+    U+1CD8, U+1CDA, U+1CF2, U+200C;
+}
+
 *,
 *::before,
 *::after { box-sizing: border-box; }

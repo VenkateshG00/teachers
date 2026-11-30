@@ -51,6 +51,7 @@ interface Settings {
   ai_provider: AiProviderName;
   ai_model: string | null;
   ai_reasoning_effort: AiReasoningEffort | null;
+  ai_fallback_provider: AiProviderName | null;
 }
 
 /**
@@ -73,6 +74,7 @@ interface SettingsPatch {
   aiProvider?: AiProviderName;
   aiModel?: string | null;
   aiReasoningEffort?: AiReasoningEffort | null;
+  aiFallbackProvider?: AiProviderName | null;
 }
 
 interface AuditEvent {
@@ -489,6 +491,36 @@ function SettingsPanel(): ReactNode {
           />
         ) : null}
 
+        <SelectField
+          label="If that provider is unavailable, try"
+          value={settings.ai_fallback_provider ?? ''}
+          options={[
+            { value: '', label: 'Nothing — show “limit reached” instead' },
+            ...AI_PROVIDERS.filter((name) => name !== settings.ai_provider).map((name) => ({
+              value: name,
+              label:
+                AI_PROVIDER_LABELS[name] +
+                (available.includes(name) ? '' : ' — no key configured on the server'),
+              disabled: !available.includes(name),
+            })),
+          ]}
+          onChange={(value) =>
+            setSettings({
+              ...settings,
+              ai_fallback_provider: (value || null) as AiProviderName | null,
+            })
+          }
+          hint="Tried once, for that one request, when the main provider has reached its limit or refuses the call. It does not spend a second request from your school's daily allowance."
+        />
+
+        <Callout tone="info">
+          A second provider, not a second key. Every API key in one Groq account
+          draws on the same organisation-wide limit, so extra keys there would not
+          raise it — Groq&apos;s documentation says limits &ldquo;apply at the
+          organization level&rdquo;. Two different companies&apos; free tiers are
+          independent, which is why this list offers providers rather than keys.
+        </Callout>
+
         <Button
           variant="primary"
           loading={busy}
@@ -497,6 +529,7 @@ function SettingsPanel(): ReactNode {
               aiProvider: settings.ai_provider,
               aiModel: settings.ai_model,
               aiReasoningEffort: settings.ai_reasoning_effort,
+              aiFallbackProvider: settings.ai_fallback_provider,
             })
           }
         >

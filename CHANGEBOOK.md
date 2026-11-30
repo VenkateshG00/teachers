@@ -14,6 +14,68 @@ if it were finished; [docs/STATUS.md](docs/STATUS.md) holds the full picture.
 
 ## [Unreleased]
 
+### Added — a second provider when the first is exhausted
+
+The owner asked for four or five Groq API keys with automatic failover between
+them. **That does not work, and the reason is in Groq's own documentation:**
+"Rate limits apply at the organization level, not individual users", and spend
+limits "appl[y] organization-wide across all API keys". Every key in one account
+draws on one pool, so five keys share the same 8,000 tokens per minute as one.
+Keys in separate accounts would have separate pools, and Groq's acceptable-use
+policy forbids exactly that — it prohibits use "beyond published parameters,
+rate limits, or use limitations, including by registering multiple accounts or
+orchestrating usage between multiple organizations". So that was not built.
+
+What was built does the same job legitimately: **a fallback PROVIDER** (migration
+`0013`, admin settings). Groq and Google are different companies with genuinely
+independent free tiers.
+
+- Tried **once**, and never back to the provider already tried. A chain would
+  let one teacher's request burn several providers' limits on a bad afternoon,
+  and a teacher is waiting on the response.
+- **No second quota reservation.** It is still one logical request, and charging
+  a teacher twice because the school's first provider was exhausted would be
+  absurd. The idempotency key is unchanged, so a client retry still replays.
+- Fails over for a spent limit, a refused key (401/403) and the provider's own
+  faults (500/502/503). **Not** for 400/422 — our request was wrong, so the
+  second provider fails identically and the only purchase is a longer wait and
+  a spent fallback allowance. Not for a timeout: the first request may still be
+  running and its tokens are already gone. Not for `invalid_output`: the model
+  answered and we rejected it, which is a quality retry the teacher should
+  choose rather than have happen silently.
+- Saving a fallback equal to the primary is refused, rather than ignored — it
+  would read as working failover on a settings page while doing nothing, and
+  the school would find out on the day the provider went down.
+
+### Added — the Telugu font is bundled
+
+The brief calls Telugu typography "a hard requirement, not a nicety", and no
+webfont was shipped: Telugu rendered in whatever face the device happened to
+have, which is not the face the spacing was tuned against. Noto Sans Telugu
+(variable, subset to the Telugu block, 121 KB) is now in `public/fonts/`,
+declared in `base.css`, inside the existing `font-src 'self'` policy, and in the
+service-worker precache — so it works offline. The OFL text ships beside it, as
+the licence requires, and `public/fonts/README.md` records the provenance and
+how to update it. Latin is deliberately excluded: the interface renders Latin
+with the system stack, so bundling it again would add ~100 KB of glyphs every
+device already has.
+
+### Added — the first tests for `src/`
+
+`src/` was 7,500 lines with no tests, and three of today's defects lived there.
+18 cases now cover `src/lib/offline.ts`, chosen first because it is the only
+module that makes a promise to a teacher: "Ready offline" must mean the material
+is on the device. They test the read-back behind that promise, per-account
+separation (a shared staffroom phone), the new download ceiling including the
+case that decides whether it is helpful or cruel — refreshing a lesson already
+held while full — and that an answer key is stored under a kind Class Mode never
+reads.
+
+`fake-indexeddb` is added as a **devDependency**, a considered exception to
+AGENTS.md rule 8: a correct IndexedDB with transactions, indexes and key ranges
+is not "~100 lines you understand". It has no dependencies of its own, reports
+no vulnerabilities, and ships to nobody.
+
 ### Added — the Planner can edit a timetable
 
 Until now the Planner was read-only: the schema, the API and the day-resolution

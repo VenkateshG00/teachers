@@ -29,6 +29,8 @@ export interface LogFields {
   readonly role?: string;
   // AI observability — counts and statuses only, never content.
   readonly aiProvider?: string;
+  /** The provider a failover switched TO. Names only; see worker/ai/service.ts. */
+  readonly aiFallbackProvider?: string;
   readonly aiModel?: string;
   readonly aiMode?: string;
   readonly aiStatus?: string;
