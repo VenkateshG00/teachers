@@ -22,6 +22,14 @@ export type AuditAction =
   | 'teacher.suspend'
   | 'teacher.reactivate'
   | 'teacher.role_change'
+  /**
+   * An administrator read a teacher's own screens, read-only.
+   *
+   * Recorded because the person being read cannot see it happening. This is the
+   * one deliberate exception to teacher isolation, so it leaves a trace by
+   * construction rather than by anyone remembering to add one.
+   */
+  | 'teacher.view_as'
   | 'school.settings_update'
   | 'school.ai_limits_update'
   | 'catalog.subject_create'
@@ -49,6 +57,7 @@ const ALLOWED_METADATA_KEYS = new Set([
   'sent',
   'skipped',
   'failed',
+  'readOnly',
 ]);
 
 function sanitise(metadata: Record<string, unknown>): Record<string, unknown> {

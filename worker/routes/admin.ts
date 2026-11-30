@@ -20,7 +20,7 @@
 import { ApiError } from '../../shared/errors.js';
 import { InviteTeacherSchema, SetMembershipStatusSchema, UpdateSchoolSettingsSchema } from '../../shared/api.js';
 import { json, readJson, requireUuid, Router } from '../http.js';
-import { serviceClient, userClient } from '../supabase.js';
+import { serviceClient, userClient, viewAsClient } from '../supabase.js';
 import { availableAiProviders } from '../env.js';
 import { requireAdmin, requireSuperAdmin } from '../auth.js';
 import { audit } from '../audit.js';
@@ -206,6 +206,132 @@ export function registerAdminRoutes(router: Router<AuthedContext>): void {
       targetId: id,
     });
     return json({ revoked: true });
+  });
+
+  /* ------------------------------------------------------------- view as */
+
+  /**
+   * What one teacher's own screens would show, read-only.
+   *
+   * The owner asked for an icon beside each account that opens it. They were
+   * offered full login and chose read-only after seeing the trade: in a
+   * full-login session a teacher's lesson history would record the TEACHER as
+   * having made the edit, so on the day there is a disagreement about a pupil's
+   * mark the data could not answer the question.
+   *
+   * So this returns data and nothing else. There is no session, no token, and
+   * no write path -- `viewAsClient` throws on insert, update, delete and rpc,
+   * so a view-as session cannot edit a lesson, spend the teacher's AI quota, or
+   * record a result in their name.
+   *
+   * Every call is audited. An administrator reading a colleague's work is a
+   * legitimate thing that should nonetheless leave a trace, because the person
+   * being read cannot see it happening.
+   */
+  router.get('/api/admin/view-as/:id', async (ctx, params) => {
+    requireAdmin(ctx.principal);
+
+    const targetUserId = requireUuid(params, 'id');
+    const workspaceId = ctx.principal.membership.workspaceId;
+    const service = serviceClient(ctx.env);
+
+    /*
+     * The target must be an ACTIVE member of this workspace. Checked against
+     * memberships rather than trusted from the path, so a uuid from anywhere
+     * cannot be used to read a stranger's rows.
+     */
+    const [membership] = await service.select<MembershipRow & { invited_email: string | null }>(
+      'memberships',
+      {
+        select: 'id,user_id,role,status,invited_email',
+        filters: [
+          ['workspace_id', 'eq', workspaceId],
+          ['user_id', 'eq', targetUserId],
+        ],
+        limit: 1,
+      },
+    );
+    if (!membership || membership.status !== 'active') throw new ApiError('not_found');
+
+    /*
+     * An administrator may view a TEACHER. Viewing the owner, or another
+     * administrator, is the owner's own business -- the same line drawn for
+     * suspension, for the same reason: a colleague of equal rank should not be
+     * able to read your work without your knowing.
+     */
+    if (membership.role !== 'teacher') requireSuperAdmin(ctx.principal);
+
+    // Reading your own account through this route is pointless and would make
+    // the audit trail misleading.
+    if (targetUserId === ctx.principal.user.userId) {
+      throw new ApiError('invalid_request', { detail: 'that is your own account' });
+    }
+
+    const db = viewAsClient(targetUserId, ctx.env);
+    const ws: [string, string, string] = ['workspace_id', 'eq', workspaceId];
+
+    const [profile] = await service.select<{ display_name: string }>('profiles', {
+      select: 'display_name',
+      filters: [['id', 'eq', targetUserId]],
+      limit: 1,
+    });
+
+    const [lessons, slots, topics, tasks, results] = await Promise.all([
+      db.select<Record<string, unknown>>('lessons', {
+        select: 'id,title,status,period_date,subject_id,class_id,updated_at',
+        filters: [ws],
+        order: 'updated_at.desc',
+        limit: 25,
+      }),
+      db.select<Record<string, unknown>>('schedule_slots', {
+        select: 'id,weekday,start_time,end_time,subject_id,class_id,period_label,room',
+        filters: [ws],
+        order: 'weekday.asc,start_time.asc',
+        limit: 60,
+      }),
+      db.select<Record<string, unknown>>('syllabus_topics', {
+        select: 'id,title,unit,status,subject_id,class_id,sequence',
+        filters: [ws],
+        order: 'sequence.asc',
+        limit: 100,
+      }),
+      db.select<Record<string, unknown>>('tasks', {
+        select: 'id,title,due_date,status',
+        filters: [ws],
+        order: 'due_date.asc',
+        limit: 25,
+      }),
+      db.select<Record<string, unknown>>('quiz_results', {
+        select: 'id,quiz_id,class_id,present_count,average_percent,recorded_on',
+        filters: [ws],
+        order: 'recorded_on.desc',
+        limit: 25,
+      }),
+    ]);
+
+    await audit(ctx.env, ctx.log, {
+      workspaceId,
+      actorId: ctx.principal.user.userId,
+      action: 'teacher.view_as',
+      targetType: 'membership',
+      targetId: membership.id,
+      metadata: { readOnly: true },
+    });
+
+    return json({
+      teacher: {
+        userId: targetUserId,
+        displayName: profile?.display_name ?? '',
+        email: membership.invited_email,
+        role: membership.role,
+      },
+      readOnly: true,
+      lessons,
+      slots,
+      topics,
+      tasks,
+      results,
+    });
   });
 
   /* ------------------------------------------------- suspend / reactivate */

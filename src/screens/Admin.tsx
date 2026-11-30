@@ -87,6 +87,17 @@ interface SettingsPatch {
   aiFallbackProvider?: AiProviderName | null;
 }
 
+/** What `GET /api/admin/view-as/:id` returns. Read-only by construction. */
+interface ViewAsResponse {
+  teacher: { userId: string; displayName: string; email: string | null; role: Role };
+  readOnly: boolean;
+  lessons: { id: string; title: string; status: string; period_date: string | null }[];
+  slots: { id: string; weekday: string; start_time: string; period_label: string }[];
+  topics: { id: string; title: string; unit: string; status: string }[];
+  tasks: { id: string; title: string; due_date: string | null; status: string }[];
+  results: { id: string; present_count: number; average_percent: number | null; recorded_on: string }[];
+}
+
 interface AuditEvent {
   id: number;
   actor_id: string | null;
@@ -138,6 +149,8 @@ function TeachersPanel(): ReactNode {
   const [inviteRole, setInviteRole] = useState<InvitableRole>('teacher');
   const [busy, setBusy] = useState(false);
   const [suspendTarget, setSuspendTarget] = useState<Teacher | null>(null);
+  const [viewing, setViewing] = useState<string | null>(null);
+  const [viewed, setViewed] = useState<ViewAsResponse | null>(null);
   const [reason, setReason] = useState('');
 
   const load = useCallback(async (): Promise<void> => {
@@ -179,6 +192,45 @@ function TeachersPanel(): ReactNode {
       setBusy(false);
     }
   };
+
+  /**
+
+   * Open a read-only view of one teacher's own screens.
+
+   *
+
+   * No session change: the administrator stays themselves throughout, which is
+
+   * what makes this different from logging in as the teacher. The server
+
+   * records every call, because the person being read cannot see it happening.
+
+   */
+
+  const openViewAs = async (teacher: Teacher): Promise<void> => {
+
+    if (!teacher.user_id) return;
+
+    setViewing(teacher.user_id);
+
+    setError(null);
+
+    try {
+
+      setViewed(await api.get<ViewAsResponse>(`/api/admin/view-as/${teacher.user_id}`));
+
+    } catch (caught) {
+
+      setError(caught instanceof Error ? caught.message : 'Could not open that account.');
+
+    } finally {
+
+      setViewing(null);
+
+    }
+
+  };
+
 
   const setStatus = async (teacher: Teacher, status: 'active' | 'suspended'): Promise<void> => {
     setBusy(true);
@@ -257,6 +309,24 @@ function TeachersPanel(): ReactNode {
                       ) : null}
                     </td>
                     <td>
+                      {/*
+                        The icon the owner asked for. Only for an ACTIVE
+                        teacher: there is nothing to look at on a pending
+                        invitation, and the route refuses a non-teacher unless
+                        the caller is the owner, so offering it would produce a
+                        403 rather than a view.
+                      */}
+                      {teacher.status === 'active' && teacher.user_id ? (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          loading={viewing === teacher.user_id}
+                          onClick={() => void openViewAs(teacher)}
+                          title={`See what ${teacher.invited_email ?? 'this teacher'} sees — read only`}
+                        >
+                          <span aria-hidden="true">◉</span> View as
+                        </Button>
+                      ) : null}
                       {teacher.status === 'active' ? (
                         <Button size="sm" variant="ghost" onClick={() => setSuspendTarget(teacher)}>
                           Suspend
@@ -292,6 +362,8 @@ function TeachersPanel(): ReactNode {
           </div>
         )}
       </Card>
+
+      <ViewAsDialog data={viewed} onClose={() => setViewed(null)} />
 
       <Dialog
         title="Invite a teacher"
@@ -721,5 +793,122 @@ function AuditPanel(): ReactNode {
         </div>
       )}
     </Card>
+  );
+}
+
+/**
+ * A teacher's own screens, read-only.
+ *
+ * Every surface says so, in three places: the title, a banner, and the absence
+ * of a single action. That repetition is deliberate — an administrator who
+ * forgets this is read-only will try to fix something, and the honest moment to
+ * tell them is before they try, not after a 403.
+ *
+ * The owner chose read-only over full login after being shown the trade: in a
+ * full-login session a lesson's history would record the TEACHER as having made
+ * the edit, so on the day there is a disagreement about a pupil's mark the data
+ * could not answer. Nothing here can write, and the server enforces that in
+ * `viewAsClient` rather than trusting this component.
+ */
+function ViewAsDialog({
+  data,
+  onClose,
+}: {
+  readonly data: ViewAsResponse | null;
+  readonly onClose: () => void;
+}): ReactNode {
+  if (!data) return null;
+
+  const who = data.teacher.displayName || data.teacher.email || 'this teacher';
+
+  return (
+    <Dialog title={`Viewing as ${who} — read only`} open onClose={onClose}>
+      <Callout tone="warning">
+        You are looking at {who}&rsquo;s work. You cannot change anything from here, and nothing
+        you do is recorded as theirs. They are not notified, but this view is written to the audit
+        log.
+      </Callout>
+
+      <Card title={`Timetable · ${data.slots.length} periods a week`}>
+        {data.slots.length === 0 ? (
+          <p className="text-muted">No periods set up.</p>
+        ) : (
+          <ul className="plain-list">
+            {data.slots.slice(0, 12).map((slot) => (
+              <li key={slot.id}>
+                {slot.weekday} {slot.start_time?.slice(0, 5)}{' '}
+                <span className="text-muted">{slot.period_label}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Card>
+
+      <Card title={`Lessons · ${data.lessons.length} most recent`}>
+        {data.lessons.length === 0 ? (
+          <p className="text-muted">No lessons written yet.</p>
+        ) : (
+          <ul className="plain-list">
+            {data.lessons.map((lesson) => (
+              <li key={lesson.id}>
+                {lesson.title}{' '}
+                <Badge tone={lesson.status === 'approved' ? 'success' : 'warning'}>
+                  {lesson.status}
+                </Badge>{' '}
+                <span className="text-sm text-muted">{lesson.period_date ?? 'no date'}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Card>
+
+      <Card title={`Syllabus · ${data.topics.filter((t) => t.status === 'taught').length} of ${data.topics.length} taught`}>
+        {data.topics.length === 0 ? (
+          <p className="text-muted">No topics added.</p>
+        ) : (
+          <ul className="plain-list">
+            {data.topics.slice(0, 15).map((topic) => (
+              <li key={topic.id}>
+                {topic.unit ? <span className="text-muted">{topic.unit} · </span> : null}
+                {topic.title} <Badge tone="neutral">{topic.status.replace(/_/g, ' ')}</Badge>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Card>
+
+      <Card title={`Class results · ${data.results.length} recorded`}>
+        {data.results.length === 0 ? (
+          <p className="text-muted">No results recorded.</p>
+        ) : (
+          <ul className="plain-list">
+            {data.results.map((result) => (
+              <li key={result.id}>
+                {result.recorded_on} · {result.present_count} present ·{' '}
+                {result.average_percent === null ? 'no average' : `${result.average_percent}%`}
+              </li>
+            ))}
+          </ul>
+        )}
+      </Card>
+
+      <Card title={`Tasks · ${data.tasks.length}`}>
+        {data.tasks.length === 0 ? (
+          <p className="text-muted">Nothing outstanding.</p>
+        ) : (
+          <ul className="plain-list">
+            {data.tasks.map((task) => (
+              <li key={task.id}>
+                {task.title} <span className="text-sm text-muted">{task.due_date ?? ''}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Card>
+
+      <Button variant="primary" onClick={onClose}>
+        Stop viewing
+      </Button>
+    </Dialog>
   );
 }

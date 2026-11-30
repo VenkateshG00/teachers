@@ -396,3 +396,19 @@
     flex-direction: column;
   }
 }
+
+/* A list with no bullets or indent, for read-only summaries. */
+.plain-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.plain-list > li {
+  padding: var(--space-2) 0;
+  border-bottom: 1px solid var(--c-border);
+}
+
+.plain-list > li:last-child {
+  border-bottom: 0;
+}

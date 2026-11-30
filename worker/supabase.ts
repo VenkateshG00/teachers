@@ -218,6 +218,108 @@ export function preMembershipClient(token: string, env: Env): SupabaseClient {
  * BYPASSES RLS. Every call site must have already established that the caller is
  * permitted, and must scope its own queries by workspace_id.
  */
+/**
+ * Tables a "view as" session may read, and the column that owns each row.
+ *
+ * An ALLOWLIST, not a denylist. A table absent from here cannot be read in a
+ * view-as session at all, so adding a table to the product does not silently
+ * widen what an administrator can see — the omission fails closed.
+ *
+ * `workspace_id` entries are the shared catalogue: every member sees those
+ * anyway, so scoping them to an owner would be meaningless.
+ */
+const VIEW_AS_TABLES: Readonly<Record<string, 'owner_id' | 'workspace_id'>> = {
+  lessons: 'owner_id',
+  quizzes: 'owner_id',
+  quiz_results: 'owner_id',
+  class_logs: 'owner_id',
+  carry_forwards: 'owner_id',
+  tasks: 'owner_id',
+  syllabus_topics: 'owner_id',
+  schedule_slots: 'owner_id',
+  period_exceptions: 'owner_id',
+  extra_periods: 'owner_id',
+  classes: 'owner_id',
+  resources: 'owner_id',
+  subjects: 'workspace_id',
+  terms: 'workspace_id',
+  calendar_days: 'workspace_id',
+  quotes: 'workspace_id',
+};
+
+/**
+ * A READ-ONLY client that sees exactly one teacher's rows.
+ *
+ * Why this exists, and why it is shaped like this. An administrator helping a
+ * teacher needs to see what that teacher sees. They cannot use `userClient`,
+ * because that forwards the teacher's own JWT and an administrator does not
+ * have it. So the read has to go through the service-role key, which bypasses
+ * RLS — and bypassing RLS is exactly the thing this codebase refuses to do
+ * casually (ADR-002).
+ *
+ * The compromise is that RLS is replaced by something narrower, in one place,
+ * rather than by nothing in many:
+ *
+ *   1. every `select` gets the owning column pinned to the target user, built
+ *      here and not accepted from the caller;
+ *   2. tables are allowlisted, so a new table is invisible until someone
+ *      decides it should be visible;
+ *   3. `insert`, `update`, `delete` and `rpc` THROW. A view-as session cannot
+ *      write, cannot spend the teacher's AI quota, and cannot record a mark in
+ *      their name. That is the whole difference between this and impersonation,
+ *      and it is enforced here rather than by remembering not to call them.
+ *
+ * Every use is audited by the route that calls it. The owner chose read-only
+ * over full login after being shown the trade: in full-login mode a teacher's
+ * lesson history would say the teacher edited it, and on the day there is a
+ * disagreement about a pupil's mark the data could not answer.
+ */
+export function viewAsClient(targetUserId: string, env: Env): SupabaseClient {
+  const service = serviceClient(env);
+
+  const refuse = (action: string): never => {
+    throw new ApiError('forbidden', {
+      detail: `view-as is read-only; ${action} is not permitted`,
+    });
+  };
+
+  return {
+    async select<T>(table: string, options: QueryOptions = {}): Promise<T[]> {
+      const ownerColumn = VIEW_AS_TABLES[table];
+      if (!ownerColumn) {
+        // Fails closed: an unlisted table is not readable, rather than readable
+        // without a scope.
+        throw new ApiError('forbidden', {
+          detail: `view-as cannot read ${table}`,
+        });
+      }
+      if (ownerColumn === 'workspace_id') {
+        // Shared catalogue. The route has already pinned the workspace; adding
+        // an owner filter would exclude the shared rows, which have none.
+        return service.select<T>(table, options);
+      }
+      return service.select<T>(table, {
+        ...options,
+        // Appended, not merged over: the caller's filters stay, and this one is
+        // added last so it cannot be displaced by a caller-supplied owner
+        // filter.
+        filters: [...(options.filters ?? []), ['owner_id', 'eq', targetUserId]],
+      });
+    },
+
+    /*
+     * `async`, so these REJECT rather than throwing synchronously. The
+     * interface declares Promise returns, and a sync throw from a function
+     * typed as async-returning escapes a `.catch()` that a caller reasonably
+     * expects to handle it.
+     */
+    insert: async () => refuse('insert'),
+    update: async () => refuse('update'),
+    delete: async () => refuse('delete'),
+    rpc: async () => refuse('rpc'),
+  } as SupabaseClient;
+}
+
 export function serviceClient(env: Env): SupabaseClient {
   if (!env.SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY) {
     throw new ApiError('feature_not_configured', { detail: 'service role not configured' });
