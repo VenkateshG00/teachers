@@ -24,6 +24,14 @@ export interface RateLimitRule {
 export const RATE_LIMITS = {
   /** AI generation. Deliberately tight: the free provider quota is the real scarcity. */
   ai: { limit: 10, windowSeconds: 60 },
+  /*
+   * Browsing DIKSHA is an outbound call that costs someone else's service, but
+   * it is NOT an AI call. Sharing the `ai` bucket meant eleven searches in a
+   * minute left a teacher unable to draft a lesson, and the reverse -- the two
+   * compete for one counter that exists to protect a provider quota DIKSHA has
+   * nothing to do with. Looser than `ai` because browsing is iterative.
+   */
+  diksha: { limit: 20, windowSeconds: 60 },
   /** Ordinary reads and writes. Generous enough that normal use never notices. */
   api: { limit: 240, windowSeconds: 60 },
   /** Writes, which cost more than reads. */

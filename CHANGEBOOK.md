@@ -14,6 +14,49 @@ if it were finished; [docs/STATUS.md](docs/STATUS.md) holds the full picture.
 
 ## [Unreleased]
 
+### Added — DIKSHA search in Resources
+
+Find state-board material on DIKSHA (Government of India) and save a **link**
+to it. The content stays on DIKSHA's servers and opens there; nothing is copied
+into the school's database, which is both a storage decision and a licence one
+— DIKSHA marks most items CC BY 4.0 while the textbooks print "All rights
+reserved", and linking makes that contradiction irrelevant.
+
+The Worker proxies the search so the CSP stays `connect-src 'self'` and a
+teacher's queries are not sent to a third party. Only CC BY 4.0 items are
+requested, and the route has its own rate-limit bucket.
+
+### Fixed — the DIKSHA feature shipped unreachable
+
+The dialog and the Worker route deployed with **nothing to open them**: the
+edit that was supposed to add the button silently did not apply, and the
+release was checked by confirming the API worked and the strings were in the
+bundle — neither of which can tell you a button exists. Two independent
+reviews found it. The check that would have caught it is whether a *handler* is
+wired, not whether a *string* is present.
+
+Also fixed, from those reviews:
+
+- **A DIKSHA search spent the teacher's AI burst allowance.** It shared the
+  `ai` bucket, so eleven searches in a minute left a teacher unable to draft a
+  lesson, and the reverse. Browsing a library and calling a language model are
+  not the same scarce resource; `diksha` is now its own bucket.
+- **A resource could be filed under the wrong class.** `gradeLevel` from DIKSHA
+  is multi-valued and unordered, so taking the first element filed a Class 1
+  search result under grade "9" — or under "Others", which matches no class.
+  The grade the teacher searched for is used instead.
+- **The dialog closed after one save**, so a teacher could never take two
+  results from one search; and because it stays mounted when closed, reopening
+  showed the previous search as though it were current.
+- **Hindi was stored as English.** `LANGUAGES` cannot express Hindi, so
+  offering it meant mislabelling the row. The option is removed rather than
+  kept and wrong.
+- **Whitespace-only DIKSHA titles** failed the save with no visible reason.
+- The privacy comment claimed a teacher's browser never contacts DIKSHA. True
+  of the search; not true of opening an item, which is a direct navigation.
+  Narrowed, because a comment is what the next reader trusts.
+
+
 ### Added — a third role, so office staff are not the owner
 
 Two roles existed, `super_admin` and `teacher`, and the invite route hardcoded

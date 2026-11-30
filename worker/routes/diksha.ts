@@ -18,9 +18,13 @@
  * WHY THE WORKER PROXIES IT rather than the browser calling DIKSHA directly:
  * the CSP is `connect-src 'self' <supabase>`, and widening it to a third-party
  * origin to save one hop would weaken the policy for every page. Proxying also
- * means a teacher's browser never talks to diksha.gov.in, so their IP and
- * reading habits are not handed to a third party as a side effect of using
- * their school's planner.
+ * means a teacher's browser never contacts diksha.gov.in TO SEARCH, so their
+ * queries are not handed to a third party as a side effect of browsing.
+ *
+ * That is a claim about the SEARCH only. Opening an item is a direct
+ * navigation to diksha.gov.in and necessarily tells them the teacher's IP and
+ * what they chose to read — which is unavoidable for content DIKSHA serves,
+ * and is why `rel="noopener noreferrer"` is on that link.
  */
 
 import { ApiError } from '../../shared/errors.js';
@@ -72,13 +76,19 @@ function first(value: string[] | string | undefined): string {
 export function registerDikshaRoutes(router: Router<AuthedContext>): void {
   router.get('/api/diksha/search', async (ctx) => {
     /*
-     * Rate limited as an outbound call, not as an ordinary read. Every request
-     * here costs someone else's service, and a teacher holding a key down
-     * should not turn this school into a nuisance to a government platform.
+     * Parsed BEFORE the limit is charged, so a malformed query string does not
+     * cost a teacher a unit of a bucket they will want in a moment.
      */
-    await enforceRateLimit(ctx.env, ctx.log, 'ai', ctx.principal.user.userId);
-
     const query = parseQuery(ctx.url, DikshaSearchQuerySchema);
+
+    /*
+     * Its OWN bucket. Rate limited because every request here costs someone
+     * else's service and a teacher holding a key down should not make this
+     * school a nuisance to a government platform — but not the `ai` bucket,
+     * which exists to protect a provider quota DIKSHA has nothing to do with.
+     * Sharing it meant browsing DIKSHA locked a teacher out of drafting.
+     */
+    await enforceRateLimit(ctx.env, ctx.log, 'diksha', ctx.principal.user.userId);
 
     const filters: Record<string, string[]> = { primaryCategory: CATEGORIES };
     if (query.medium) filters.se_mediums = [query.medium];
@@ -137,10 +147,27 @@ export function registerDikshaRoutes(router: Router<AuthedContext>): void {
       .filter((raw) => typeof raw.identifier === 'string' && raw.identifier.length > 0)
       .map((raw) => ({
         id: raw.identifier!,
-        title: (raw.name ?? 'Untitled').slice(0, 200),
+        /*
+         * Trimmed. Live DIKSHA names begin with tabs and runs of spaces
+         * ("\tChapter 7   Measurement "), and `CreateResourceLinkSchema.title`
+         * is `.trim().min(1)` — so a whitespace-only name reached the save and
+         * failed with "Could not save that link" for no visible reason.
+         */
+        title: ((raw.name ?? '').trim() || 'Untitled').slice(0, 200),
         subject: first(raw.subject),
-        grade: first(raw.gradeLevel),
-        medium: first(raw.medium),
+        /*
+         * The grade the teacher SEARCHED for, when they searched for one.
+         *
+         * `gradeLevel` is routinely multi-valued and is NOT ordered relative to
+         * the filter: a Class 1 search returns records whose array begins
+         * ["Class 9","Others","Class 10","CPD","Class 1",…], so taking [0] filed
+         * a Class 1 resource under grade "9" — or under "Others", which matches
+         * no class at all.
+         */
+        grade: query.grade
+          ? `Class ${query.grade}`
+          : first(raw.gradeLevel),
+        medium: query.medium || first(raw.medium),
         board: raw.board ?? '',
         licence: raw.license ?? '',
         url: `${DIKSHA_PLAY}${encodeURIComponent(raw.identifier!)}`,

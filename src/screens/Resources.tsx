@@ -106,9 +106,14 @@ export function ResourcesScreen(): ReactNode {
     <div className="stack">
       <div className="row-between">
         <h1>Resources</h1>
-        <Button size="sm" onClick={() => setLinkOpen(true)}>
-          Add a link
-        </Button>
+        <div className="row-wrap">
+          <Button size="sm" variant="primary" onClick={() => setDikshaOpen(true)}>
+            Find on DIKSHA
+          </Button>
+          <Button size="sm" onClick={() => setLinkOpen(true)}>
+            Add a link
+          </Button>
+        </div>
       </div>
 
       <Card>
@@ -208,10 +213,13 @@ export function ResourcesScreen(): ReactNode {
         open={dikshaOpen}
         subjects={subjects}
         onClose={() => setDikshaOpen(false)}
-        onSaved={() => {
-          setDikshaOpen(false);
-          void load();
-        }}
+        /*
+         * Refreshes the library but does NOT close. Closing after the first
+         * save meant a teacher could never take two results from one search —
+         * and the "Saved" state on each row was unreachable because the dialog
+         * had already gone.
+         */
+        onSaved={() => void load()}
       />
 
       <Dialog
@@ -298,6 +306,20 @@ function DikshaDialog({
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState<Set<string>>(new Set());
 
+  /*
+   * Cleared on close. The component is mounted whether or not it is open (the
+   * early return below is after the hooks), so without this, reopening showed
+   * the previous search's results and "Saved" badges as though they were
+   * current.
+   */
+  useEffect(() => {
+    if (!open) {
+      setItems(null);
+      setSaved(new Set());
+      setError(null);
+    }
+  }, [open]);
+
   if (!open) return null;
 
   const search = async (): Promise<void> => {
@@ -315,6 +337,8 @@ function DikshaDialog({
       setItems(response.items);
       setTotal(response.total);
     } catch (caught) {
+      // Cleared, or the previous results sit under the error looking current.
+      setItems(null);
       setError(caught instanceof Error ? caught.message : 'Could not reach DIKSHA.');
     } finally {
       setSearching(false);
@@ -332,6 +356,12 @@ function DikshaDialog({
         // is left for them to set in the library rather than guessed.
         subjectId: null,
         grade: item.grade.replace(/^Class\s*/i, '').slice(0, 20),
+        /*
+         * `LANGUAGES` is en | te | both, so Hindi cannot be expressed. Filing
+         * it as English would surface Hindi material under the library's
+         * English filter, so Hindi is not offered — better to lack the option
+         * than to mislabel the row.
+         */
         language: medium === 'Telugu' ? 'te' : 'en',
         notes: `From DIKSHA · ${item.board || 'board not stated'} · ${item.licence}`,
       });
@@ -389,7 +419,6 @@ function DikshaDialog({
           options={[
             { value: 'English', label: 'English' },
             { value: 'Telugu', label: 'Telugu' },
-            { value: 'Hindi', label: 'Hindi' },
           ]}
           onChange={setMedium}
         />
@@ -407,7 +436,11 @@ function DikshaDialog({
       ) : (
         <>
           <p className="text-sm text-muted">
-            Showing {items.length} of {total.toLocaleString()} matches.
+            {/* Says "first N", not "N of 27,645" — there is no paging, so
+                advertising a total a teacher cannot reach is a promise the
+                dialog does not keep. */}
+            First {items.length} of {total.toLocaleString()} matches. Narrow the search to see
+            different ones.
           </p>
           <ul className="plain-list">
             {items.map((item) => (
