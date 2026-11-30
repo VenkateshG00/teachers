@@ -165,7 +165,7 @@ Artifacts.
 ## Status
 
 Phases 1 to 3 of the brief are implemented, and the application is **deployed and
-working**: https://teachers.lessonwell01.workers.dev, backed by a live Supabase
+working**: https://teachers.lessonwell.workers.dev, backed by a live Supabase
 project, with a real Super Admin sign-in reading real rows through the deployed
 Worker.
 

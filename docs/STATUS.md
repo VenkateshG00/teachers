@@ -57,7 +57,7 @@ migration 0010 in §8.
 ### Verified against the live deployment
 
 Deployed to Cloudflare on 2026-11-30 at
-**https://teachers.lessonwell01.workers.dev** (version `afc4aefb`), and checked
+**https://teachers.lessonwell.workers.dev** (version `afc4aefb`), and checked
 against the running origin rather than a local build:
 
 - `/api/health?deep=1` reports `database: reachable`, `configurationProblems: 0`.

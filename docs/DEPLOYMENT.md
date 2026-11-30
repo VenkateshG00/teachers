@@ -351,6 +351,58 @@ What `wrangler.jsonc` configures, and what it means for you:
 
 ---
 
+## 9a. Tell Supabase the app's URL
+
+**Do this whenever the hostname changes, including the very first deploy.** It is
+easy to miss, because missing it does not break *your* sign-in.
+
+Magic-link sign-in sends the browser's own origin as the return address:
+
+```ts
+// src/lib/auth.ts
+emailRedirectTo: `${window.location.origin}/`,
+```
+
+Supabase refuses any redirect that is not on its allowlist. So if the allowlist
+still names an old hostname:
+
+- **password sign-in keeps working** — it never redirects, and the Super Admin
+  uses it, so the owner's own login looks healthy;
+- **every teacher invitation silently fails**, because invited teachers arrive by
+  magic link.
+
+That asymmetry is the trap: the person most likely to test the site is the one
+person who cannot see the breakage.
+
+In the Supabase dashboard, **Authentication → URL Configuration**:
+
+| Field | Value |
+|---|---|
+| Site URL | `https://<your-worker-host>` |
+| Redirect URLs | `https://<your-worker-host>/**` |
+
+Keep `http://localhost:5173/**` in Redirect URLs as well, or local development
+loses magic-link sign-in.
+
+### If you change the workers.dev account subdomain
+
+The hostname is `<worker-name>.<account-subdomain>.workers.dev`. The Cloudflare
+API refuses to change the account subdomain (`10036 — Account already has an
+associated subdomain`); it is **Workers & Pages → Overview → Change subdomain**
+in the dashboard, and the name must be globally free.
+
+Afterwards:
+
+- the deployed URL follows **with no redeploy**, as long as the Worker's `name`
+  already matches the first label;
+- the old hostname stops resolving at once;
+- the new one fails TLS (`sslv3 alert handshake failure`) until Cloudflare issues
+  a certificate for `*.<new-subdomain>.workers.dev`. That gap is expected — wait,
+  do not reconfigure anything;
+- update the Supabase URL configuration above, or invitations break.
+
+---
+
 ## 10. Post-deploy checklist
 
 **Owner-run. Not yet performed.** Replace `<your-worker-host>` with the hostname

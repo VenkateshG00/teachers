@@ -46,12 +46,23 @@ if it were finished; [docs/STATUS.md](docs/STATUS.md) holds the full picture.
 
 ### Note on the hostname
 
-The deployed URL is `teachers.lessonwell01.workers.dev`, not the requested
-`teachers.lessonwell.workers.dev`. The second label is the **account**
-subdomain, fixed at `lessonwell01` when the account was created; the Cloudflare
-API refuses to change it (`10036 — Account already has an associated
-subdomain`). If it is changed in the dashboard the deployed URL follows
-automatically, with no redeploy, because the Worker is already named `teachers`.
+Deployed first to `teachers.lessonwell01.workers.dev`. The second label is the
+**account** subdomain, which the Cloudflare API refuses to change (`10036 —
+Account already has an associated subdomain`); the owner changed it to
+`lessonwell` in the dashboard, and the deployed URL moved to
+**`teachers.lessonwell.workers.dev`** with no redeploy, because the Worker was
+already named `teachers`.
+
+The old hostname stops resolving immediately, and the new one serves no traffic
+until Cloudflare issues a certificate for `*.lessonwell.workers.dev` — a TLS
+handshake failure in between is expected, not a misconfiguration.
+
+**A subdomain change is not only a Cloudflare matter.** Magic-link sign-in sends
+`emailRedirectTo: ${window.location.origin}/` ([src/lib/auth.ts](src/lib/auth.ts)),
+and Supabase refuses any redirect that is not on its allowlist. Until Site URL
+and Redirect URLs are updated in the Supabase dashboard, teacher invitations
+break while password sign-in keeps working — so the failure is invisible to the
+owner's own login. See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 
 ---
 
