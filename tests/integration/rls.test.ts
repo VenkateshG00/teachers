@@ -202,6 +202,67 @@ describe('custom subjects', () => {
     );
     expect(theirs).toHaveLength(0);
   });
+
+  /*
+   * 0022. The head of the school may LOOK at what every teacher is teaching,
+   * and may not touch it. The three tests below are the whole of that decision:
+   * one says the eye works, two say it is an eye and not a hand.
+   */
+  it('the super admin can see a teacher private subject (0022)', async () => {
+    const seen = await db.asUser<{ code: string; owner_id: string }>(
+      USERS.admin,
+      `select code, owner_id from subjects where code = 'robotics'`,
+    );
+    expect(seen).toHaveLength(1);
+    expect(seen[0]!.owner_id).toBe(USERS.teacherB);
+  });
+
+  it('an ordinary administrator still cannot: this is the owner\'s business', async () => {
+    // `app_is_super_admin`, deliberately, not `app_is_admin`. The office runs
+    // the timetable; it has no reason to read what a teacher invented.
+    const seen = await db.asUser<{ code: string }>(
+      USERS.officeAdmin,
+      `select code from subjects where code = 'robotics'`,
+    );
+    expect(seen).toHaveLength(0);
+  });
+
+  it('the super admin cannot rename, archive or delete it', async () => {
+    /*
+     * A widened SELECT must not become a widened write. `subjects_admin_all` is
+     * pinned to `visibility = 'shared'` in both USING and WITH CHECK, so these
+     * three statements affect nothing. They do not raise: an UPDATE or DELETE
+     * that matches no row under RLS simply reports zero rows, which is the
+     * failure mode this project has called "the hardest one to notice". So the
+     * row is read back with the service role to prove it is untouched.
+     */
+    await db.asUser(
+      USERS.admin,
+      `update subjects set name = 'Renamed by the head' where code = 'robotics'`,
+    );
+    await db.asUser(USERS.admin, `update subjects set archived = true where code = 'robotics'`);
+    await db.asUser(USERS.admin, `delete from subjects where code = 'robotics'`);
+
+    const [row] = await db.asService<{ name: string; archived: boolean }>(
+      `select name, archived from subjects where code = 'robotics'`,
+    );
+    expect(row).toBeDefined();
+    expect(row!.name).toBe('Robotics Club');
+    expect(row!.archived).toBe(false);
+  });
+
+  it('the super admin still cannot make a private subject of their own look shared', async () => {
+    // The CHECK constraint pairs visibility with owner_id; this guards against
+    // 0022 having loosened the pairing by accident.
+    await expect(
+      db.asUser(
+        USERS.admin,
+        `insert into subjects (workspace_id, owner_id, code, name, visibility)
+         values ($1, $2, 'mixed', 'Mixed', 'shared')`,
+        [ws.id, USERS.admin],
+      ),
+    ).rejects.toThrow();
+  });
 });
 
 describe('explicit sharing', () => {

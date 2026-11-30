@@ -13,6 +13,7 @@ import {
   CreateSubjectSchema,
   UpdateSubjectSchema,
   CreateClassSchema,
+  UpdateClassSchema,
   CreateTermSchema,
   CreateTopicSchema,
   UpdateTopicProgressSchema,
@@ -54,13 +55,44 @@ export function registerCurriculumRoutes(router: Router<AuthedContext>): void {
     const query = parseQuery(ctx.url, ListQuerySchema);
     const db = userClient(ctx.principal, ctx.env);
 
-    // RLS already restricts this to shared entries plus the caller's own private
-    // ones, so no visibility filter is needed here — and adding one would risk
-    // disagreeing with the policy.
     const filters: [string, string, string | number | boolean | null][] = [
       ['workspace_id', 'eq', ctx.principal.membership.workspaceId],
     ];
     if (query.status !== 'archived') filters.push(['archived', 'eq', false]);
+
+    /*
+     * The visibility filter is EXPLICIT, and must stay that way.
+     *
+     * It used to be absent, with a comment explaining that RLS already returned
+     * shared entries plus the caller's own. That was true until 0022 let a
+     * Super Admin read every teacher's private subject — at which point an
+     * absent filter would have put forty teachers' private inventions into the
+     * Super Admin's own Planner, Syllabus and Assistant pickers as subjects
+     * they do not teach.
+     *
+     * That is the same defect as `loadTeachingDays`, `GET /api/slots` and
+     * `GET /api/classes`: a widened policy under a query that still assumed the
+     * old one. Here the route states what it wants rather than inheriting it.
+     *
+     * `scope=all` is what the eye icon on the Classes & subjects screen sends.
+     * It is refused for anyone but a Super Admin even though RLS would refuse
+     * it too, because a clear 403 beats an empty list.
+     */
+    if (query.scope === 'all') {
+      if (!ctx.principal.isSuperAdmin) {
+        throw new ApiError('forbidden', {
+          detail: 'only a super admin lists other teachers\' private subjects',
+        });
+      }
+    } else {
+      // Shared catalogue plus the caller's own private subjects: what every
+      // picker in the application needs, for every role.
+      filters.push([
+        'or',
+        'raw',
+        `(visibility.eq.shared,owner_id.eq.${ctx.principal.user.userId})`,
+      ]);
+    }
 
     const rows = await db.select<SubjectRow>('subjects', {
       select: SUBJECT_FIELDS,
@@ -158,9 +190,16 @@ export function registerCurriculumRoutes(router: Router<AuthedContext>): void {
 
     const filters: [string, string, string | number | boolean | null][] = [
       ['workspace_id', 'eq', ctx.principal.membership.workspaceId],
-      ['archived', 'eq', false],
       ['owner_id', 'eq', resolveOwner(ctx, query.teacherId)],
     ];
+    /*
+     * Archived classes are hidden unless asked for, which matches the subjects
+     * route. The filter used to be unconditional, and that made archiving a
+     * one-way door: `DELETE /api/classes/:id` archives rather than deletes, but
+     * an archived class could never appear in any list, so nothing could ever
+     * bring it back. A teacher who archived the wrong class had no recourse.
+     */
+    if (query.status !== 'archived') filters.push(['archived', 'eq', false]);
     if (query.subjectId) filters.push(['subject_id', 'eq', query.subjectId]);
 
     const rows = await db.select('classes', {
@@ -190,6 +229,39 @@ export function registerCurriculumRoutes(router: Router<AuthedContext>): void {
       { select: CLASS_FIELDS },
     );
     return json({ class: row }, 201);
+  });
+
+  router.patch('/api/classes/:id', async (ctx, params: RouteParams) => {
+    const id = requireUuid(params, 'id');
+    const input = await readJson(ctx.request, UpdateClassSchema);
+    const db = userClient(ctx.principal, ctx.env);
+
+    // An explicit allowlist rather than a spread, so the write surface is
+    // visible in a diff. `subject_id` and `owner_id` are absent on purpose:
+    // see UpdateClassSchema.
+    const patch: Record<string, unknown> = {};
+    if (input.name !== undefined) patch.name = input.name;
+    if (input.grade !== undefined) patch.grade = input.grade;
+    if (input.section !== undefined) patch.section = input.section;
+    if (input.archived !== undefined) patch.archived = input.archived;
+    if (Object.keys(patch).length === 0) throw new ApiError('invalid_request');
+
+    /*
+     * No `owner_id` filter here, and that is correct rather than an omission:
+     * `classes_update_own` restricts a teacher to their own rows, and 0019's
+     * `classes_update_admin` lets the office correct a class it entered. Adding
+     * an owner filter would break the second case; widening the policy without
+     * one would be the bug this file already carries a comment about.
+     */
+    const rows = await db.update('classes', patch, {
+      filters: [
+        ['id', 'eq', id],
+        ['workspace_id', 'eq', ctx.principal.membership.workspaceId],
+      ],
+      select: CLASS_FIELDS,
+    });
+    if (rows.length === 0) throw new ApiError('not_found');
+    return json({ class: rows[0] });
   });
 
   router.delete('/api/classes/:id', async (ctx, params) => {

@@ -72,7 +72,7 @@ export interface TextFieldProps {
   readonly label: string;
   readonly value: string;
   readonly onChange: (value: string) => void;
-  readonly type?: 'text' | 'email' | 'password' | 'date' | 'time' | 'number';
+  readonly type?: 'text' | 'email' | 'password' | 'date' | 'time' | 'number' | 'color';
   readonly placeholder?: string;
   readonly hint?: string;
   readonly error?: string;

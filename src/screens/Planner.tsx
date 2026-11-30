@@ -635,7 +635,8 @@ function AddPeriodDialog({
 
       {missingCatalog ? (
         <Callout tone="warning">
-          A period needs a class and a subject. Add those in Administration first.
+          A period needs a class and a subject.{' '}
+          <a href="/curriculum">Add those first</a>.
         </Callout>
       ) : null}
 

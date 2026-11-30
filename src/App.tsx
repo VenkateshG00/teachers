@@ -28,6 +28,7 @@ import { canAdminister } from '../shared/constants.js';
 import { WorksheetPrintScreen } from './screens/WorksheetPrint.js';
 import { LessonPrintScreen } from './screens/LessonPrint.js';
 import { SyllabusScreen } from './screens/Syllabus.js';
+import { CurriculumScreen } from './screens/Curriculum.js';
 import { MoreScreen } from './screens/More.js';
 import { Chatbot } from './components/Chatbot.js';
 
@@ -244,6 +245,13 @@ function Sidebar(): ReactNode {
         <span aria-hidden="true">✓</span> After class
       </Link>
       <Link
+        to="/curriculum"
+        className="sidebar-item"
+        aria-current={isActive('/curriculum', route.path) ? 'page' : undefined}
+      >
+        <span aria-hidden="true">◫</span> Classes &amp; subjects
+      </Link>
+      <Link
         to="/tasks"
         className="sidebar-item"
         aria-current={isActive('/tasks', route.path) ? 'page' : undefined}
@@ -314,6 +322,7 @@ function Routes(): ReactNode {
   if (route.path === '/downloads') return <DownloadsScreen />;
   if (route.path === '/settings') return <SettingsScreen />;
   if (route.path === '/syllabus') return <SyllabusScreen />;
+  if (route.path === '/curriculum') return <CurriculumScreen />;
   if (route.path === '/more') return <MoreScreen />;
 
   const lesson = matchPath('/lessons/:id', route.path);

@@ -249,7 +249,8 @@ export function SyllabusScreen(): ReactNode {
 
       {noCatalog ? (
         <Callout tone="warning">
-          A topic belongs to a subject, and usually to a class. Add those in Administration first.
+          A topic belongs to a subject, and usually to a class.{' '}
+          <a href="/curriculum">Add those first</a>.
         </Callout>
       ) : null}
 

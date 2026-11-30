@@ -40,6 +40,12 @@ const WORK: readonly Destination[] = [
     description: 'The topics for each class, and how far through them you are.',
   },
   {
+    to: '/curriculum',
+    icon: '◫',
+    label: 'Classes & subjects',
+    description: 'The classes you take, and any subject of your own.',
+  },
+  {
     to: '/review',
     icon: '◪',
     label: 'Review',

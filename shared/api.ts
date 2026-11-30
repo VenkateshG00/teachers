@@ -86,6 +86,29 @@ export const CreateClassSchema = z
   })
   .strict();
 
+/**
+ * Correcting a class after it exists.
+ *
+ * `subjectId` is deliberately NOT patchable. A class carries lessons, topics,
+ * quizzes and results; repointing it at another subject would silently move all
+ * of that history into a subject it was never taught under. Archive the class
+ * and make a new one instead.
+ *
+ * `teacherId` is not patchable either: handing a class to another teacher would
+ * move its rows out of the first teacher's view and is a bigger decision than a
+ * rename. `archived` is here so a class can be brought BACK — until now
+ * `DELETE /api/classes/:id` archived it and nothing could undo that.
+ */
+export const UpdateClassSchema = z
+  .object({
+    name: shortText(80).optional(),
+    grade: shortText(20).optional(),
+    section: z.string().trim().max(20).optional(),
+    archived: z.boolean().optional(),
+  })
+  .strict();
+export type UpdateClassInput = z.infer<typeof UpdateClassSchema>;
+
 export const CreateTermSchema = z
   .object({
     name: shortText(60),
@@ -363,6 +386,7 @@ export const AiGenerateSchema = z
     idempotencyKey: z.string().min(8).max(128),
   })
   .strict();
+
 export type AiGenerateInput = z.infer<typeof AiGenerateSchema>;
 
 /**

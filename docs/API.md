@@ -441,6 +441,20 @@ about shape.
 
 ### `GET /api/subjects`
 
+- **`?scope`.** `mine` (the default) returns the shared catalogue plus the caller's own
+  private subjects — what every picker in the application needs. `scope=all` additionally
+  returns **other teachers' private subjects** and is **Super Admin only** (`403
+  forbidden` otherwise). It is what the eye on the Classes & subjects screen sends.
+- **The visibility filter is explicit, and must stay that way.** It was once absent, with
+  a comment explaining that RLS already narrowed the result. That stopped being true when
+  [0022](../supabase/migrations/0022_super_admin_sees_private_subjects.sql) let a Super
+  Admin read every private subject: without the filter, forty teachers' private
+  inventions would appear in the Super Admin's own Planner and Assistant pickers as
+  subjects they do not teach. Same shape as the `loadTeachingDays`, `GET /api/slots` and
+  `GET /api/classes` regressions — a widened policy under a query that still assumed the
+  old one.
+- **`?status=archived`** includes archived rows; they are hidden otherwise.
+
 - **Purpose.** The subjects visible to the caller: the shared catalogue plus their own
   private ones.
 - **Permission.** Active member. No visibility filter is applied in the handler, on
@@ -511,6 +525,23 @@ code: 2–40 lowercased, `^[a-z0-9][a-z0-9_-]*$`, visibility?: 'private'|'shared
   `500 internal_error` if `subjectId` names a subject the caller cannot see — the foreign
   key fails rather than producing a `404`.
 - **Side effects.** `workspace_id` and `owner_id` come from the session.
+
+### `PATCH /api/classes/:id`
+
+- **Purpose.** Correct a class: its name, grade, section, or whether it is archived.
+- **Permission.** The owner, or an administrator for a class the office entered
+  (`classes_update_own` / 0019's `classes_update_admin`). No `owner_id` filter is applied
+  in the route, deliberately: adding one would break the second case.
+- **Request body.** `UpdateClassSchema`, `.strict()`.
+- **What is NOT patchable, and why.** `subjectId` is absent: a class carries lessons,
+  topics, quizzes and results, and repointing it would silently move all of that history
+  into a subject it was never taught under. `teacherId` is absent: handing a class to
+  another teacher moves its rows out of the first teacher's view and is a bigger decision
+  than a rename.
+- **`archived: false` is how a class comes back.** Until this route existed, `DELETE
+  /api/classes/:id` archived a class and `GET /api/classes` filtered archived rows
+  unconditionally, so an archived class could never appear in any list and nothing could
+  undo it. The list now takes `?status=archived`.
 
 ### `DELETE /api/classes/:id`
 
@@ -1817,6 +1848,7 @@ _SA_ Super Admin.
 | 79  | GET    | `/api/imports/syllabus/template`  | M                     | [syllabus-import.ts](../worker/routes/syllabus-import.ts) |
 | 80  | POST   | `/api/imports/syllabus/preview`   | O                     | [syllabus-import.ts](../worker/routes/syllabus-import.ts) |
 | 81  | POST   | `/api/imports/syllabus/commit`    | O                     | [syllabus-import.ts](../worker/routes/syllabus-import.ts) |
+| 82  | PATCH  | `/api/classes/:id`                | O                     | [curriculum.ts](../worker/routes/curriculum.ts) |
 
 **Endpoints that do not exist**, noted because their absence is a fact about the API
 rather than an oversight to be guessed at:
