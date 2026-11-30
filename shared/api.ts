@@ -463,6 +463,18 @@ export const InviteTeacherSchema = z
   })
   .strict();
 
+/**
+ * One teacher's daily AI allowance.
+ *
+ * `null` clears the override and returns them to the school's number, which is
+ * why it is nullable rather than "set it to the default" — a school that later
+ * raises its own ceiling should carry every un-overridden teacher along
+ * without anyone editing rows one at a time.
+ */
+export const SetTeacherAiLimitSchema = z
+  .object({ dailyLimit: z.number().int().min(0).max(500).nullable() })
+  .strict();
+
 export const SetMembershipStatusSchema = z
   .object({
     // `invited` is deliberately absent: it is a state the system assigns when an

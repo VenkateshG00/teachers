@@ -300,3 +300,130 @@ describe('rate limiting', () => {
     expect(await hit('bucket-x')).toBe(false);
   });
 });
+
+describe('a per-teacher AI limit', () => {
+  /*
+   * `workspaces.ai_per_teacher_per_day` gives everyone the same number, and a
+   * school is not like that: the maths teacher drafting for every class needs
+   * more than the PE teacher writing one lesson a fortnight. Migration 0018
+   * adds an override on the membership.
+   *
+   * The cases that matter are the interactions — what an override does NOT
+   * change — because those are what stop one generous number quietly spending
+   * the school's whole free tier.
+   */
+
+  /*
+   * The key must be 8-128 characters and the hash must be exactly 64 hex
+   * digits — both are CHECK constraints on `ai_requests`, so a short test
+   * value fails the insert rather than the assertion.
+   */
+  let hashCounter = 0;
+  async function reserve(userId: string, key: string) {
+    hashCounter += 1;
+    const hash = hashCounter.toString(16).padStart(64, '0');
+    const [row] = await db.asService<{ decision: string; teacher_limit: number }>(
+      `select decision, teacher_limit from app_ai_reserve($1, $2, $3, $4, $5::date)`,
+      [ws.id, userId, `per-teacher-${key}`, hash, TODAY],
+    );
+    return row!;
+  }
+
+  beforeEach(async () => {
+    await db.asService(`delete from ai_usage where workspace_id = $1`, [ws.id]);
+    await db.asService(`delete from ai_requests where workspace_id = $1`, [ws.id]);
+    await db.asService(`update memberships set ai_daily_limit = null where workspace_id = $1`, [
+      ws.id,
+    ]);
+    await db.asService(
+      `update workspaces set ai_per_teacher_per_day = 5, ai_per_workspace_per_day = 100
+        where id = $1`,
+      [ws.id],
+    );
+  });
+
+  it('follows the school when no override is set', async () => {
+    const row = await reserve(USERS.teacherA, 'k-default');
+    expect(row.teacher_limit).toBe(5);
+  });
+
+  it('uses the override when one is set', async () => {
+    await db.asService(`update memberships set ai_daily_limit = 50 where user_id = $1`, [
+      USERS.teacherA,
+    ]);
+    const row = await reserve(USERS.teacherA, 'k-override');
+    expect(row.teacher_limit).toBe(50);
+  });
+
+  it('applies to that teacher ONLY', async () => {
+    // The whole point: one teacher's generous allowance must not silently
+    // become everybody's.
+    await db.asService(`update memberships set ai_daily_limit = 50 where user_id = $1`, [
+      USERS.teacherA,
+    ]);
+    const other = await reserve(USERS.teacherB, 'k-other');
+    expect(other.teacher_limit).toBe(5);
+  });
+
+  it('can LOWER a teacher below the school number, not only raise them', async () => {
+    await db.asService(`update memberships set ai_daily_limit = 1 where user_id = $1`, [
+      USERS.teacherA,
+    ]);
+    expect((await reserve(USERS.teacherA, 'k-low-1')).decision).toBe('allowed');
+    await db.asService(
+      `insert into ai_usage (workspace_id, user_id, used_on, mode, model, status)
+       values ($1, $2, $3, 'explain', 'test', 'ok')`,
+      [ws.id, USERS.teacherA, TODAY],
+    );
+    expect((await reserve(USERS.teacherA, 'k-low-2')).decision).toBe('teacher_quota');
+  });
+
+  it('does NOT raise the school ceiling', async () => {
+    /*
+     * A teacher granted 400 in a school allowed 2 gets 2. Without this, one
+     * generous override would spend the whole school's free tier — and the
+     * free tier is shared, so the next teacher to ask would be refused by
+     * Groq rather than by us.
+     */
+    await db.asService(
+      `update workspaces set ai_per_workspace_per_day = 2 where id = $1`,
+      [ws.id],
+    );
+    await db.asService(`update memberships set ai_daily_limit = 400 where user_id = $1`, [
+      USERS.teacherA,
+    ]);
+    for (let i = 0; i < 2; i += 1) {
+      await db.asService(
+        `insert into ai_usage (workspace_id, user_id, used_on, mode, model, status)
+         values ($1, $2, $3, 'explain', 'test', 'ok')`,
+        [ws.id, USERS.teacherA, TODAY],
+      );
+    }
+    const row = await reserve(USERS.teacherA, 'k-ceiling');
+    expect(row.decision).toBe('workspace_quota');
+  });
+
+  it('zero means no AI for that teacher', async () => {
+    await db.asService(`update memberships set ai_daily_limit = 0 where user_id = $1`, [
+      USERS.teacherA,
+    ]);
+    expect((await reserve(USERS.teacherA, 'k-zero')).decision).toBe('teacher_quota');
+  });
+
+  it('an administrator may NOT set it, even by direct SQL', async () => {
+    // Spend, not administration. The route refuses it; this is the database
+    // backstop, because a route check is optional from a browser holding the
+    // public anon key.
+    await db
+      .asUser(USERS.officeAdmin, `update memberships set ai_daily_limit = 400 where user_id = $1`, [
+        USERS.teacherA,
+      ])
+      .catch(() => undefined);
+
+    const [row] = await db.asService<{ ai_daily_limit: number | null }>(
+      `select ai_daily_limit from memberships where user_id = $1`,
+      [USERS.teacherA],
+    );
+    expect(row!.ai_daily_limit).toBeNull();
+  });
+});

@@ -18,7 +18,12 @@
  */
 
 import { ApiError } from '../../shared/errors.js';
-import { InviteTeacherSchema, SetMembershipStatusSchema, UpdateSchoolSettingsSchema } from '../../shared/api.js';
+import {
+  InviteTeacherSchema,
+  SetMembershipStatusSchema,
+  SetTeacherAiLimitSchema,
+  UpdateSchoolSettingsSchema,
+} from '../../shared/api.js';
 import { json, readJson, requireUuid, Router } from '../http.js';
 import { serviceClient, userClient, viewAsClient } from '../supabase.js';
 import { availableAiProviders } from '../env.js';
@@ -61,7 +66,7 @@ export function registerAdminRoutes(router: Router<AuthedContext>): void {
     const db = userClient(ctx.principal, ctx.env);
     const rows = await db.select<MembershipRow>('memberships', {
       select:
-        'id,user_id,invited_email,role,status,invited_at,activated_at,suspended_at,suspended_reason',
+        'id,user_id,invited_email,role,status,invited_at,activated_at,suspended_at,suspended_reason,ai_daily_limit',
       filters: [['workspace_id', 'eq', ctx.principal.membership.workspaceId]],
       order: 'invited_at.desc',
       limit: 200,
@@ -206,6 +211,57 @@ export function registerAdminRoutes(router: Router<AuthedContext>): void {
       targetId: id,
     });
     return json({ revoked: true });
+  });
+
+  /* ------------------------------------------------- one teacher's AI limit */
+
+  /**
+   * Give one teacher a different daily allowance.
+   *
+   * The OWNER only. This decides what the school spends, which is the same
+   * line drawn for the provider and the school-wide ceilings — an
+   * administrator may read it, because the roster shows it, but not set it.
+   * The database enforces that too (`app_guard_membership_identity`), because
+   * a route check alone is optional: the browser holds the public anon key and
+   * can PATCH PostgREST directly.
+   */
+  router.patch('/api/admin/teachers/:id/ai-limit', async (ctx, params) => {
+    requireSuperAdmin(ctx.principal);
+
+    const id = requireUuid(params, 'id');
+    const input = await readJson(ctx.request, SetTeacherAiLimitSchema);
+    const workspaceId = ctx.principal.membership.workspaceId;
+    const db = serviceClient(ctx.env);
+
+    const [target] = await db.select<MembershipRow>('memberships', {
+      select: 'id,user_id,role,status',
+      filters: [
+        ['id', 'eq', id],
+        ['workspace_id', 'eq', workspaceId],
+      ],
+      limit: 1,
+    });
+    if (!target) throw new ApiError('not_found');
+
+    const [row] = await db.update('memberships', { ai_daily_limit: input.dailyLimit }, {
+      filters: [
+        ['id', 'eq', id],
+        ['workspace_id', 'eq', workspaceId],
+      ],
+      select: 'id,ai_daily_limit',
+    });
+
+    await audit(ctx.env, ctx.log, {
+      workspaceId,
+      actorId: ctx.principal.user.userId,
+      action: 'school.ai_limits_update',
+      targetType: 'membership',
+      targetId: id,
+      // The number itself, so the owner's log says what was granted.
+      metadata: { count: input.dailyLimit ?? -1 },
+    });
+
+    return json({ membership: row });
   });
 
   /* ------------------------------------------------------------- view as */

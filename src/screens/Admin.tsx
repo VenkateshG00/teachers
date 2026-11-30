@@ -47,6 +47,8 @@ interface Teacher {
   invited_at: string;
   activated_at: string | null;
   suspended_reason: string | null;
+  /** Null means this teacher follows the school's daily limit. */
+  ai_daily_limit: number | null;
 }
 
 /** As the server returns it: snake_case, straight from the workspaces row. */
@@ -232,6 +234,61 @@ function TeachersPanel(): ReactNode {
   };
 
 
+  /** Give one teacher a different daily allowance, or clear the override. */
+
+
+  const setAiLimit = async (teacher: Teacher, dailyLimit: number | null): Promise<void> => {
+
+
+    setBusy(true);
+
+
+    setError(null);
+
+
+    try {
+
+
+      await api.patch(`/api/admin/teachers/${teacher.id}/ai-limit`, { dailyLimit });
+
+
+      await load();
+
+
+      setNotice(
+
+
+        dailyLimit === null
+
+
+          ? 'That teacher now follows the school limit.'
+
+
+          : `That teacher may now make ${dailyLimit} AI requests a day.`,
+
+
+      );
+
+
+    } catch (caught) {
+
+
+      setError(caught instanceof Error ? caught.message : 'Could not change that limit.');
+
+
+    } finally {
+
+
+      setBusy(false);
+
+
+    }
+
+
+  };
+
+
+
   const setStatus = async (teacher: Teacher, status: 'active' | 'suspended'): Promise<void> => {
     setBusy(true);
     try {
@@ -274,6 +331,7 @@ function TeachersPanel(): ReactNode {
                   <th scope="col">Teacher</th>
                   <th scope="col">Role</th>
                   <th scope="col">Status</th>
+                  <th scope="col">AI a day</th>
                   <th scope="col">Actions</th>
                 </tr>
               </thead>
@@ -307,6 +365,30 @@ function TeachersPanel(): ReactNode {
                       {teacher.suspended_reason ? (
                         <p className="text-sm text-muted">{teacher.suspended_reason}</p>
                       ) : null}
+                    </td>
+                    <td>
+                      {/*
+                        Only the owner may set this — it decides what the
+                        school spends. An administrator sees the number but
+                        gets no control, and the server refuses them anyway.
+                      */}
+                      {me?.membership.role === 'super_admin' && teacher.role === 'teacher' ? (
+                        <TextField
+                          label=""
+                          type="number"
+                          value={teacher.ai_daily_limit === null ? '' : String(teacher.ai_daily_limit)}
+                          placeholder="school default"
+                          onChange={(value) => {
+                            const trimmed = value.trim();
+                            void setAiLimit(teacher, trimmed === '' ? null : Number(trimmed));
+                          }}
+                          hint={teacher.ai_daily_limit === null ? 'Follows the school' : undefined}
+                        />
+                      ) : (
+                        <span className="text-sm text-muted">
+                          {teacher.ai_daily_limit ?? 'school default'}
+                        </span>
+                      )}
                     </td>
                     <td>
                       {/*
