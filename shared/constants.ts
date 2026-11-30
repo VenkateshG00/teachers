@@ -60,8 +60,52 @@ export const LANGUAGE_LABELS: Record<Language, string> = {
   both: 'Both / రెండూ',
 };
 
-export const ROLES = ['super_admin', 'teacher'] as const;
+/**
+ * Mirrors the `app_role` enum (migration 0014). Ordered most to least
+ * privileged, which is also the order the admin screen lists them in.
+ */
+export const ROLES = ['super_admin', 'admin', 'teacher'] as const;
 export type Role = (typeof ROLES)[number];
+
+/**
+ * What each role is called in front of a person, and what it means.
+ *
+ * Written out because "Super Admin" and "Administrator" are not
+ * self-explanatory to a school: the difference that matters to them is who can
+ * appoint whom, and who decides what the school spends.
+ */
+export const ROLE_LABELS: Record<Role, string> = {
+  super_admin: 'Owner',
+  admin: 'Administrator',
+  teacher: 'Teacher',
+};
+
+export const ROLE_DESCRIPTIONS: Record<Role, string> = {
+  super_admin:
+    'Everything an administrator can do, plus appointing administrators and choosing the AI provider and its limits.',
+  admin:
+    'Invite, suspend and reinstate teachers, edit school settings, and read the audit log. Cannot appoint administrators or see a teacher\u2019s lessons.',
+  teacher: 'Their own classes, lessons and results.',
+};
+
+/**
+ * Whether a role may reach the administration area.
+ *
+ * A named predicate because the two-way check it replaces (`role ===
+ * 'super_admin'`) was wrong in four places the moment a third role existed: it
+ * locked administrators out of the area that is their whole job, and in one
+ * place it labelled them "Teacher".
+ *
+ * This decides what the interface OFFERS. What it permits is decided by
+ * `requireAdmin` in the Worker and by RLS; see migration 0014.
+ */
+export function canAdminister(role: Role | undefined | null): boolean {
+  return role === 'super_admin' || role === 'admin';
+}
+
+/** Roles a Super Admin may invite somebody as. Never `super_admin`. */
+export const INVITABLE_ROLES = ['admin', 'teacher'] as const;
+export type InvitableRole = (typeof INVITABLE_ROLES)[number];
 
 export const MEMBERSHIP_STATUSES = ['invited', 'active', 'suspended'] as const;
 export type MembershipStatus = (typeof MEMBERSHIP_STATUSES)[number];

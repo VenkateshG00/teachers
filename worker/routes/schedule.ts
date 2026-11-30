@@ -19,7 +19,7 @@ import { json, noContent, readJson, parseQuery, requireUuid, Router } from '../h
 import { userClient } from '../supabase.js';
 import type { SupabaseClient } from '../supabase.js';
 import { audit } from '../audit.js';
-import { requireSuperAdmin } from '../auth.js';
+import { requireAdmin } from '../auth.js';
 import type { AuthedContext } from '../context.js';
 import { buildTeachingDay, findCurrentPeriod, resolvePeriodPhase } from '../../shared/day.js';
 import type {
@@ -461,7 +461,7 @@ export function registerScheduleRoutes(router: Router<AuthedContext>): void {
   });
 
   router.post('/api/calendar', async (ctx) => {
-    requireSuperAdmin(ctx.principal);
+    requireAdmin(ctx.principal);
     const input = await readJson(ctx.request, CreateCalendarDaySchema);
     const db = userClient(ctx.principal, ctx.env);
 

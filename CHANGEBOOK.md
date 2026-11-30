@@ -14,6 +14,65 @@ if it were finished; [docs/STATUS.md](docs/STATUS.md) holds the full picture.
 
 ## [Unreleased]
 
+### Added — a third role, so office staff are not the owner
+
+Two roles existed, `super_admin` and `teacher`, and the invite route hardcoded
+`role: 'teacher'` — so a principal could only have administrative powers by
+being the single bootstrapped owner. Migration `0014` adds `admin`.
+
+| | Owner | Administrator | Teacher |
+|---|---|---|---|
+| Their own classes and lessons | ✓ | ✓ | ✓ |
+| Invite / suspend **teachers** | ✓ | ✓ | |
+| School settings, audit log | ✓ | ✓ | |
+| Appoint an **administrator** | ✓ | | |
+| AI provider and daily limits | ✓ | | |
+| Suspend the owner or an administrator | ✓ | | |
+| Read a teacher's lessons | | | |
+
+That last row is deliberate and unchanged: `0006_rls.sql` names `super_admin`
+nine times — settings, memberships, the shared catalogue — and **zero** times on
+lessons, quizzes or results. Adding a role must not quietly widen the strongest
+guarantee the product makes.
+
+### Security — two escalation holes closed before deploying
+
+Both were introduced by `0014` and found by auditing it, and they share a shape
+worth naming because it will recur: **a Postgres policy cannot restrict which
+COLUMNS an UPDATE writes.** Guarding a column in a route handler therefore
+guards nothing — the browser holds the public anon key by design and can call
+PostgREST directly, so a route check is optional from the client's point of view.
+
+1. **An administrator could have made themselves the owner.** `0010_grants.sql`
+   grants `update` on `memberships` to `authenticated`; before `0014` there was
+   no update policy, so RLS denied every update and the grant was inert. `0014`
+   added a policy so an administrator could suspend a teacher — and with it, a
+   direct `PATCH /rest/v1/memberships` setting their own `role` to
+   `super_admin`. The policy was also unnecessary, because the suspension route
+   uses the service-role client: dropped, not narrowed.
+2. **An administrator could have changed what the school spends.** The settings
+   route uses the user's own client, so administrators genuinely need an update
+   policy on `workspaces` — which admitted writes to `ai_provider` and the daily
+   ceilings that the route restricts to the owner.
+
+Fixed in `0015` with triggers, which are exactly what a policy cannot express.
+Both skip when there is no `auth.uid()`, so the Worker's service-role paths
+still work while anything carrying a user's JWT is held to the rule.
+
+`0016` then narrows the first trigger: it had blocked **all** changes to
+`memberships.user_id`, which broke an invited teacher claiming their place
+(`NULL -> a user` is a claim, `user -> user` is forgery). The integration suite
+caught that within seconds of the trigger being added.
+
+### Fixed — four role checks that a third role broke
+
+`role === 'super_admin'` was a two-way check on what is now a three-value enum,
+and it was wrong in four places the moment `admin` existed: it locked
+administrators out of the administration area — their entire job — in three, and
+in `src/screens/Admin.tsx` it **labelled an administrator "Teacher"** in the
+roster. Replaced with a named `canAdminister()` predicate and `ROLE_LABELS`, so
+a fourth role cannot reintroduce it.
+
 ### Added — syllabus and topic authoring
 
 The topics API had existed from the start and nothing in the interface created a

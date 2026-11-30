@@ -22,7 +22,7 @@ import { InviteTeacherSchema, SetMembershipStatusSchema, UpdateSchoolSettingsSch
 import { json, readJson, requireUuid, Router } from '../http.js';
 import { serviceClient, userClient } from '../supabase.js';
 import { availableAiProviders } from '../env.js';
-import { requireSuperAdmin } from '../auth.js';
+import { requireAdmin, requireSuperAdmin } from '../auth.js';
 import { audit } from '../audit.js';
 import type { AuthedContext } from '../context.js';
 
@@ -48,7 +48,7 @@ export function registerAdminRoutes(router: Router<AuthedContext>): void {
   /* ---------------------------------------------------------------- roster */
 
   router.get('/api/admin/teachers', async (ctx) => {
-    requireSuperAdmin(ctx.principal);
+    requireAdmin(ctx.principal);
     // Read with the caller's token: the `memberships_select_admin` policy already
     // scopes this correctly, so the service role is not needed for a read.
     const db = userClient(ctx.principal, ctx.env);
@@ -65,9 +65,20 @@ export function registerAdminRoutes(router: Router<AuthedContext>): void {
   /* ------------------------------------------------------------- invitation */
 
   router.post('/api/admin/invites', async (ctx) => {
-    requireSuperAdmin(ctx.principal);
+    requireAdmin(ctx.principal);
 
     const input = await readJson(ctx.request, InviteTeacherSchema);
+
+    /*
+     * Inviting a TEACHER is administration. Inviting an ADMINISTRATOR is
+     * appointment, and that stays with the owner -- otherwise an administrator
+     * could invite a colleague as an administrator, and the distinction between
+     * owner and office staff would last exactly one request.
+     *
+     * `super_admin` is not an invitable role at all (INVITABLE_ROLES), so there
+     * is no path here that creates a second owner.
+     */
+    if (input.role === 'admin') requireSuperAdmin(ctx.principal);
     const workspaceId = ctx.principal.membership.workspaceId;
     const db = serviceClient(ctx.env);
 
@@ -86,7 +97,7 @@ export function registerAdminRoutes(router: Router<AuthedContext>): void {
       {
         workspace_id: workspaceId,
         invited_email: input.email,
-        role: 'teacher',
+        role: input.role,
         status: 'invited',
       },
       { select: 'id,invited_email,role,status,invited_at' },
@@ -146,7 +157,7 @@ export function registerAdminRoutes(router: Router<AuthedContext>): void {
   });
 
   router.delete('/api/admin/invites/:id', async (ctx, params) => {
-    requireSuperAdmin(ctx.principal);
+    requireAdmin(ctx.principal);
     const id = requireUuid(params, 'id');
     const db = serviceClient(ctx.env);
 
@@ -186,7 +197,7 @@ export function registerAdminRoutes(router: Router<AuthedContext>): void {
   /* ------------------------------------------------- suspend / reactivate */
 
   router.patch('/api/admin/teachers/:id/status', async (ctx, params) => {
-    requireSuperAdmin(ctx.principal);
+    requireAdmin(ctx.principal);
 
     const id = requireUuid(params, 'id');
     const input = await readJson(ctx.request, SetMembershipStatusSchema);
@@ -208,6 +219,17 @@ export function registerAdminRoutes(router: Router<AuthedContext>): void {
     if (target.user_id === ctx.principal.user.userId && input.status !== 'active') {
       throw new ApiError('forbidden', { detail: 'cannot suspend your own account' });
     }
+
+    /*
+     * An administrator may suspend TEACHERS. Suspending the owner, or another
+     * administrator, is the owner's decision.
+     *
+     * Without this, the role separation is decorative: a newly invited
+     * administrator could suspend the owner on their first afternoon and take
+     * the school with them. `requireAdmin` above admits the request; this is
+     * what makes the role a rung rather than a synonym.
+     */
+    if (target.role !== 'teacher') requireSuperAdmin(ctx.principal);
     if (target.role === 'super_admin' && input.status === 'suspended') {
       const admins = await db.select<{ id: string }>('memberships', {
         select: 'id',
@@ -258,7 +280,7 @@ export function registerAdminRoutes(router: Router<AuthedContext>): void {
   /* ------------------------------------------------------- school settings */
 
   router.get('/api/admin/settings', async (ctx) => {
-    requireSuperAdmin(ctx.principal);
+    requireAdmin(ctx.principal);
     const db = userClient(ctx.principal, ctx.env);
     const [row] = await db.select('workspaces', {
       select:
@@ -277,10 +299,27 @@ export function registerAdminRoutes(router: Router<AuthedContext>): void {
   });
 
   router.patch('/api/admin/settings', async (ctx) => {
-    requireSuperAdmin(ctx.principal);
+    requireAdmin(ctx.principal);
 
     const input = await readJson(ctx.request, UpdateSchoolSettingsSchema);
     const workspaceId = ctx.principal.membership.workspaceId;
+
+    /*
+     * An administrator may edit the school's settings, but not the ones that
+     * decide what it SPENDS. The AI provider and its ceilings are the owner's:
+     * a free-tier provider and a daily limit are the whole of this product's
+     * cost control, and an administrator raising them -- or switching to a
+     * provider the owner has not agreed to pay for -- is a financial decision,
+     * not an administrative one.
+     */
+    const spendFields =
+      input.aiProvider !== undefined ||
+      input.aiModel !== undefined ||
+      input.aiReasoningEffort !== undefined ||
+      input.aiFallbackProvider !== undefined ||
+      input.aiPerTeacherPerDay !== undefined ||
+      input.aiPerWorkspacePerDay !== undefined;
+    if (spendFields) requireSuperAdmin(ctx.principal);
     const db = userClient(ctx.principal, ctx.env);
 
     const patch: Record<string, unknown> = {};
@@ -403,7 +442,7 @@ export function registerAdminRoutes(router: Router<AuthedContext>): void {
   /* ------------------------------------------------------------ audit log */
 
   router.get('/api/admin/audit', async (ctx) => {
-    requireSuperAdmin(ctx.principal);
+    requireAdmin(ctx.principal);
     const db = userClient(ctx.principal, ctx.env);
     const rows = await db.select('audit_events', {
       select: 'id,actor_id,action,target_type,target_id,outcome,metadata,created_at',
@@ -417,7 +456,7 @@ export function registerAdminRoutes(router: Router<AuthedContext>): void {
   /* --------------------------------------------------------- usage summary */
 
   router.get('/api/admin/usage', async (ctx) => {
-    requireSuperAdmin(ctx.principal);
+    requireAdmin(ctx.principal);
     const db = userClient(ctx.principal, ctx.env);
     // Aggregate AI usage for the last 30 days. Per-teacher counts, no content.
     const rows = await db.select<{ user_id: string; used_on: string; status: string }>('ai_usage', {

@@ -14,6 +14,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { api } from '../lib/api.js';
+import { useAppState } from '../lib/app-state.js';
 import {
   Badge, Button, Callout, Card, Dialog, SelectField, SkeletonLines, TextField,
 } from '../components/ui.js';
@@ -21,18 +22,27 @@ import {
   AI_PROVIDER_LABELS,
   AI_PROVIDERS,
   AI_REASONING_EFFORTS,
+  INVITABLE_ROLES,
+  ROLE_DESCRIPTIONS,
+  ROLE_LABELS,
   LANGUAGES,
   LANGUAGE_LABELS,
   WEEKDAYS,
   WEEKDAY_LABELS,
 } from '../../shared/constants.js';
-import type { AiProviderName, AiReasoningEffort, Language } from '../../shared/constants.js';
+import type {
+  AiProviderName,
+  AiReasoningEffort,
+  InvitableRole,
+  Language,
+  Role,
+} from '../../shared/constants.js';
 
 interface Teacher {
   id: string;
   user_id: string | null;
   invited_email: string | null;
-  role: 'super_admin' | 'teacher';
+  role: Role;
   status: 'invited' | 'active' | 'suspended';
   invited_at: string;
   activated_at: string | null;
@@ -117,6 +127,7 @@ export function AdminScreen(): ReactNode {
 }
 
 function TeachersPanel(): ReactNode {
+  const { me } = useAppState();
   const [teachers, setTeachers] = useState<Teacher[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -124,6 +135,7 @@ function TeachersPanel(): ReactNode {
   const [inviteOpen, setInviteOpen] = useState(false);
   const [email, setEmail] = useState('');
   const [displayName, setDisplayName] = useState('');
+  const [inviteRole, setInviteRole] = useState<InvitableRole>('teacher');
   const [busy, setBusy] = useState(false);
   const [suspendTarget, setSuspendTarget] = useState<Teacher | null>(null);
   const [reason, setReason] = useState('');
@@ -150,7 +162,11 @@ function TeachersPanel(): ReactNode {
     try {
       const response = await api.post<{ emailSent: boolean; nextStep: string }>(
         '/api/admin/invites',
-        { email: email.trim().toLowerCase(), displayName: displayName.trim() },
+        {
+          email: email.trim().toLowerCase(),
+          displayName: displayName.trim(),
+          role: inviteRole,
+        },
       );
       setNotice(response.nextStep);
       setInviteOpen(false);
@@ -219,7 +235,11 @@ function TeachersPanel(): ReactNode {
                         Invited {teacher.invited_at.slice(0, 10)}
                       </span>
                     </td>
-                    <td>{teacher.role === 'super_admin' ? 'Super Admin' : 'Teacher'}</td>
+                    {/* Was `role === 'super_admin' ? 'Super Admin' : 'Teacher'`,
+                        which labelled an administrator "Teacher" -- a two-way
+                        check on a three-value enum. Driven off ROLE_LABELS so
+                        a fourth role cannot reintroduce it. */}
+                    <td>{ROLE_LABELS[teacher.role] ?? teacher.role}</td>
                     <td>
                       <Badge
                         tone={
@@ -295,6 +315,25 @@ function TeachersPanel(): ReactNode {
       >
         <TextField label="Email address" type="email" value={email} onChange={setEmail} required />
         <TextField label="Their name" value={displayName} onChange={setDisplayName} required />
+
+        {/*
+          Only the owner may appoint an administrator, and the server enforces
+          it (`requireSuperAdmin` on the admin branch of POST
+          /api/admin/invites). Hiding the control for an administrator avoids
+          offering a choice that would be refused; it is not what protects it.
+        */}
+        {me?.membership.role === 'super_admin' ? (
+          <SelectField
+            label="They will be"
+            value={inviteRole}
+            options={INVITABLE_ROLES.map((role) => ({
+              value: role,
+              label: ROLE_LABELS[role],
+            }))}
+            onChange={(value) => setInviteRole(value as InvitableRole)}
+            hint={ROLE_DESCRIPTIONS[inviteRole]}
+          />
+        ) : null}
         <Callout tone="info">
           A membership is created either way. If email delivery is not available on this project,
           LessonWell will tell you so and you can send the sign-in link yourself.

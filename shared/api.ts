@@ -16,6 +16,7 @@ import { z } from 'zod';
 import {
   AI_PROVIDERS,
   AI_REASONING_EFFORTS,
+  INVITABLE_ROLES,
   ASSISTANT_MODES,
   CONTENT_STATUSES,
   LANGUAGES,
@@ -428,6 +429,15 @@ export const InviteTeacherSchema = z
   .object({
     email: z.string().trim().toLowerCase().email().max(254),
     displayName: shortText(120),
+    /**
+     * `teacher` by default, so an existing caller that omits it cannot
+     * accidentally create an administrator.
+     *
+     * `super_admin` is absent from `INVITABLE_ROLES` on purpose: there is one
+     * owner, created out-of-band by `scripts/bootstrap-super-admin.mjs`, and no
+     * endpoint in the deployed application can mint another.
+     */
+    role: z.enum(INVITABLE_ROLES).default('teacher'),
   })
   .strict();
 

@@ -24,6 +24,7 @@ import { TasksScreen } from './screens/Tasks.js';
 import { DownloadsScreen } from './screens/Downloads.js';
 import { AdminScreen } from './screens/Admin.js';
 import { SettingsScreen } from './screens/Settings.js';
+import { canAdminister } from '../shared/constants.js';
 import { WorksheetPrintScreen } from './screens/WorksheetPrint.js';
 import { SyllabusScreen } from './screens/Syllabus.js';
 import { MoreScreen } from './screens/More.js';
@@ -189,7 +190,7 @@ function AppHeader(): ReactNode {
         <span>{appName}</span>
       </Link>
       <div className="row">
-        {me?.membership.role === 'super_admin' ? (
+        {canAdminister(me?.membership.role) ? (
           <Button size="sm" variant="ghost" onClick={() => navigate('/admin')}>
             Admin
           </Button>
@@ -250,7 +251,7 @@ function Sidebar(): ReactNode {
         <span aria-hidden="true">⬇</span> Downloads
       </Link>
 
-      {me?.membership.role === 'super_admin' ? (
+      {canAdminister(me?.membership.role) ? (
         <>
           <p className="sidebar-group-label">School</p>
           <Link
@@ -314,7 +315,7 @@ function Routes(): ReactNode {
   if (route.path.startsWith('/admin')) {
     // Server-side authorization is what actually protects the admin API; this
     // only avoids showing a teacher a screen that would fail every request.
-    if (me?.membership.role !== 'super_admin') {
+    if (!canAdminister(me?.membership.role)) {
       return <Callout tone="warning">You do not have access to the administration area.</Callout>;
     }
     return <AdminScreen />;

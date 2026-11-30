@@ -23,7 +23,7 @@ import { json, noContent, readJson, parseQuery, requireUuid, Router } from '../h
 import type { RouteParams } from '../http.js';
 import { userClient } from '../supabase.js';
 import { audit } from '../audit.js';
-import { requireSuperAdmin } from '../auth.js';
+import { requireAdmin } from '../auth.js';
 import type { AuthedContext } from '../context.js';
 
 export interface SubjectRow {
@@ -208,7 +208,7 @@ export function registerCurriculumRoutes(router: Router<AuthedContext>): void {
   });
 
   router.post('/api/terms', async (ctx) => {
-    requireSuperAdmin(ctx.principal);
+    requireAdmin(ctx.principal);
     const input = await readJson(ctx.request, CreateTermSchema);
     const db = userClient(ctx.principal, ctx.env);
 

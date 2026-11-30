@@ -718,3 +718,154 @@ describe('observability tables', () => {
     );
   });
 });
+
+describe('the administrator role', () => {
+  /*
+   * Migration 0014 added a third role so a school's office staff are not the
+   * owner. These tests are almost all about what an administrator CANNOT do,
+   * because that is the half that makes the role a rung rather than a synonym
+   * for the owner.
+   *
+   * They run against the real migrations, which is how two holes in 0014 were
+   * found before it shipped: a Postgres policy cannot restrict which COLUMNS an
+   * UPDATE writes, so guarding a column in a route handler guards nothing --
+   * the browser holds the public anon key and can call PostgREST directly.
+   */
+
+  it('may edit the school settings', async () => {
+    await expect(
+      db.asUser(USERS.officeAdmin, `update workspaces set name = 'Renamed School' where id = $1`, [
+        ws.id,
+      ]),
+    ).resolves.toBeDefined();
+  });
+
+  it('may NOT change the AI provider', async () => {
+    // The provider decides what the school spends. An administrator switching
+    // it, or raising a ceiling, is a financial decision and not an
+    // administrative one.
+    await expect(
+      db.asUser(USERS.officeAdmin, `update workspaces set ai_provider = 'gemini' where id = $1`, [
+        ws.id,
+      ]),
+    ).rejects.toThrow(/owner/i);
+  });
+
+  it('may NOT raise the AI quota', async () => {
+    await expect(
+      db.asUser(
+        USERS.officeAdmin,
+        `update workspaces set ai_per_teacher_per_day = 500 where id = $1`,
+        [ws.id],
+      ),
+    ).rejects.toThrow(/owner/i);
+  });
+
+  it('may NOT promote themselves to owner', async () => {
+    /*
+     * The escalation 0015 closed. `0010_grants.sql` grants UPDATE on
+     * memberships to `authenticated`, and 0014 briefly added an UPDATE policy
+     * so an administrator could suspend a teacher -- which also admitted
+     * PATCHing their own `role`. The policy was dropped (the suspension route
+     * uses the service-role client and never needed it) and a trigger backs it
+     * up.
+     */
+    const before = await db.asService<{ role: string }>(
+      `select role from memberships where user_id = $1`,
+      [USERS.officeAdmin],
+    );
+    expect(before[0]!.role).toBe('admin');
+
+    // Either outcome is acceptable: refused outright, or admitted but matching
+    // no rows. What must NOT happen is the role changing.
+    await db
+      .asUser(USERS.officeAdmin, `update memberships set role = 'super_admin' where user_id = $1`, [
+        USERS.officeAdmin,
+      ])
+      .catch(() => undefined);
+
+    const after = await db.asService<{ role: string }>(
+      `select role from memberships where user_id = $1`,
+      [USERS.officeAdmin],
+    );
+    expect(after[0]!.role).toBe('admin');
+  });
+
+  it('may NOT promote a teacher', async () => {
+    await db
+      .asUser(USERS.officeAdmin, `update memberships set role = 'admin' where user_id = $1`, [
+        USERS.teacherA,
+      ])
+      .catch(() => undefined);
+
+    const after = await db.asService<{ role: string }>(
+      `select role from memberships where user_id = $1`,
+      [USERS.teacherA],
+    );
+    expect(after[0]!.role).toBe('teacher');
+  });
+
+  it('may NOT read a teacher lessons', async () => {
+    /*
+     * The guarantee the role system must not quietly widen. `0006_rls.sql`
+     * names super_admin nine times -- settings, memberships, the shared
+     * catalogue -- and zero times on lessons. Teacher content is
+     * owner_id-scoped and no role bypasses it.
+     */
+    expect(await countAs(USERS.officeAdmin, 'lessons')).toBe(0);
+  });
+
+  it('may NOT read a teacher quizzes or results', async () => {
+    expect(await countAs(USERS.officeAdmin, 'quizzes')).toBe(0);
+    expect(await countAs(USERS.officeAdmin, 'quiz_results')).toBe(0);
+  });
+
+  it('sees the shared catalogue, like any member', async () => {
+    // The role restricts; it does not take away what every teacher has.
+    expect(await countAs(USERS.officeAdmin, 'subjects')).toBeGreaterThan(0);
+  });
+
+  it('the owner MAY change the AI provider', async () => {
+    // The other half: the guard must not lock the owner out of their own setting.
+    await expect(
+      db.asUser(USERS.admin, `update workspaces set ai_provider = 'gemini' where id = $1`, [ws.id]),
+    ).resolves.toBeDefined();
+  });
+
+  it('nobody may move a membership to another user', async () => {
+    /*
+     * Asserted as "the row does not change", not "it throws". With no UPDATE
+     * policy on memberships the statement matches zero rows and the trigger
+     * never fires, so RLS refuses it silently -- two different mechanisms, one
+     * outcome. Testing the outcome means the test still holds if a future
+     * migration re-adds a policy and the trigger becomes the thing that stops
+     * it.
+     */
+    await db
+      .asUser(USERS.admin, `update memberships set user_id = $1 where user_id = $2`, [
+        USERS.outsider,
+        USERS.teacherA,
+      ])
+      .catch(() => undefined);
+
+    const rows = await db.asService<{ user_id: string }>(
+      `select user_id from memberships where user_id = $1`,
+      [USERS.teacherA],
+    );
+    expect(rows).toHaveLength(1);
+  });
+
+  it('a suspended administrator loses administration at once', async () => {
+    // `app_is_admin` tests status, so revoking access does not wait for a
+    // session to expire.
+    await db.asService(`update memberships set status = 'suspended' where user_id = $1`, [
+      USERS.officeAdmin,
+    ]);
+    await expect(
+      db.asUser(USERS.officeAdmin, `update workspaces set name = 'Nope' where id = $1`, [ws.id]),
+    ).resolves.toHaveLength(0);
+    await db.asService(`update memberships set status = 'active' where user_id = $1`, [
+      USERS.officeAdmin,
+    ]);
+  });
+});

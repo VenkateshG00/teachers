@@ -17,6 +17,7 @@ import type { ReactNode } from 'react';
 import { Card } from '../components/ui.js';
 import { Link } from '../lib/router.js';
 import { useAppState } from '../lib/app-state.js';
+import { ROLE_LABELS, canAdminister } from '../../shared/constants.js';
 
 interface Destination {
   readonly to: string;
@@ -87,7 +88,7 @@ export function MoreScreen(): ReactNode {
         </nav>
       </Card>
 
-      {me?.membership.role === 'super_admin' ? (
+      {canAdminister(me?.membership.role) ? (
         <Card title="School">
           <nav className="stack-sm" aria-label="Administration">
             <Link to="/admin" className="more-row">
@@ -108,7 +109,7 @@ export function MoreScreen(): ReactNode {
       <Card title="Account">
         <p className="text-sm text-muted">
           Signed in as {me?.user.displayName || me?.user.email}
-          {me?.membership.role === 'super_admin' ? ' · Administrator' : ' · Teacher'}
+          {me?.membership.role ? ` · ${ROLE_LABELS[me.membership.role]}` : ''}
         </p>
         <Link to="/settings" className="more-row">
           <span className="more-icon" aria-hidden="true">

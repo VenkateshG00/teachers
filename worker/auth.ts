@@ -42,6 +42,12 @@ export interface Principal {
   readonly user: AuthenticatedUser;
   readonly membership: Membership;
   readonly isSuperAdmin: boolean;
+  /**
+   * An owner OR an administrator. School administration is gated on this; the
+   * things that APPOINT a role, or decide what the school spends, stay on
+   * `isSuperAdmin`.
+   */
+  readonly isAdmin: boolean;
 }
 
 /* ------------------------------------------------------------------ JWKS cache */
@@ -320,10 +326,31 @@ export async function loadMembership(
 export async function requirePrincipal(request: Request, env: Env): Promise<Principal> {
   const user = await authenticate(request, env);
   const membership = await loadMembership(user, env);
-  return { user, membership, isSuperAdmin: membership.role === 'super_admin' };
+  return {
+    user,
+    membership,
+    isSuperAdmin: membership.role === 'super_admin',
+    isAdmin: membership.role === 'super_admin' || membership.role === 'admin',
+  };
 }
 
 /** Additionally requires the Super Admin role. */
+/**
+ * The OWNER only. Use for anything that appoints a role or decides what the
+ * school spends — if an administrator could do those, the distinction between
+ * owner and office staff would last exactly one request.
+ */
 export function requireSuperAdmin(principal: Principal): void {
   if (!principal.isSuperAdmin) throw new ApiError('forbidden');
+}
+
+/**
+ * An owner or an administrator. Use for school administration: invitations,
+ * suspension, settings, the audit log.
+ *
+ * This is NOT a key to teacher content. Lessons, quizzes and results are
+ * `owner_id`-scoped in RLS and no role bypasses that; see migration 0014.
+ */
+export function requireAdmin(principal: Principal): void {
+  if (!principal.isAdmin) throw new ApiError('forbidden');
 }
