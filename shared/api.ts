@@ -434,6 +434,22 @@ export const ShareResourceSchema = z
   })
   .strict();
 
+/**
+ * A DIKSHA search. Every field optional except the paging cap, because a
+ * teacher browsing by class and subject alone is the commonest case.
+ */
+export const DikshaSearchQuerySchema = z
+  .object({
+    q: z.string().trim().max(120).default(''),
+    /** "6", not "Class 6" — the route adds the prefix DIKSHA expects. */
+    grade: z.string().trim().max(10).default(''),
+    subject: z.string().trim().max(60).default(''),
+    medium: z.string().trim().max(40).default('English'),
+    board: z.string().trim().max(60).default(''),
+    limit: z.coerce.number().int().min(1).max(30).default(20),
+  })
+  .strict();
+
 export const CreateResourceLinkSchema = z
   .object({
     title: shortText(200),

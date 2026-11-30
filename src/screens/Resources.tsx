@@ -10,6 +10,7 @@ import { useCallback, useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { api } from '../lib/api.js';
 import { useNavigate } from '../lib/router.js';
+import { GRADES, gradeLabel } from '../../shared/constants.js';
 import {
   Badge, Button, Callout, Card, Dialog, EmptyState, SelectField, SkeletonLines, TextField,
 } from '../components/ui.js';
@@ -39,6 +40,7 @@ export function ResourcesScreen(): ReactNode {
   const [subjectFilter, setSubjectFilter] = useState('');
   const [search, setSearch] = useState('');
   const [linkOpen, setLinkOpen] = useState(false);
+  const [dikshaOpen, setDikshaOpen] = useState(false);
   const [linkTitle, setLinkTitle] = useState('');
   const [linkUrl, setLinkUrl] = useState('');
   const [busy, setBusy] = useState(false);
@@ -202,6 +204,16 @@ export function ResourcesScreen(): ReactNode {
         </Card>
       )}
 
+      <DikshaDialog
+        open={dikshaOpen}
+        subjects={subjects}
+        onClose={() => setDikshaOpen(false)}
+        onSaved={() => {
+          setDikshaOpen(false);
+          void load();
+        }}
+      />
+
       <Dialog
         title="Add a link"
         open={linkOpen}
@@ -232,5 +244,210 @@ export function ResourcesScreen(): ReactNode {
         />
       </Dialog>
     </div>
+  );
+}
+
+/* ========================================================================== */
+/* DIKSHA                                                                      */
+/* ========================================================================== */
+
+interface DikshaItem {
+  id: string;
+  title: string;
+  subject: string;
+  grade: string;
+  medium: string;
+  board: string;
+  licence: string;
+  url: string;
+}
+
+/**
+ * Finding state-board material on DIKSHA and saving a LINK to it.
+ *
+ * The important word is link. DIKSHA marks most of its content CC BY 4.0, but
+ * the textbooks print "All rights reserved" and SCERT Telangana's own site says
+ * use "as a part of digital content packages or software is strictly
+ * prohibited" — which describes software like this. Those statements
+ * contradict each other and only the department can settle it.
+ *
+ * Saving a title and a URL sidesteps the question entirely: the content stays
+ * on DIKSHA's servers, DIKSHA serves it to the teacher, and no copy is ever
+ * made. The dialog says so, because a teacher should understand what their
+ * school is and is not holding.
+ */
+function DikshaDialog({
+  open,
+  subjects,
+  onClose,
+  onSaved,
+}: {
+  readonly open: boolean;
+  readonly subjects: readonly { id: string; name: string }[];
+  readonly onClose: () => void;
+  readonly onSaved: () => void;
+}): ReactNode {
+  const [q, setQ] = useState('');
+  const [grade, setGrade] = useState('');
+  const [subject, setSubject] = useState('');
+  const [medium, setMedium] = useState('English');
+  const [items, setItems] = useState<DikshaItem[] | null>(null);
+  const [total, setTotal] = useState(0);
+  const [searching, setSearching] = useState(false);
+  const [saving, setSaving] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [saved, setSaved] = useState<Set<string>>(new Set());
+
+  if (!open) return null;
+
+  const search = async (): Promise<void> => {
+    setSearching(true);
+    setError(null);
+    try {
+      const params = new URLSearchParams();
+      if (q.trim()) params.set('q', q.trim());
+      if (grade) params.set('grade', grade);
+      if (subject) params.set('subject', subject);
+      if (medium) params.set('medium', medium);
+      const response = await api.get<{ items: DikshaItem[]; total: number }>(
+        `/api/diksha/search?${params.toString()}`,
+      );
+      setItems(response.items);
+      setTotal(response.total);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'Could not reach DIKSHA.');
+    } finally {
+      setSearching(false);
+    }
+  };
+
+  const saveLink = async (item: DikshaItem): Promise<void> => {
+    setSaving(item.id);
+    setError(null);
+    try {
+      await api.post('/api/resources/link', {
+        title: item.title.slice(0, 200),
+        url: item.url,
+        // The teacher's own subject is not known from a DIKSHA record, so this
+        // is left for them to set in the library rather than guessed.
+        subjectId: null,
+        grade: item.grade.replace(/^Class\s*/i, '').slice(0, 20),
+        language: medium === 'Telugu' ? 'te' : 'en',
+        notes: `From DIKSHA · ${item.board || 'board not stated'} · ${item.licence}`,
+      });
+      setSaved((previous) => new Set(previous).add(item.id));
+      onSaved();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'Could not save that link.');
+    } finally {
+      setSaving(null);
+    }
+  };
+
+  return (
+    <Dialog title="Find on DIKSHA" open onClose={onClose}>
+      <Callout tone="info">
+        DIKSHA is the Government of India&rsquo;s school content platform. This saves a{' '}
+        <strong>link</strong> — the material stays on DIKSHA and opens there, and nothing is
+        copied into your school&rsquo;s library.
+      </Callout>
+
+      {error ? <Callout tone="danger">{error}</Callout> : null}
+
+      <TextField
+        label="Search"
+        value={q}
+        onChange={setQ}
+        placeholder="photosynthesis, fractions, …"
+        hint="Leave empty to browse everything for a class and subject."
+      />
+
+      <div className="row-wrap">
+        <SelectField
+          label="Class"
+          value={grade}
+          options={[
+            { value: '', label: 'Any class' },
+            ...GRADES.map((g) => ({ value: g, label: gradeLabel(g) })),
+          ]}
+          onChange={setGrade}
+        />
+        <SelectField
+          label="Subject"
+          value={subject}
+          options={[
+            { value: '', label: 'Any subject' },
+            // DIKSHA matches on its OWN subject names, not your workspace ids,
+            // so these are sent as text.
+            ...subjects.map((s) => ({ value: s.name, label: s.name })),
+          ]}
+          onChange={setSubject}
+        />
+        <SelectField
+          label="Medium"
+          value={medium}
+          options={[
+            { value: 'English', label: 'English' },
+            { value: 'Telugu', label: 'Telugu' },
+            { value: 'Hindi', label: 'Hindi' },
+          ]}
+          onChange={setMedium}
+        />
+      </div>
+
+      <Button variant="primary" loading={searching} onClick={() => void search()}>
+        Search DIKSHA
+      </Button>
+
+      {items === null ? null : items.length === 0 ? (
+        <Callout tone="warning">
+          Nothing matched. Try a different class, subject or medium — DIKSHA&rsquo;s coverage
+          varies a lot between boards.
+        </Callout>
+      ) : (
+        <>
+          <p className="text-sm text-muted">
+            Showing {items.length} of {total.toLocaleString()} matches.
+          </p>
+          <ul className="plain-list">
+            {items.map((item) => (
+              <li key={item.id}>
+                <div className="row-between">
+                  <div>
+                    <p className="topic-title">{item.title}</p>
+                    <p className="text-sm text-muted">
+                      {[item.grade, item.subject, item.medium, item.board]
+                        .filter(Boolean)
+                        .join(' · ')}
+                      {item.licence ? ` · ${item.licence}` : ''}
+                    </p>
+                  </div>
+                  <div className="row-wrap">
+                    <a
+                      className="btn btn-ghost btn-sm"
+                      href={item.url}
+                      target="_blank"
+                      // `noopener` matters: the opened page would otherwise get
+                      // a handle on this window through `window.opener`.
+                      rel="noopener noreferrer"
+                    >
+                      Open
+                    </a>
+                    <Button
+                      size="sm"
+                      loading={saving === item.id}
+                      disabled={saved.has(item.id)}
+                      onClick={() => void saveLink(item)}
+                    >
+                      {saved.has(item.id) ? 'Saved' : 'Save link'}
+                    </Button>
+                  </div>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </Dialog>
   );
 }
