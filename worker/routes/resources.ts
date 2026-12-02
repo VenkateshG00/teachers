@@ -325,6 +325,48 @@ export function registerResourceRoutes(router: Router<AuthedContext>): void {
   });
 
   /** A short-lived download URL for an attachment the caller owns. */
+  /**
+   * The teacher's own uploaded files.
+   *
+   * WHY THIS EXISTS. `upload-url` inserts the `attachments` row BEFORE the
+   * bytes are sent, and nothing confirms the upload. On the exact case this
+   * product is built for -- a teacher on a weak phone connection -- a dropped
+   * PUT leaves a row with no object behind it, counting against the
+   * 500-per-owner quota. Until now there was no way to see such a row at all:
+   * the only reader was `GET /api/attachments/:id/url`, which needs an id you
+   * could only have if the upload had worked.
+   *
+   * So an invisible, un-deletable row could accumulate until a teacher was
+   * told she had reached a quota she could not inspect. This makes them
+   * visible, which is the precondition for clearing them.
+   */
+  router.get('/api/attachments', async (ctx) => {
+    const query = parseQuery(ctx.url, ListQuerySchema);
+    const db = userClient(ctx.principal, ctx.env);
+
+    const filters: [string, string, string | number | boolean | null][] = [
+      ['workspace_id', 'eq', ctx.principal.membership.workspaceId],
+      // Owner-scoped explicitly as well as by RLS. An attachment is a
+      // teacher's own file and no policy here is widened for an administrator,
+      // but stating it means a future policy change cannot silently widen this
+      // read -- which is how five HIGH findings happened in the timetable.
+      ['owner_id', 'eq', ctx.principal.user.userId],
+    ];
+    if (query.lessonId) filters.push(['lesson_id', 'eq', query.lessonId]);
+
+    const rows = await db.select(
+      'attachments',
+      {
+        select: 'id,lesson_id,original_name,content_type,size_bytes,created_at',
+        filters,
+        order: 'created_at.desc',
+        limit: query.limit,
+        offset: query.offset,
+      },
+    );
+    return json({ attachments: rows });
+  });
+
   router.get('/api/attachments/:id/url', async (ctx, params) => {
     const id = requireUuid(params, 'id');
     const db = userClient(ctx.principal, ctx.env);
