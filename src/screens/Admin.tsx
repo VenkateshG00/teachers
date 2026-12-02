@@ -111,14 +111,16 @@ interface AuditEvent {
 }
 
 export function AdminScreen(): ReactNode {
-  const [tab, setTab] = useState<'teachers' | 'settings' | 'audit' | 'usage'>('teachers');
+  const [tab, setTab] = useState<'teachers' | 'settings' | 'terms' | 'audit' | 'usage'>(
+    'teachers',
+  );
 
   return (
     <div className="stack">
       <h1>Administration</h1>
 
       <div className="row-wrap" role="tablist" aria-label="Administration sections">
-        {(['teachers', 'settings', 'usage', 'audit'] as const).map((key) => (
+        {(['teachers', 'settings', 'terms', 'usage', 'audit'] as const).map((key) => (
           <Button
             key={key}
             size="sm"
@@ -126,13 +128,22 @@ export function AdminScreen(): ReactNode {
             onClick={() => setTab(key)}
             aria-pressed={tab === key}
           >
-            {key === 'teachers' ? 'Teachers' : key === 'settings' ? 'School settings' : key === 'usage' ? 'AI usage' : 'Audit log'}
+            {key === 'teachers'
+              ? 'Teachers'
+              : key === 'settings'
+                ? 'School settings'
+                : key === 'terms'
+                  ? 'Terms'
+                  : key === 'usage'
+                    ? 'AI usage'
+                    : 'Audit log'}
           </Button>
         ))}
       </div>
 
       {tab === 'teachers' ? <TeachersPanel /> : null}
       {tab === 'settings' ? <SettingsPanel /> : null}
+      {tab === 'terms' ? <TermsPanel /> : null}
       {tab === 'usage' ? <UsagePanel /> : null}
       {tab === 'audit' ? <AuditPanel /> : null}
     </div>
@@ -1008,5 +1019,156 @@ function ViewAsDialog({
         Stop viewing
       </Button>
     </Dialog>
+  );
+}
+
+/**
+ * The school's terms.
+ *
+ * WHY IT MATTERS NOW. Until migration 0023 nothing ever set `term_id` on
+ * anything: every client write hard-coded `termId: null`, so the `?termId=`
+ * filter on five list endpoints could only match nothing and a principal could
+ * not ask "how did Class 6 do in Term 1". 0023 derives a row's term from its
+ * own date with a trigger, which means this screen is what decides where a
+ * lesson, a result or a class log is filed. It is the only place terms can be
+ * defined -- `GET /api/terms` and `POST /api/terms` had no caller at all.
+ *
+ * WHAT A TEACHER NEVER SEES. There is no term picker anywhere in the teacher's
+ * interface, on purpose. A teacher recording Monday's result knows the date;
+ * the school knows the terms. A dropdown would be one more thing to get wrong
+ * on a Monday morning, and a wrong term is invisible until a report is read.
+ */
+function TermsPanel(): ReactNode {
+  const [terms, setTerms] = useState<
+    { id: string; name: string; start_date: string; end_date: string }[]
+  >([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const [name, setName] = useState('');
+  const [startDate, setStartDate] = useState('');
+  const [endDate, setEndDate] = useState('');
+
+  const load = useCallback(async (): Promise<void> => {
+    setLoading(true);
+    try {
+      const response = await api.get<{
+        terms: { id: string; name: string; start_date: string; end_date: string }[];
+      }>('/api/terms');
+      setTerms(response.terms);
+      setError(null);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'Could not load the terms.');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  /*
+   * Overlap is checked here because the database does not forbid it. 0023's
+   * lookup takes the earliest matching term, so two overlapping terms would
+   * file rows under the earlier one and the later term would silently collect
+   * nothing. That is a reporting bug nobody would notice for a whole term.
+   */
+  const overlapping = terms.find((t) => startDate <= t.end_date && endDate >= t.start_date);
+  const orderWrong = Boolean(startDate) && Boolean(endDate) && startDate > endDate;
+  const ready = name.trim().length > 0 && Boolean(startDate) && Boolean(endDate) && !orderWrong;
+
+  const create = async (): Promise<void> => {
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      await api.post('/api/terms', { name: name.trim(), startDate, endDate });
+      setName('');
+      setStartDate('');
+      setEndDate('');
+      await load();
+      setNotice('Added. Lessons and results dated inside it will be filed under it from now on.');
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'Could not add that term.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (loading) return <Card><SkeletonLines count={4} /></Card>;
+
+  return (
+    <div className="stack">
+      {error ? <Callout tone="danger">{error}</Callout> : null}
+      {notice ? <Callout tone="success">{notice}</Callout> : null}
+
+      <Card title="The school year">
+        <p className="text-muted">
+          A lesson, a quiz result or a class log is filed under whichever term contains its date.
+          Nobody chooses a term when they record something, so these dates are what every
+          term-by-term report rests on.
+        </p>
+        {terms.length === 0 ? (
+          <Callout tone="warning">
+            No terms yet, so nothing is being filed under one and a report by term would be empty.
+          </Callout>
+        ) : (
+          <div className="table-scroll">
+            <table className="table">
+              <thead>
+                <tr>
+                  <th scope="col">Term</th>
+                  <th scope="col">From</th>
+                  <th scope="col">To</th>
+                </tr>
+              </thead>
+              <tbody>
+                {terms.map((t) => (
+                  <tr key={t.id}>
+                    <td>{t.name}</td>
+                    <td>{t.start_date}</td>
+                    <td>{t.end_date}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+        <p className="text-sm text-muted">
+          A term cannot be edited or removed here yet: the API has no route for it, and changing a
+          term&rsquo;s dates would move work that is already filed. Add the next one rather than
+          stretching the last.
+        </p>
+      </Card>
+
+      <Card title="Add a term">
+        <TextField label="Name" value={name} onChange={setName} placeholder="Term 1" />
+        <div className="row-wrap">
+          <TextField label="First day" type="date" value={startDate} onChange={setStartDate} />
+          <TextField
+            label="Last day"
+            type="date"
+            value={endDate}
+            onChange={setEndDate}
+            error={orderWrong ? 'The last day cannot be before the first.' : undefined}
+          />
+        </div>
+
+        {overlapping && !orderWrong ? (
+          <Callout tone="warning">
+            These dates overlap {overlapping.name} ({overlapping.start_date} to{' '}
+            {overlapping.end_date}). Work dated in the overlap would be filed under{' '}
+            {overlapping.name}, and this term would collect nothing for those days.
+          </Callout>
+        ) : null}
+
+        <Button variant="primary" loading={busy} disabled={!ready} onClick={() => void create()}>
+          Add this term
+        </Button>
+      </Card>
+    </div>
   );
 }
