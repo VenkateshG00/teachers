@@ -35,10 +35,21 @@ Two build warnings, both known and neither blocking: the main chunk exceeds
 Vite's 500 kB advisory limit, and `inlineDynamicImports` is deprecated in
 favour of `codeSplitting: false`.
 
-**Not run on 2026-12-02:** no deployment (the Wrangler OAuth token has expired
-and needs an interactive `wrangler login`), so the approval gate described in
-§9 is verified by the test suite and by reading the code, **not** against the
-deployed Worker.
+### The approval gate, verified against the deployed Worker
+
+Checked on 2026-12-02 against `teachers.lessonwell.workers.dev` (version
+`8abf86b7`) with a real lesson, created and deleted for the purpose:
+
+| Step | Result |
+| ---- | ------ |
+| `GET /api/lessons/:id/presentation` on a **draft** | `409 lesson_not_approved` |
+| the same lesson once **approved** | `200`, six sections |
+| `teacher_notes` and `assessment` in that payload | absent |
+| the teacher-only string planted in `teacher_notes` | absent |
+| the same lesson **returned to draft** | `409 lesson_not_approved` again |
+
+The projector, the pupil worksheet and the offline download all read that one
+endpoint, so this covers all three.
 
 The integration tests run against **real PostgreSQL** (PGlite, Postgres compiled
 to WebAssembly) with the actual migrations, the actual RLS policies and the
