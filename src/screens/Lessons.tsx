@@ -28,12 +28,20 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { api } from '../lib/api.js';
+
+/*
+ * `shortText(LIMITS.lessonTitleChars)` is max 200. A title over 193 characters
+ * makes "... (copy)" 201, and `maxLength` on an input does not truncate a
+ * programmatic initial value -- so the copy would 400 with a message that says
+ * nothing about the title.
+ */
+const LESSON_TITLE_MAX = LIMITS.lessonTitleChars;
 import { useAppState } from '../lib/app-state.js';
 import { useNavigate } from '../lib/router.js';
 import {
   Badge, Button, Callout, Card, Dialog, EmptyState, SelectField, SkeletonLines, TextField,
 } from '../components/ui.js';
-import { CONTENT_STATUSES, gradeLabel } from '../../shared/constants.js';
+import { CONTENT_STATUSES, LIMITS, gradeLabel } from '../../shared/constants.js';
 import type { ContentStatus } from '../../shared/constants.js';
 import { formatRelativeDay } from '../lib/format.js';
 import { todayInZone, zonedParts } from '../../shared/time.js';
@@ -151,7 +159,14 @@ export function LessonsScreen(): ReactNode {
   const loadCatalog = useCallback(async (): Promise<void> => {
     const [subjectResponse, classResponse] = await Promise.all([
       api.get<{ subjects: Subject[] }>('/api/subjects'),
-      api.get<{ classes: ClassRow[] }>('/api/classes'),
+      /*
+         `status=archived` makes the route drop its `archived = false` filter and
+         return every class, archived ones included. Without it a lesson or quiz
+         still attached to a class the teacher has since archived showed NO class
+         at all -- `classLabel` found no match and returned null -- which reads
+         as data loss rather than as an archived class.
+      */
+      api.get<{ classes: ClassRow[] }>('/api/classes?status=archived&limit=100'),
     ]);
     setSubjects(subjectResponse.subjects);
     setClasses(classResponse.classes);
@@ -541,7 +556,7 @@ function CopyLessonDialog({
   readonly onClose: () => void;
   readonly onSubmit: (payload: CopyPayload) => void | Promise<void>;
 }): ReactNode {
-  const [title, setTitle] = useState(`${lesson.title} (copy)`);
+  const [title, setTitle] = useState(`${lesson.title} (copy)`.slice(0, LESSON_TITLE_MAX));
   const [date, setDate] = useState(lesson.period_date ?? todayInZone(timezone));
   const [periodKey, setPeriodKey] = useState('');
   const [classChoice, setClassChoice] = useState(lesson.class_id ?? '');

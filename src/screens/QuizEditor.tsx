@@ -83,6 +83,8 @@ export function QuizEditorScreen({ quizId }: { quizId: string }): ReactNode {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [saveState, setSaveState] = useState<SaveState>('idle');
   const [saveError, setSaveError] = useState<string | undefined>(undefined);
+  /** Set on a 409. Offers the reload the message asks for. */
+  const [conflicted, setConflicted] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [serverProblems, setServerProblems] = useState<string[]>([]);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -135,6 +137,8 @@ export function QuizEditorScreen({ quizId }: { quizId: string }): ReactNode {
     const onBeforeUnload = (event: BeforeUnloadEvent): void => {
       if (!dirtyRef.current) return;
       event.preventDefault();
+      // Several browsers still require this to show the prompt at all.
+      event.returnValue = '';
     };
     window.addEventListener('beforeunload', onBeforeUnload);
     return () => window.removeEventListener('beforeunload', onBeforeUnload);
@@ -182,6 +186,7 @@ export function QuizEditorScreen({ quizId }: { quizId: string }): ReactNode {
       if (!body && nextStatus === 'approved') return;
       setSaveState('saving');
       setSaveError(undefined);
+    setConflicted(false);
       setServerProblems([]);
       try {
         const response = await api.patch<{ quiz: QuizRow }>(`/api/quizzes/${quizId}`, {
@@ -207,7 +212,15 @@ export function QuizEditorScreen({ quizId }: { quizId: string }): ReactNode {
       } catch (caught) {
         setSaveState('error');
         if (caught instanceof ApiClientError && caught.code === 'conflict') {
-          setSaveError('This quiz changed elsewhere. Reload to see the newer version.');
+          /*
+           * A dead end until now: the message said "reload" with no control
+           * to do it, and `version` was left stale, so every later save 409ed
+           * until the teacher reloaded by hand.
+           */
+          setSaveError(
+            'This quiz changed somewhere else — on another device, most likely. Reopen it to see the newer version; anything you have typed here will be lost.',
+          );
+          setConflicted(true);
         } else if (caught instanceof ApiClientError && caught.code === 'offline') {
           setSaveError('You are offline. Your changes are still here; save again when you reconnect.');
         } else if (caught instanceof ApiClientError && caught.code === 'validation_failed') {
@@ -315,7 +328,18 @@ export function QuizEditorScreen({ quizId }: { quizId: string }): ReactNode {
         <SaveStatus state={saveState} error={saveError} />
       </div>
 
-      {saveError ? <Callout tone="danger">{saveError}</Callout> : null}
+      {saveError ? (
+        <Callout tone="danger">
+          {saveError}
+          {conflicted ? (
+            <div className="row-wrap" style={{ marginTop: 'var(--space-3)' }}>
+              <Button size="sm" onClick={() => window.location.reload()}>
+                Reopen it
+              </Button>
+            </div>
+          ) : null}
+        </Callout>
+      ) : null}
       {serverProblems.length > 0 ? (
         <Callout tone="danger">
           <ul>

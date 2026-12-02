@@ -369,7 +369,9 @@ export function Attachments({
       <div className="stack">
         <p className="text-sm text-muted">
           A worksheet, a photo of the blackboard, a scanned page. Only you can open these — an
-          attachment is never shared, even when the lesson is.
+          file itself is never shared: only you can open it, even when the lesson is
+          published. A colleague reading a shared lesson can see that a file is attached and
+          what it is called.
         </p>
 
         {error ? <Callout tone="danger">{error}</Callout> : null}

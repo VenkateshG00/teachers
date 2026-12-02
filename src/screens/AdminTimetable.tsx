@@ -26,7 +26,7 @@
  * the weekly grid.
  */
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { api } from '../lib/api.js';
 import { useMe } from '../lib/app-state.js';
@@ -45,6 +45,8 @@ interface Member {
   invited_email: string | null;
   role: Role;
   status: 'invited' | 'active' | 'suspended';
+  /** From `profiles`, for a member who has accepted. Null until then. */
+  display_name: string | null;
 }
 
 /**
@@ -86,14 +88,26 @@ interface Subject {
   visibility: 'shared' | 'private';
 }
 
-/** What a member is called in a picker. The roster carries no display name. */
+/**
+ * What a member is called in a picker.
+ *
+ * `display_name` first, because `invited_email` is NULLED the moment an
+ * invitation is accepted (`app_claim_invitation`, 0008) and `memberships`
+ * carries no name. So every ACTIVE member -- exactly the people the office
+ * needs to act on -- read as "unnamed member", and this picker was a list of
+ * identical entries. The name now comes from `profiles` via
+ * `GET /api/admin/teachers`.
+ *
+ * The email remains the fallback for somebody who has been invited and not yet
+ * accepted: they have a name nowhere, because they have no account yet.
+ */
 function memberLabel(member: Member): string {
-  const who = member.invited_email ?? 'unnamed member';
+  const who = member.display_name ?? member.invited_email ?? 'an account with no name yet';
   return `${who} · ${ROLE_LABELS[member.role]}`;
 }
 
 function classLabel(row: ClassRow): string {
-  return row.section ? `Class ${row.grade} ${row.section}` : `Class ${row.grade}`;
+  return `${row.section ? `Class ${row.grade} ${row.section}` : `Class ${row.grade}`}${row.archived ? ' — archived' : ''}`;
 }
 
 export function AdminTimetableScreen(): ReactNode {
@@ -140,6 +154,36 @@ export function AdminTimetableScreen(): ReactNode {
     [assignable, selected],
   );
 
+  /*
+   * A `?teacher=` id that is not actually selectable is cleared, with a reason.
+   *
+   * `selected` comes straight from the URL, so a bookmarked or shared link can
+   * name somebody who has since been suspended, or who was only ever invited,
+   * or who belongs to another workspace. The week still loaded for them, while
+   * `selectedMember` stayed null -- and both "Add a period" and "Add a class"
+   * only RENDER their dialog when `selectedMember` is set, so those two
+   * buttons did nothing at all, silently, on every press.
+   *
+   * Worse for a suspended teacher: existing rows could still be edited and
+   * deleted from this screen while nothing could be added, so it half-worked
+   * for somebody who is meant to be out of scope.
+   */
+  useEffect(() => {
+    if (!selected || members.length === 0) return;
+    if (assignable.some((m) => m.user_id === selected)) return;
+    const known = members.find((m) => m.user_id === selected);
+    setSelected('');
+    setError(
+      known
+        ? `${memberLabel(known)} cannot be given periods: ${
+            known.status === 'suspended'
+              ? 'the account is suspended.'
+              : 'the invitation has not been accepted yet.'
+          } Choose somebody else.`
+        : 'That link names somebody who is not on the staff list. Choose a teacher.',
+    );
+  }, [selected, members, assignable]);
+
   const loadMembers = useCallback(async (): Promise<void> => {
     if (!isAdmin) return;
     try {
@@ -165,12 +209,25 @@ export function AdminTimetableScreen(): ReactNode {
    * class owned by the office would leave her Planner showing a period whose
    * class cannot be resolved.
    */
+  const requestRef = useRef(0);
+
   const load = useCallback(async (): Promise<void> => {
     if (!selected) {
       setSlots([]);
       setClasses([]);
       return;
     }
+    /*
+     * Newest request wins.
+     *
+     * Switching teachers twice quickly could otherwise leave teacher A's
+     * periods AND classes in state while the heading says B: the first
+     * response arrives last and overwrites the second. The screen would then
+     * flag every row "Belongs to another teacher" and offer B's dialogs
+     * stocked with A's classes -- honest, but it looks broken with no way back
+     * but a refresh.
+     */
+    const ticket = (requestRef.current += 1);
     setLoading(true);
     setError(null);
     try {
@@ -187,13 +244,23 @@ export function AdminTimetableScreen(): ReactNode {
          */
         api.get<{ subjects: Subject[] }>('/api/subjects?limit=100'),
       ]);
+      if (ticket !== requestRef.current) return;
       setSlots(slotResponse.slots);
-      setClasses(classResponse.classes.filter((c) => !c.archived));
+      /*
+       * Archived classes are kept, not filtered out.
+       *
+       * The edit dialog seeds its class picker from `slot.class_id`; with
+       * archived rows removed, a period on an archived class had no matching
+       * option and the dialog rendered as though it had lost her class. They
+       * are marked instead, in `classLabel`.
+       */
+      setClasses(classResponse.classes);
       setSubjects(subjectResponse.subjects);
     } catch (caught) {
+      if (ticket !== requestRef.current) return;
       setError(caught instanceof Error ? caught.message : 'Could not load that timetable.');
     } finally {
-      setLoading(false);
+      if (ticket === requestRef.current) setLoading(false);
     }
   }, [selected]);
 
@@ -409,11 +476,14 @@ export function AdminTimetableScreen(): ReactNode {
       )}
 
       {/* ------------------------------------------------- add a period */}
+      {/* Archived classes are shown when EDITING a period that already uses one,
+          so the dialog does not look as though it lost her class, but they are
+          never offered for a NEW period. */}
       {addFor && selectedMember ? (
         <AddPeriodDialog
           weekday={addFor}
           who={memberLabel(selectedMember)}
-          classes={classes}
+          classes={classes.filter((c) => !c.archived)}
           subjects={subjects}
           busy={busy}
           error={actionError}

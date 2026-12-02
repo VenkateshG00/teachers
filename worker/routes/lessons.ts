@@ -22,6 +22,7 @@ import {
   ResolveCarryForwardSchema,
   UpdateLessonSchema,
 } from '../../shared/api.js';
+import { LIMITS } from '../../shared/constants.js';
 import { LessonBodySchema } from '../../shared/lesson.js';
 import type { LessonBody } from '../../shared/lesson.js';
 import { toPresentation, assertNoTeacherContent } from '../../shared/present.js';
@@ -260,6 +261,63 @@ export function registerLessonRoutes(router: Router<AuthedContext>): void {
   router.delete('/api/lessons/:id', async (ctx, params) => {
     const id = requireUuid(params, 'id');
     const db = userClient(ctx.principal, ctx.env);
+
+    /*
+     * The attachment OBJECTS go first, because the rows are about to cascade.
+     *
+     * `attachments.lesson_id` is `on delete cascade` (0004), so deleting the
+     * lesson removes the metadata rows -- and the only code that ever removed
+     * the stored object was `DELETE /api/attachments/:id`. So every file a
+     * deleted lesson held stayed in the private bucket with nothing pointing at
+     * it: unlistable, unreferenced and unremovable through any interface, on a
+     * 1 GB free-tier bucket that only ever grows. The Lessons screen was
+     * meanwhile telling the teacher "deleted with it: ... its file
+     * attachments".
+     *
+     * Read with the caller's token, so RLS decides which rows they may see;
+     * the Storage call needs the service role, which is why it is not simply
+     * the same client.
+     */
+    const files = await db.select<{ id: string; storage_path: string }>('attachments', {
+      select: 'id,storage_path',
+      filters: [
+        ['lesson_id', 'eq', id],
+        ['workspace_id', 'eq', ctx.principal.membership.workspaceId],
+      ],
+      limit: LIMITS.attachmentsPerLesson,
+    });
+
+    if (files.length > 0) {
+      /*
+       * One Storage request for all of them. Per-file DELETEs would cost a
+       * subrequest each, and the free plan allows 50 per request -- the same
+       * ceiling that made the timetable import fail.
+       *
+       * A failure here does NOT block the lesson delete. The alternative is
+       * refusing to delete a lesson because a storage call was briefly
+       * unavailable, which is worse for the teacher; the orphan is then
+       * findable through `GET /api/attachments`, which is why that endpoint
+       * exists.
+       */
+      try {
+        const response = await fetch(`${ctx.env.SUPABASE_URL}/storage/v1/object/attachments`, {
+          method: 'DELETE',
+          headers: {
+            apikey: ctx.env.SUPABASE_SERVICE_ROLE_KEY ?? '',
+            authorization: `Bearer ${ctx.env.SUPABASE_SERVICE_ROLE_KEY ?? ''}`,
+            'content-type': 'application/json',
+          },
+          body: JSON.stringify({ prefixes: files.map((f) => f.storage_path) }),
+          signal: AbortSignal.timeout(8000),
+        });
+        if (!response.ok && response.status !== 404) {
+          ctx.log.warn({ code: 'attachment.orphaned', count: files.length, status: response.status });
+        }
+      } catch (error) {
+        ctx.log.exception({ code: 'attachment.orphaned', count: files.length }, error);
+      }
+    }
+
     await db.delete('lessons', {
       filters: [
         ['id', 'eq', id],

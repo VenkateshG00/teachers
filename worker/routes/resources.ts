@@ -272,6 +272,32 @@ export function registerResourceRoutes(router: Router<AuthedContext>): void {
       throw new ApiError('payload_too_large', { detail: 'attachment quota reached' });
     }
 
+    /*
+     * The per-LESSON cap, which was only ever a client-side promise.
+     *
+     * The check above is per owner across the whole workspace (500). The
+     * client enforces `attachmentsPerLesson` before it uploads, so a teacher
+     * is told early -- but anything calling this endpoint directly could hang
+     * a hundred files on one lesson, and `LessonBodySchema.sources` is capped
+     * at 20, so past that point the lesson could not even record them.
+     */
+    if (input.lessonId) {
+      const onLesson = await db.select<{ id: string }>('attachments', {
+        select: 'id',
+        filters: [
+          ['workspace_id', 'eq', ws],
+          ['owner_id', 'eq', owner],
+          ['lesson_id', 'eq', input.lessonId],
+        ],
+        limit: LIMITS.attachmentsPerLesson + 1,
+      });
+      if (onLesson.length >= LIMITS.attachmentsPerLesson) {
+        throw new ApiError('payload_too_large', {
+          detail: `at most ${LIMITS.attachmentsPerLesson} files per lesson`,
+        });
+      }
+    }
+
     const attachmentId = crypto.randomUUID();
     const storagePath = `${ws}/${owner}/${attachmentId}`;
 

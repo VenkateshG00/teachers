@@ -311,7 +311,18 @@ export const CopyLessonSchema = z
     targetPeriodDate: isoDate.nullable().default(null),
     newTitle: shortText(LIMITS.lessonTitleChars).optional(),
   })
-  .strict();
+  .strict()
+  /*
+   * Mirrors `lessons_period_pair`, exactly as CreateLessonSchema does.
+   * Without it a copy naming a period but no date reached the database and
+   * came back a 500 -- an internal_error in the owner's logs for a request
+   * that was merely invalid. The client cannot send it, but a schema that
+   * only holds when the client is well-behaved is not a schema.
+   */
+  .refine((v) => v.targetPeriodKey === null || v.targetPeriodDate !== null, {
+    message: 'a copy attached to a period also needs the period date',
+    path: ['targetPeriodDate'],
+  });
 
 export const CarryForwardSchema = z
   .object({

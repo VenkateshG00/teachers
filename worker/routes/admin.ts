@@ -56,6 +56,8 @@ interface MembershipRow {
  * inside a handler consumed the same bucket twice and halved the real
  * allowance, so these handlers deliberately do not.
  */
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 export function registerAdminRoutes(router: Router<AuthedContext>): void {
   /* ---------------------------------------------------------------- roster */
 
@@ -71,7 +73,61 @@ export function registerAdminRoutes(router: Router<AuthedContext>): void {
       order: 'invited_at.desc',
       limit: 200,
     });
-    return json({ teachers: rows });
+
+    /*
+     * Names, which this roster did not carry.
+     *
+     * `app_claim_invitation` (0008) NULLS `invited_email` the moment an
+     * invitation is accepted, and `memberships` has no name column. So every
+     * ACTIVE member -- exactly the ones an administrator needs to act on --
+     * came back with nothing identifying at all, and the School timetable
+     * screen rendered a picker of identical "unnamed member" entries. The
+     * office would have been entering a week against a person it could not
+     * name, which is the one thing that screen exists to prevent.
+     *
+     * `profiles` is read with the SERVICE client because `profiles_select` is
+     * self-only: an administrator cannot read a colleague's row with their own
+     * token. This is the same pattern view-as already uses below, and it
+     * returns only `display_name` -- no email, no language, nothing else.
+     */
+    /*
+     * `raw`, not `in`: `encodeFilterValue` quotes any value containing a comma
+     * or a bracket, so a plain `['id','in','(a,b)']` would be sent as
+     * `id=in."(a,b)"` and match nothing -- silently, returning every name as
+     * null, which is the bug this block is fixing.
+     *
+     * The ids are re-checked against the uuid shape even though they come
+     * straight out of our own `memberships` rows, because `raw` is the one
+     * filter that is interpolated rather than encoded.
+     */
+    const ids = rows
+      .map((r) => r.user_id)
+      .filter((id): id is string => typeof id === 'string' && UUID_RE.test(id));
+    const names = new Map<string, string>();
+    if (ids.length > 0) {
+      const service = serviceClient(ctx.env);
+      const profiles = await service.select<{ id: string; display_name: string }>('profiles', {
+        select: 'id,display_name',
+        filters: [['id', 'raw', `in.(${ids.join(',')})`]],
+        limit: 200,
+      });
+      for (const profile of profiles) {
+        if (profile.display_name) names.set(profile.id, profile.display_name);
+      }
+    }
+
+    return json({
+      teachers: rows.map((row) => ({
+        ...row,
+        /*
+         * Null rather than a placeholder: an invited member who has not
+         * accepted yet genuinely has no name, and the client already falls
+         * back to `invited_email` for that case. Inventing "Unnamed" here
+         * would push a display decision into the API.
+         */
+        display_name: row.user_id ? names.get(row.user_id) ?? null : null,
+      })),
+    });
   });
 
   /* ------------------------------------------------------------- invitation */

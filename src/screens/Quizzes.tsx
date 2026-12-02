@@ -125,7 +125,14 @@ export function QuizzesScreen(): ReactNode {
     try {
       const [subjectResponse, classResponse, allQuizzes] = await Promise.all([
         api.get<{ subjects: Subject[] }>('/api/subjects'),
-        api.get<{ classes: ClassRow[] }>('/api/classes'),
+        /*
+           `status=archived` makes the route drop its `archived = false` filter and
+           return every class, archived ones included. Without it a lesson or quiz
+           still attached to a class the teacher has since archived showed NO class
+           at all -- `classLabel` found no match and returned null -- which reads
+           as data loss rather than as an archived class.
+        */
+        api.get<{ classes: ClassRow[] }>('/api/classes?status=archived&limit=100'),
         fetchAllQuizzes(),
       ]);
       setSubjects(subjectResponse.subjects);
