@@ -1,9 +1,16 @@
 /** The teacher's own settings: name, language, reminders, and sign-out. */
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { api } from '../lib/api.js';
-import { setPassword } from '../lib/auth.js';
+import {
+  setPassword,
+  listMfaFactors,
+  startMfaEnrollment,
+  confirmMfaEnrollment,
+  removeMfaFactor,
+} from '../lib/auth.js';
+import type { MfaEnrollment } from '../lib/auth.js';
 import { useAppState, useMe } from '../lib/app-state.js';
 import { Button, Callout, Card, SelectField, TextField } from '../components/ui.js';
 import { ROLE_LABELS, LANGUAGES, LANGUAGE_LABELS } from '../../shared/constants.js';
@@ -46,6 +53,27 @@ export function SettingsScreen(): ReactNode {
       setSavingPassword(false);
     }
   };
+  /* ------------------------------------------------------------------ MFA */
+  const [factors, setFactors] = useState<{ id: string; verified: boolean }[]>([]);
+  const [enrolment, setEnrolment] = useState<MfaEnrollment | null>(null);
+  const [mfaCode, setMfaCode] = useState('');
+  const [mfaBusy, setMfaBusy] = useState(false);
+  const [mfaError, setMfaError] = useState<string | null>(null);
+  const [mfaNotice, setMfaNotice] = useState<string | null>(null);
+
+  const refreshFactors = useCallback(async (): Promise<void> => {
+    try {
+      setFactors(await listMfaFactors());
+    } catch {
+      // Not fatal: the rest of Settings must still work if this one call fails.
+      setFactors([]);
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshFactors();
+  }, [refreshFactors]);
+
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -211,6 +239,159 @@ export function SettingsScreen(): ReactNode {
         >
           Save password
         </Button>
+      </Card>
+
+      {/*
+        Second factor.
+
+        The Worker refuses a privileged action -- appointing an administrator,
+        suspending a colleague, changing what the school spends -- when the
+        account has a factor and has not used it this session
+        (`requirePrivileged`, migration 0027). Before this card there was no
+        way to enrol from inside LessonWell at all: SECURITY.md told the owner
+        to enable TOTP in the Supabase dashboard, which turns it on for the
+        project and enrols nobody. So the enforcement could not apply to a
+        single account.
+
+        That is also why enrolling is NOT demanded here. The rule is "if you
+        have enrolled, use it", so an account with no factor keeps working
+        exactly as before -- otherwise shipping the guard would have locked the
+        owner out of their own administration area.
+      */}
+      <Card title="Second factor">
+        {mfaNotice ? <Callout tone="success">{mfaNotice}</Callout> : null}
+        {mfaError ? <Callout tone="danger">{mfaError}</Callout> : null}
+
+        {factors.some((f) => f.verified) ? (
+          <>
+            <p>
+              An authenticator app is set up on this account. Appointing an administrator,
+              suspending a colleague or changing the school&rsquo;s AI limits will ask for a code.
+            </p>
+            <p className="text-sm text-muted">
+              Signing in still works with your password alone. The code is asked for only when you
+              change something that affects the whole school.
+            </p>
+            <Button
+              variant="danger"
+              loading={mfaBusy}
+              onClick={() => {
+                setMfaBusy(true);
+                setMfaError(null);
+                setMfaNotice(null);
+                const verified = factors.find((f) => f.verified);
+                void (verified ? removeMfaFactor(verified.id) : Promise.resolve())
+                  .then(() => refreshFactors())
+                  .then(() => setMfaNotice('The authenticator has been removed.'))
+                  .catch((caught: unknown) =>
+                    setMfaError(caught instanceof Error ? caught.message : 'Could not remove it.'),
+                  )
+                  .finally(() => setMfaBusy(false));
+              }}
+            >
+              Remove the authenticator
+            </Button>
+          </>
+        ) : enrolment ? (
+          <div className="stack">
+            <p>
+              Scan this with an authenticator app &mdash; Google Authenticator, Authy, or the one
+              built into your phone &mdash; then type the six-digit code it shows.
+            </p>
+            {/*
+              The QR code arrives as an <svg> string from Supabase. Rendered as
+              an image data URL rather than injected as HTML: nothing from a
+              network response is ever put through innerHTML in this codebase.
+            */}
+            <img
+              src={`data:image/svg+xml;base64,${btoa(enrolment.qrCode)}`}
+              alt="Scan this code with your authenticator app"
+              width={200}
+              height={200}
+            />
+            <details>
+              <summary className="text-sm text-muted">
+                My app cannot scan a code
+              </summary>
+              <p className="text-sm">
+                Type this secret into the app instead: <code>{enrolment.secret}</code>
+              </p>
+            </details>
+            <TextField
+              label="The six-digit code"
+              value={mfaCode}
+              onChange={setMfaCode}
+              autoComplete="one-time-code"
+              maxLength={6}
+              hint="Six digits from your authenticator app." 
+            />
+            <div className="row-wrap">
+              <Button
+                variant="primary"
+                loading={mfaBusy}
+                disabled={mfaCode.trim().length !== 6}
+                onClick={() => {
+                  setMfaBusy(true);
+                  setMfaError(null);
+                  void confirmMfaEnrollment(enrolment.factorId, mfaCode.trim())
+                    .then(() => {
+                      setEnrolment(null);
+                      setMfaCode('');
+                      return refreshFactors();
+                    })
+                    .then(() =>
+                      setMfaNotice('Set up. This session already counts as confirmed.'),
+                    )
+                    .catch((caught: unknown) =>
+                      setMfaError(
+                        caught instanceof Error ? caught.message : 'That code was not accepted.',
+                      ),
+                    )
+                    .finally(() => setMfaBusy(false));
+                }}
+              >
+                Confirm
+              </Button>
+              <Button
+                variant="ghost"
+                onClick={() => {
+                  setEnrolment(null);
+                  setMfaCode('');
+                  setMfaError(null);
+                }}
+              >
+                Cancel
+              </Button>
+            </div>
+          </div>
+        ) : (
+          <>
+            <p className="text-muted">
+              Add an authenticator app, and LessonWell will ask for a code before anything that
+              affects the whole school. Your own lessons and classes are never gated on it.
+            </p>
+            <Button
+              loading={mfaBusy}
+              onClick={() => {
+                setMfaBusy(true);
+                setMfaError(null);
+                setMfaNotice(null);
+                void startMfaEnrollment()
+                  .then(setEnrolment)
+                  .catch((caught: unknown) =>
+                    setMfaError(
+                      caught instanceof Error
+                        ? caught.message
+                        : 'Could not start. The school may not have authenticator apps enabled.',
+                    ),
+                  )
+                  .finally(() => setMfaBusy(false));
+              }}
+            >
+              Set up an authenticator app
+            </Button>
+          </>
+        )}
       </Card>
 
       <Card title="Morning reminder">

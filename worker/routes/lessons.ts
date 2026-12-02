@@ -27,6 +27,7 @@ import { LessonBodySchema } from '../../shared/lesson.js';
 import type { LessonBody } from '../../shared/lesson.js';
 import { toPresentation, assertNoTeacherContent } from '../../shared/present.js';
 import { json, noContent, readJson, parseQuery, requireUuid, Router } from '../http.js';
+import { scopeToOwner } from '../auth.js';
 import { userClient } from '../supabase.js';
 import type { AuthedContext } from '../context.js';
 
@@ -62,9 +63,16 @@ export function registerLessonRoutes(router: Router<AuthedContext>): void {
     if (query.classId) filters.push(['class_id', 'eq', query.classId]);
     if (query.termId) filters.push(['term_id', 'eq', query.termId]);
     if (query.status) filters.push(['status', 'eq', query.status]);
-    // `scope: 'mine'` is the default and RLS already limits reads to owned plus
-    // shared rows; adding owner_id makes "mine" exclude shared ones too.
-    if (query.scope === 'mine') filters.push(['owner_id', 'eq', ctx.principal.user.userId]);
+    /*
+     * Owner-scoped unless the school's owner asked for the whole school.
+     *
+     * This used to add the filter only for `scope: 'mine'` and let anything
+     * else fall through to RLS, which was safe while RLS returned owned-plus-
+     * shared for everybody. 0028 made that false for a Super Admin, so the
+     * decision is explicit and shared with the three other routes that read
+     * teacher content. See scopeToOwner.
+     */
+    scopeToOwner(ctx.principal, query.scope, filters);
     if (query.search) filters.push(['title', 'ilike', `*${query.search}*`]);
 
     const rows = await db.select('lessons', {

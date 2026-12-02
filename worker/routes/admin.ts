@@ -358,7 +358,17 @@ export function registerAdminRoutes(router: Router<AuthedContext>): void {
    * being read cannot see it happening.
    */
   router.get('/api/admin/view-as/:id', async (ctx, params) => {
-    requireAdmin(ctx.principal);
+    /*
+     * SUPER ADMIN only, not `requireAdmin`.
+     *
+     * This route returns a teacher's lesson titles, statuses and dates, while
+     * `ROLE_DESCRIPTIONS.admin` has always told administrators they "cannot
+     * ... see a teacher's lessons". Those two could not both be true, and the
+     * school owner has decided which one is: the office runs the timetable,
+     * invitations, settings and the audit log; reading a teacher's work is the
+     * owner's. 0028 draws the same line in the database.
+     */
+    requireSuperAdmin(ctx.principal);
 
     const targetUserId = requireUuid(params, 'id');
     const workspaceId = ctx.principal.membership.workspaceId;

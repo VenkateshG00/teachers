@@ -80,12 +80,22 @@ export const ROLE_LABELS: Record<Role, string> = {
   teacher: 'Teacher',
 };
 
+/**
+ * What each role may do, in the words a teacher reads.
+ *
+ * The line between the owner and the office is the one that matters and it is
+ * stated in both directions, because an administrator reading this should know
+ * what they cannot do and a teacher should know who can read their work. The
+ * database draws the same line: `app_is_super_admin` in 0028, not
+ * `app_is_admin`.
+ */
 export const ROLE_DESCRIPTIONS: Record<Role, string> = {
   super_admin:
-    'Everything an administrator can do, plus appointing administrators and choosing the AI provider and its limits.',
+    'Everything an administrator can do, plus appointing administrators, choosing the AI provider and its limits, and reading any teacher\u2019s lessons, results, class logs and syllabus.',
   admin:
-    'Invite, suspend and reinstate teachers, edit school settings, and read the audit log. Cannot appoint administrators or see a teacher\u2019s lessons.',
-  teacher: 'Their own classes, lessons and results.',
+    'Invite, suspend and reinstate teachers, enter the school timetable, edit school settings, and read the audit log. Cannot appoint administrators, and cannot see a teacher\u2019s lessons, results or class logs.',
+  teacher:
+    'Their own classes, lessons and results. The head of the school can read them; another teacher cannot.',
 };
 
 /**

@@ -361,6 +361,42 @@ export function requireSuperAdmin(principal: Principal): void {
  * This is NOT a key to teacher content. Lessons, quizzes and results are
  * `owner_id`-scoped in RLS and no role bypasses that; see migration 0014.
  */
+/**
+ * Owner-scopes a read of teacher content, unless the owner of the school has
+ * explicitly asked for the whole school.
+ *
+ * ONE function for `lessons`, `quiz_results`, `class_logs` and
+ * `syllabus_topics`, because four hand-copied versions is four chances to omit
+ * the filter — and omitting it is the single most repeated defect in this
+ * codebase. Six separate HIGH findings have been a policy that began returning
+ * more rows while the query above it still assumed the old one.
+ *
+ * 0028 lets a Super Admin READ every teacher's work. Those four routes had no
+ * owner filter whatsoever, relying on RLS to return only the caller's rows, so
+ * without this the owner's own Syllabus, Review, Class history and every topic
+ * picker would quietly fill with forty teachers' rows.
+ *
+ * `scope=all` is refused rather than silently narrowed: an administrator who
+ * asks for the school should be told they may not have it, not handed their own
+ * rows and left to believe that is the school.
+ */
+export function scopeToOwner(
+  principal: Principal,
+  scope: string,
+  filters: [string, string, string | number | boolean | null][],
+): void {
+  if (scope === 'all') {
+    if (!principal.isSuperAdmin) {
+      throw new ApiError('forbidden', {
+        detail: 'only the school owner may read every teacher\'s work',
+      });
+    }
+    // Deliberately unfiltered: `*_select_super_admin` (0028) is what permits it.
+    return;
+  }
+  filters.push(['owner_id', 'eq', principal.user.userId]);
+}
+
 export function requireAdmin(principal: Principal): void {
   if (!principal.isAdmin) throw new ApiError('forbidden');
 }

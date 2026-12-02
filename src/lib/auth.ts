@@ -114,6 +114,81 @@ export async function setPassword(password: string): Promise<void> {
   if (error) throw new Error(friendlyAuthMessage(error.message));
 }
 
+/* ------------------------------------------------------------------ MFA (TOTP) */
+
+/**
+ * Second-factor enrollment.
+ *
+ * WHY THIS EXISTS. The Worker refuses a privileged action when the account has
+ * enrolled a factor and has not used it this session (`requirePrivileged`,
+ * migration 0027). Until these four functions existed there was NO WAY to
+ * enroll from inside LessonWell: `docs/SECURITY.md` told the owner to enable
+ * TOTP in the Supabase dashboard, which turns the feature ON for the project
+ * but does not enroll anybody. So the enforcement could never apply to a
+ * single account, which is the same defect as a button that does nothing —
+ * inverted.
+ *
+ * supabase-js owns the whole flow and the secret never reaches our code: the
+ * QR code is an SVG the server returns, and `challengeAndVerify` is what
+ * raises the session to aal2.
+ */
+export interface MfaEnrollment {
+  readonly factorId: string;
+  /** An <svg> string. Rendered via an <img> data URL, never injected as HTML. */
+  readonly qrCode: string;
+  /** For an authenticator that cannot scan: the same secret, typed by hand. */
+  readonly secret: string;
+}
+
+export async function listMfaFactors(): Promise<{ id: string; verified: boolean }[]> {
+  const supabase = await getSupabase();
+  const { data, error } = await supabase.auth.mfa.listFactors();
+  if (error) throw new Error(error.message);
+  return (data?.all ?? []).map((factor) => ({
+    id: factor.id,
+    verified: factor.status === 'verified',
+  }));
+}
+
+export async function startMfaEnrollment(): Promise<MfaEnrollment> {
+  const supabase = await getSupabase();
+  const { data, error } = await supabase.auth.mfa.enroll({
+    factorType: 'totp',
+    // Shown inside the authenticator app, so it should say which account.
+    friendlyName: `LessonWell ${new Date().toISOString().slice(0, 10)}`,
+  });
+  if (error) throw new Error(error.message);
+  return {
+    factorId: data.id,
+    qrCode: data.totp.qr_code,
+    secret: data.totp.secret,
+  };
+}
+
+/**
+ * Confirms the six-digit code. On success the CURRENT session becomes aal2,
+ * which is what `requirePrivileged` looks for.
+ */
+export async function confirmMfaEnrollment(factorId: string, code: string): Promise<void> {
+  const supabase = await getSupabase();
+  const { error } = await supabase.auth.mfa.challengeAndVerify({ factorId, code });
+  if (error) throw new Error(error.message);
+}
+
+/**
+ * Removes a factor.
+ *
+ * Deliberately offered: an authenticator lives on one phone, and a teacher who
+ * loses that phone while still signed in needs a way back that is not "ask the
+ * owner to edit the database". Removing a factor is itself a privileged act,
+ * which is why the screen asks for the current code first where one exists.
+ */
+export async function removeMfaFactor(factorId: string): Promise<void> {
+  const supabase = await getSupabase();
+  const { error } = await supabase.auth.mfa.unenroll({ factorId });
+  if (error) throw new Error(error.message);
+}
+
 export async function signOut(): Promise<void> {
   const supabase = await getSupabase();
   await supabase.auth.signOut();

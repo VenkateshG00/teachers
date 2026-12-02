@@ -135,10 +135,31 @@ describe('the Super Admin boundary', () => {
     expect(await countAs(USERS.admin, 'memberships')).toBeGreaterThan(1);
   });
 
-  it('cannot read a teacher private lessons, class logs or results', async () => {
-    expect(await countAs(USERS.admin, 'lessons')).toBe(0);
-    expect(await countAs(USERS.admin, 'class_logs')).toBe(0);
-    expect(await countAs(USERS.admin, 'quiz_results')).toBe(0);
+  /*
+   * REWRITTEN for 0028, not deleted.
+   *
+   * This test asserted that the Super Admin could read NONE of a teacher's
+   * work, which was true of every role until the school's owner decided
+   * otherwise: the head of the school reads teachers' lessons, results, class
+   * logs and syllabus; the office does not. The test that now holds the line
+   * is `an ordinary administrator still cannot`, further down -- the office is
+   * where the boundary actually sits.
+   *
+   * Kept here rather than removed so that a reader of the old suite sees the
+   * rule change rather than a missing test.
+   */
+  it('CAN read a teacher lessons and class logs, because the owner chose that', async () => {
+    expect(await countAs(USERS.admin, 'lessons')).toBeGreaterThan(0);
+    expect(await countAs(USERS.admin, 'class_logs')).toBeGreaterThan(0);
+  });
+
+  it('still cannot WRITE them', async () => {
+    // The widening is SELECT only; the detailed version is in the 0028 block.
+    await db.asUser(USERS.admin, `update class_logs set what_was_taught = 'rewritten'`);
+    const [row] = await db.asService<{ n: number }>(
+      `select count(*)::int as n from class_logs where what_was_taught = 'rewritten'`,
+    );
+    expect(row!.n).toBe(0);
   });
 
   it('manages the shared catalog', async () => {
@@ -1387,5 +1408,103 @@ describe('the office entering a teacher timetable', () => {
       `select count(*)::int as n from schedule_slots where period_label = 'Back to back'`,
     );
     expect(row!.n).toBe(1);
+  });
+});
+
+/*
+ * 0028: the three-way rule the school owner chose.
+ *
+ *   super_admin -- reads any teacher's work
+ *   admin       -- runs the school, does NOT read teachers' work
+ *   teacher     -- their own
+ *
+ * Before 0028 NOBODY could, whatever their role, which is why a term report
+ * could only ever report on the account reading it. The tests below are the
+ * whole of that decision, including the half that is easy to lose: the
+ * administrator must STILL be refused.
+ */
+describe('who may read a teacher work (0028)', () => {
+  /*
+   * Asserted against teacher A's OWN rows by owner_id, not against total
+   * counts. Earlier tests in this file create rows of their own, so a total is
+   * not stable this far down — and the question here is specifically "can you
+   * see somebody ELSE's work", which a total cannot answer.
+   *
+   * `quiz_results` is left out: `app_seed_demo_teacher` does not seed any, so
+   * there is nothing to be visible or hidden, and a test asserting zero would
+   * pass whatever the policy said.
+   */
+  const TABLES = ['lessons', 'class_logs', 'syllabus_topics'] as const;
+
+  const teacherARows = async (actor: string, table: string): Promise<number> => {
+    const rows = await db.asUser<{ n: number }>(
+      actor,
+      `select count(*)::int as n from ${table} where owner_id = $1`,
+      [USERS.teacherA],
+    );
+    return rows[0]!.n;
+  };
+
+  it('teacher A really does have rows in each table, so the rest means something', async () => {
+    for (const table of TABLES) {
+      const rows = await db.asService<{ n: number }>(
+        `select count(*)::int as n from ${table} where owner_id = $1`,
+        [USERS.teacherA],
+      );
+      expect(rows[0]!.n, table).toBeGreaterThan(0);
+    }
+  });
+
+  it('the super admin can read them', async () => {
+    for (const table of TABLES) {
+      expect(await teacherARows(USERS.admin, table), table).toBeGreaterThan(0);
+    }
+  });
+
+  it('an ordinary administrator still cannot', async () => {
+    // The office runs the school; a teacher's work is the owner's business.
+    // This assertion is what stops `app_is_admin` creeping into 0028.
+    for (const table of TABLES) {
+      expect(await teacherARows(USERS.officeAdmin, table), table).toBe(0);
+    }
+  });
+
+  it('a colleague still cannot', async () => {
+    for (const table of TABLES) {
+      expect(await teacherARows(USERS.teacherB, table), table).toBe(0);
+    }
+  });
+
+  it('the super admin can READ but not WRITE a teacher lesson', async () => {
+    /*
+     * A widened SELECT must not become a widened write. An UPDATE matching no
+     * row under RLS does not raise — it reports zero rows, which this project
+     * calls the hardest failure to notice — so the row is read back with the
+     * service role to prove it is untouched.
+     */
+    await db.asUser(USERS.admin, `update lessons set title = 'Edited by the head'`);
+    await db.asUser(USERS.admin, `update lessons set status = 'archived'`);
+    await db.asUser(USERS.admin, 'delete from lessons where owner_id = $1', [USERS.teacherA]);
+
+    const [row] = await db.asService<{ title: string; status: string }>(
+      'select title, status from lessons where id = $1',
+      [ws.teacherALessonId],
+    );
+    expect(row).toBeDefined();
+    expect(row!.title).toBe('Multiplication as repeated addition');
+    expect(row!.status).not.toBe('archived');
+  });
+
+  it('nor a teacher class log', async () => {
+    const [before] = await db.asService<{ n: number }>(
+      'select count(*)::int as n from class_logs where owner_id = $1',
+      [USERS.teacherA],
+    );
+    await db.asUser(USERS.admin, 'delete from class_logs where owner_id = $1', [USERS.teacherA]);
+    const [after] = await db.asService<{ n: number }>(
+      'select count(*)::int as n from class_logs where owner_id = $1',
+      [USERS.teacherA],
+    );
+    expect(after!.n).toBe(before!.n);
   });
 });

@@ -25,7 +25,7 @@ import type { RouteParams } from '../http.js';
 import { userClient } from '../supabase.js';
 import { resolveOwner } from './schedule.js';
 import { audit } from '../audit.js';
-import { requireAdmin } from '../auth.js';
+import { requireAdmin, scopeToOwner } from '../auth.js';
 import type { AuthedContext } from '../context.js';
 
 export interface SubjectRow {
@@ -327,6 +327,9 @@ export function registerCurriculumRoutes(router: Router<AuthedContext>): void {
     const filters: [string, string, string | number | boolean | null][] = [
       ['workspace_id', 'eq', ctx.principal.membership.workspaceId],
     ];
+    // Owner-scoped unless the school's owner asked for the whole school. This
+    // route had NO owner filter before 0028 widened the policy; see scopeToOwner.
+    scopeToOwner(ctx.principal, query.scope, filters);
     if (query.subjectId) filters.push(['subject_id', 'eq', query.subjectId]);
     if (query.classId) filters.push(['class_id', 'eq', query.classId]);
     if (query.termId) filters.push(['term_id', 'eq', query.termId]);

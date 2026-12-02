@@ -16,7 +16,12 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { requireAdmin, requirePrivileged, requireSuperAdmin } from '../../worker/auth.js';
+import {
+  requireAdmin,
+  requirePrivileged,
+  requireSuperAdmin,
+  scopeToOwner,
+} from '../../worker/auth.js';
 import type { Principal } from '../../worker/auth.js';
 import { ApiError } from '../../shared/errors.js';
 import {
@@ -218,5 +223,71 @@ describe('requirePrivileged', () => {
     await expect(requirePrivileged(withAal(''), db(true))).rejects.toSatisfy(
       (error: unknown) => error instanceof ApiError && error.code === 'mfa_required',
     );
+  });
+});
+
+/*
+ * `scopeToOwner` decides, for the four tables that hold a teacher's work,
+ * whether a read is owner-scoped or school-wide.
+ *
+ * It is tested directly because the live workspace has ONE member, so "mine"
+ * and "the whole school" return identical rows there and a live check cannot
+ * tell the two apart. The database half is covered by the 0028 block in
+ * tests/integration/rls.test.ts, which has two real teachers.
+ */
+describe('scopeToOwner', () => {
+  type Filter = [string, string, string | number | boolean | null];
+  const OWNER = '11111111-1111-4111-8111-111111111111';
+
+  it('owner-scopes the default read, for every role', () => {
+    // The trap this function exists for: before 0028 these routes had NO owner
+    // filter, so widening the policy would have put forty teachers' rows into
+    // the owner's own Syllabus and Review.
+    for (const role of ['teacher', 'admin', 'super_admin'] as const) {
+      const filters: Filter[] = [];
+      scopeToOwner(principal(role), 'mine', filters);
+      expect(filters, role).toEqual([['owner_id', 'eq', OWNER]]);
+    }
+  });
+
+  it('owner-scopes anything that is not exactly "all"', () => {
+    for (const scope of ['mine', 'shared', '', 'ALL', 'everything']) {
+      const filters: Filter[] = [];
+      scopeToOwner(principal('super_admin'), scope, filters);
+      expect(filters, scope).toHaveLength(1);
+    }
+  });
+
+  it('lets the SUPER ADMIN read the whole school with scope=all', () => {
+    const filters: Filter[] = [];
+    scopeToOwner(principal('super_admin'), 'all', filters);
+    expect(filters).toEqual([]);
+  });
+
+  it('REFUSES an ordinary administrator asking for the whole school', () => {
+    /*
+     * The office runs the timetable, invitations and settings; a teacher's work
+     * is the owner's. Refused rather than quietly narrowed, so an
+     * administrator is told they may not have it instead of being handed their
+     * own rows and left believing that is the school.
+     */
+    const filters: Filter[] = [];
+    expect(() => scopeToOwner(principal('admin'), 'all', filters)).toThrow(ApiError);
+    try {
+      scopeToOwner(principal('admin'), 'all', []);
+    } catch (error) {
+      expect((error as ApiError).code).toBe('forbidden');
+    }
+  });
+
+  it('refuses a teacher asking for the whole school', () => {
+    expect(() => scopeToOwner(principal('teacher'), 'all', [])).toThrow(ApiError);
+  });
+
+  it('appends rather than replacing, so existing filters survive', () => {
+    const filters: Filter[] = [['workspace_id', 'eq', 'w']];
+    scopeToOwner(principal('teacher'), 'mine', filters);
+    expect(filters).toHaveLength(2);
+    expect(filters[0]).toEqual(['workspace_id', 'eq', 'w']);
   });
 });

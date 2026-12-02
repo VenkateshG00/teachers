@@ -17,6 +17,7 @@ import {
   ListQuerySchema,
 } from '../../shared/api.js';
 import { json, noContent, readJson, parseQuery, requireUuid, Router } from '../http.js';
+import { scopeToOwner } from '../auth.js';
 import { userClient } from '../supabase.js';
 import type { AuthedContext } from '../context.js';
 
@@ -115,6 +116,8 @@ export function registerWorkRoutes(router: Router<AuthedContext>): void {
     const filters: [string, string, string | number | boolean | null][] = [
       ['workspace_id', 'eq', ctx.principal.membership.workspaceId],
     ];
+    // See scopeToOwner: this route had no owner filter before 0028.
+    scopeToOwner(ctx.principal, query.scope, filters);
     if (query.classId) filters.push(['class_id', 'eq', query.classId]);
     if (query.subjectId) filters.push(['subject_id', 'eq', query.subjectId]);
     if (query.termId) filters.push(['term_id', 'eq', query.termId]);
