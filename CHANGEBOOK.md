@@ -14,6 +14,56 @@ if it were finished; [docs/STATUS.md](docs/STATUS.md) holds the full picture.
 
 ## [Unreleased]
 
+### Added — five features, and the office can finally cover an absence
+
+- **Cover for absence.** An administrator picks the absent teacher and a date
+  and sees her periods with a readiness state for each. What it does *not*
+  offer is the point: an administrator cannot read a teacher's lessons, so a
+  readiness flag built from the schedule's own `plan` field would have read
+  "nothing prepared" on every period of every colleague. Only one of six
+  states renders a control — "Ready to teach", when the lesson really is in
+  the shared library.
+- **Term report.** Possible only now that `term_id` is set. It refuses a
+  per-teacher filter and school-wide totals, because those would return zero
+  for everybody but the caller, and says so on screen rather than showing a
+  figure that looks like the school's.
+- **Class history.** Class logs were write-only — a teacher wrote what happened
+  and could never read it back.
+- **One-off periods.** A remedial or make-up class lived outside LessonWell.
+- **MFA that exists.** `mfa_required` had a user-facing message and no
+  thrower. Now: if you have enrolled a second factor, a privileged action
+  requires it; if you have not, nothing changes. That shape is the only safe
+  one — demanding `aal2` outright would have locked the owner out of their own
+  administration area, since the project has TOTP enabled and no factor
+  enrolled.
+
+### Fixed — a teacher could be double-booked, and the roster had no names
+
+- `slots_no_duplicate` has always *claimed* to stop one teacher being in two
+  places at once. It does not: `class_id` is in the key, so the same teacher,
+  the same Monday, the same 09:30 and a different class was accepted. 0025
+  refuses any real overlap now, while still allowing back-to-back periods and
+  the replacement of a period from a date.
+- `GET /api/admin/teachers` returned nothing identifying for an *active*
+  member, because accepting an invitation nulls `invited_email` and
+  `memberships` has no name column. The School timetable picker was a list of
+  identical "unnamed member" entries — invisible with one member, unusable at
+  the first invited teacher.
+- Deleting a lesson abandoned its attachment bytes in Storage while the dialog
+  said they were deleted.
+
+### Added — browser tests, and the office path proven
+
+24 Playwright tests covering every screen, the controls whose absence was once
+claimed to be a fix, and the approval rule in the interface. **Not yet run:**
+the install needs approving once; see `playwright.config.ts`.
+
+The office creating a period or a class *for* a teacher is now proven against
+real Postgres with two real teachers — the success path, not only the
+refusals. That distinction is exactly what let the view-as feature ship
+completely broken.
+
+
 ### Security — public signup was open on the live project
 
 `enable_signup` was `true`, and email confirmations off. With the public anon

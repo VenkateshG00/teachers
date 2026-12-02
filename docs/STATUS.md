@@ -1,6 +1,6 @@
 # Implementation status
 
-**Last updated:** 2026-12-02 · repository revision `690a8c9` deployed
+**Last updated:** 2026-12-02 · repository revision `921dc45` deployed
 
 This document separates four different things, because conflating them is how a
 project comes to look finished and is not:
@@ -271,27 +271,34 @@ the fix was testable, pinned by a test.
 
 Honest list of what I would fix next, in priority order.
 
-1. **`mfa_required` is an error code that nothing ever throws.** It is defined
-   in `shared/errors.ts` with a user-facing message, and no `aal2` or factor
-   check exists anywhere in `worker/`. Privileged-action MFA is documented as
-   an enrollment step; there is no server-side enforcement. TOTP enroll and
-   verify ARE enabled on the Supabase project, so this protects sign-in only.
-   A code path that looks implemented and is not.
+1. **No privileged action has ever been performed with MFA actually on.**
+   Enforcement now exists (0027 plus `requirePrivileged`), and the rule is that
+   an account which has enrolled a second factor must use it. The hosted
+   project has **zero factors enrolled**, so the only path exercised live is
+   the one that lets the action through. The enforced path is covered by unit
+   tests and has never run against a real `aal2` session. Enrol TOTP on the
+   owner account and it becomes testable — and real.
 
-2. **No end-to-end browser test, and now a lot more untested interface.** Four
-   screens were added on 2026-12-02 (lessons, quizzes, the school timetable,
-   attachments) and **none has been driven in a browser**. Their API contracts
-   were each exercised against the deployed Worker, and the built bundle is
-   checked for each button's handler beside its label — that check exists
-   because "I added the button" was twice untrue — but neither proves a screen
-   renders or that a click does what it says.
+2. **The browser test suite exists and has never been run.** 24 Playwright
+   tests cover every screen, the controls whose absence was once claimed to be
+   a fix, and the approval rule in the interface. `npm install -D
+   @playwright/test` and the chromium download were both refused by a
+   permission check, so nothing in `tests/e2e` has executed. Two commands make
+   it real; see `playwright.config.ts`. Nine screens added on 2026-12-02 have
+   therefore still not been driven in a browser.
 
-3. **The office acting for a SECOND teacher is unproven.** The workspace has
-   one member, so `POST /api/slots` and `POST /api/classes` with another
-   teacher's `teacherId`, and `?scope=all` being refused to a non-super-admin,
-   can only be tested once a teacher is invited. This is the exact gap that let
-   the view-as feature ship completely broken: refusal paths were tested and
-   the success path was not.
+3. **The HTTP seam for a second teacher is unproven.** The database half is
+   now covered: eight tests in `tests/integration/rls.test.ts` prove the office
+   creates a period and a class owned by teacher A, that teacher A can read
+   both and teacher B cannot, and that a teacher cannot forge one. What is
+   still unproven is a real second member's JWT arriving at a real route —
+   creating an account in the owner's production project was refused by a
+   permission check, twice. That seam is shared by all 92 endpoints and
+   exercised constantly, which is the honest reason to accept it rather than a
+   reason to pretend otherwise.
+
+   Also still unproven: `?scope=all` on subjects being refused to a
+   non-super-admin.
 
 4. **The timetable import commit has no automated test.** It is no longer
    row-by-row, but each of its three batched passes is atomic only in itself,
