@@ -9,7 +9,7 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { securityHeaders, renderHeadersFile } from '../../shared/security-headers.mjs';
+import { securityHeaders, renderHeadersFile, headersFileProblem } from '../../shared/security-headers.mjs';
 
 const SUPABASE = 'https://project-ref.supabase.co';
 
@@ -94,5 +94,51 @@ describe('the generated _headers file', () => {
   it('never caches the service worker', () => {
     const swSection = file.slice(file.indexOf('/sw.js'));
     expect(swSection).toContain('must-revalidate');
+  });
+});
+
+/*
+ * The check that would have caught a live outage.
+ *
+ * `securityHeaders()` was always correct. `scripts/build-sw.mjs` called it
+ * with `process.env.SUPABASE_URL`, which lives in `.env.local` and which a
+ * plain Node script does not load — so every build emitted
+ * `connect-src 'self'`, the deployed app could not reach Supabase at all, and
+ * NOBODY COULD SIGN IN. The interface said only "Sign-in could not be
+ * completed", because a CSP-blocked fetch is just a network error.
+ *
+ * Every test in this file passed throughout. They tested the function; the
+ * build was what was wrong. So the build's own guard is now a function, and
+ * these test it.
+ */
+describe('headersFileProblem', () => {
+  const good = renderHeadersFile('https://project-ref.supabase.co', true);
+
+  it('passes a file built with a Supabase URL', () => {
+    expect(headersFileProblem(good)).toBeNull();
+  });
+
+  it('REFUSES a file built without one, which is the outage', () => {
+    const problem = headersFileProblem(renderHeadersFile(undefined, true));
+    expect(problem).toContain('connect-src');
+  });
+
+  it('refuses one built from a malformed URL, which fails the same way', () => {
+    expect(headersFileProblem(renderHeadersFile('not a url', true))).toContain('connect-src');
+  });
+
+  it('still refuses a file missing a header entirely', () => {
+    expect(headersFileProblem('/*\n  x-frame-options: DENY\n')).toContain(
+      'content-security-policy',
+    );
+  });
+
+  it('is not fooled by the Supabase origin appearing in some other directive', () => {
+    // `img-src https://...` must not satisfy a check about connect-src.
+    const sneaky = good.replace(
+      /connect-src [^;]*/,
+      "connect-src 'self'",
+    );
+    expect(headersFileProblem(sneaky)).toContain('connect-src');
   });
 });

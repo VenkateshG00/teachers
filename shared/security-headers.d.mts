@@ -13,3 +13,11 @@ export declare function renderHeadersFile(
   supabaseUrl: string | undefined,
   isProduction: boolean,
 ): string;
+
+/**
+ * Why a generated `_headers` file must not ship, or null if it is fine.
+ *
+ * Declared here so the build script and the tests share one definition of
+ * "safe to deploy" — see the implementation for the outage that prompted it.
+ */
+export declare function headersFileProblem(contents: string): string | null;

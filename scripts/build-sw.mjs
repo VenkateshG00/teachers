@@ -23,6 +23,15 @@ import { injectManifest } from 'workbox-build';
 import { readFileSync, writeFileSync, rmSync, existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { renderHeadersFile } from '../shared/security-headers.mjs';
+import { loadEnvFile } from './lib/env.mjs';
+import { headersFileProblem } from '../shared/security-headers.mjs';
+
+/*
+ * The CSP below is built from SUPABASE_URL. It lives in `.env.local`, which a
+ * plain Node script does not read on its own, so without this the build emits
+ * `connect-src 'self'` and the deployed app cannot reach Supabase at all.
+ */
+loadEnvFile();
 
 const OUT_DIR = resolve('dist/client');
 const TEMP_DIR = resolve('dist/.sw-build');
@@ -128,10 +137,14 @@ writeFileSync(
 );
 
 const written = readFileSync(headersFile, 'utf8');
-for (const required of ['content-security-policy', 'x-content-type-options', 'x-frame-options']) {
-  if (!written.includes(required)) {
-    console.error(`build-sw: _headers is missing ${required}.`);
-    process.exit(1);
-  }
+const problem = headersFileProblem(written);
+if (problem) {
+  console.error(
+    `build-sw: refusing to write _headers -- ${problem}.\n` +
+      '          SUPABASE_URL was not set when this ran. Put it in .env.local,\n' +
+      '          or export it before building.',
+  );
+  process.exit(1);
 }
+
 console.log('build-sw: wrote _headers with the security policy.');

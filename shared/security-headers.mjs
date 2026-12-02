@@ -109,3 +109,35 @@ export function renderHeadersFile(supabaseUrl, isProduction) {
 
   return lines.join('\n');
 }
+
+/**
+ * Is a generated `_headers` file safe to ship?
+ *
+ * Lives here, beside the thing it checks, and is exported so it can be tested
+ * — because the bug it exists for was invisible to every test in the suite.
+ * `securityHeaders()` was always correct; `scripts/build-sw.mjs` simply called
+ * it with `process.env.SUPABASE_URL`, which is in `.env.local` and which a
+ * plain Node script does not read. So the build emitted `connect-src 'self'`,
+ * the deployed app could not reach Supabase at ALL, and nobody could sign in.
+ *
+ * The interface said "Sign-in could not be completed. Please try again."
+ * because a CSP-blocked fetch is a network error, and nothing in that sentence
+ * points at a build-time environment variable. It took reading the served
+ * header to find.
+ *
+ * Static assets bypass the Worker, so `_headers` is the only CSP the HTML ever
+ * gets and `securityHeaders()` cannot compensate (AGENTS.md rule 6).
+ *
+ * @param {string} contents
+ * @returns {string | null} why it must not ship, or null if it is fine
+ */
+export function headersFileProblem(contents) {
+  for (const required of ['content-security-policy', 'x-content-type-options', 'x-frame-options']) {
+    if (!contents.includes(required)) return `missing ${required}`;
+  }
+  // The check that matters: an origin the browser may actually call.
+  if (!/connect-src [^;\n]*https:\/\//.test(contents)) {
+    return 'connect-src has no Supabase origin, so the deployed app could not sign anybody in';
+  }
+  return null;
+}

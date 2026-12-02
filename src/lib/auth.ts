@@ -218,5 +218,25 @@ function friendlyAuthMessage(raw: string): string {
   if (lower.includes('password')) {
     return 'That password is not acceptable. Use at least eight characters.';
   }
+  /*
+   * A fetch that never reached Supabase.
+   *
+   * Worth its own sentence, because the generic message below hid a real
+   * outage: a build shipped a Content-Security-Policy whose `connect-src` did
+   * not include the Supabase origin, so the browser refused every auth
+   * request and the screen said "Sign-in could not be completed. Please try
+   * again." — which reads as a server hiccup and sent nobody looking at the
+   * CSP. The browser reports a blocked request as an ordinary network failure,
+   * so this cannot distinguish "blocked" from "offline"; it can at least say
+   * the request did not arrive, which is the fact that matters.
+   */
+  if (
+    lower.includes('failed to fetch') ||
+    lower.includes('networkerror') ||
+    lower.includes('network request failed') ||
+    lower.includes('load failed')
+  ) {
+    return 'Could not reach the sign-in service. Check your connection — and if other people cannot sign in either, this is not your connection.';
+  }
   return 'Sign-in could not be completed. Please try again.';
 }
