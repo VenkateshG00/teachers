@@ -85,6 +85,15 @@ interface ExistingContext {
   readonly subjectsByName: Map<string, string>;
   readonly classKeys: Set<string>;
   readonly slotKeys: Set<string>;
+  /**
+   * `subject|grade|section` -> class id, and the reverse name lookup.
+   *
+   * Both are here so the commit can resolve a class without a query. It used
+   * to run a SELECT per distinct class, which is what made the commit's
+   * subrequest count grow with the size of the file.
+   */
+  readonly classIdsByKey: Map<string, string>;
+  readonly subjectNameById: Map<string, string>;
 }
 
 function validateRows(table: SheetTable, existing: ExistingContext): PreviewRow[] {
@@ -193,10 +202,12 @@ async function loadExistingContext(
 
   const classKeys = new Set<string>();
   const classKeyById = new Map<string, string>();
+  const classIdsByKey = new Map<string, string>();
   for (const cls of classes) {
     const key = `${subjectNameById.get(cls.subject_id) ?? ''}|${cls.grade}|${cls.section}`;
     classKeys.add(key);
     classKeyById.set(cls.id, key);
+    classIdsByKey.set(key, cls.id);
   }
 
   const slotKeys = new Set<string>();
@@ -206,7 +217,7 @@ async function loadExistingContext(
     slotKeys.add(`${slot.weekday}|${slot.start_time.slice(0, 5)}|${classKey}`);
   }
 
-  return { subjectsByName, classKeys, slotKeys };
+  return { subjectsByName, classKeys, slotKeys, classIdsByKey, subjectNameById };
 }
 
 export function registerImportRoutes(router: Router<AuthedContext>): void {
@@ -298,99 +309,183 @@ export function registerImportRoutes(router: Router<AuthedContext>): void {
     if (preview.kind !== 'timetable') throw new ApiError('invalid_request');
 
     const accepted = new Set(input.acceptRows);
-    const toImport = preview.rows.filter((r) => accepted.has(r.row) && r.valid);
 
-    // Re-read current state: the teacher may have added a subject manually between
-    // previewing and committing, and the preview's view would then be stale.
+    /*
+     * Re-read current state: the teacher may have added a subject manually
+     * between previewing and committing, and the preview's view would be stale.
+     */
     const existing = await loadExistingContext(ctx);
     const subjectIds = new Map(existing.subjectsByName);
+    const classIds = new Map(existing.classIdsByKey);
+    const slotKeys = new Set(existing.slotKeys);
+    const subjectNames = new Map(existing.subjectNameById);
 
     let createdSubjects = 0;
     let createdClasses = 0;
     let createdSlots = 0;
     let skipped = 0;
 
-    // Resolve-or-create in the order the reference spec prescribes: a slot cannot
-    // be written before the class, and a class not before the subject.
-    const classIds = new Map<string, string>();
+    /*
+     * THREE BATCHED PASSES, not a loop of writes.
+     *
+     * This used to resolve-or-create row by row: up to four subrequests per
+     * row (insert the subject, select the class, insert the class, insert the
+     * slot). The Workers free plan allows 50 subrequests per request, and an
+     * ordinary week is around 40 periods across six subjects and a dozen
+     * classes -- roughly 70 subrequests. So a teacher importing a full
+     * timetable could already fail part way through, leaving subjects and
+     * classes created without their periods and reporting a generic error.
+     *
+     * The passes below cost a constant ~8 subrequests whatever the file size,
+     * and each is one statement, so each pass is atomic in itself. The order
+     * is forced: a slot cannot be written before its class, nor a class before
+     * its subject.
+     */
+    const toImport = preview.rows.filter((r) => accepted.has(r.row) && r.valid);
 
+    /* ------------------------------------------- pass 1: missing subjects */
+    const wantedSubjects = new Map<string, string>();
     for (const row of toImport) {
-      const subjectKey = row.data.subject.toLowerCase();
+      const key = row.data.subject.toLowerCase();
+      if (!subjectIds.has(key)) wantedSubjects.set(key, row.data.subject);
+    }
 
-      let subjectId = subjectIds.get(subjectKey);
-      if (!subjectId) {
-        const code = subjectKey.replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40);
-        const [created] = await db.insert<{ id: string }>(
-          'subjects',
-          {
-            workspace_id: ws,
-            owner_id: owner,
-            code: code || `subject-${createdSubjects + 1}`,
-            name: row.data.subject,
-            visibility: 'private',
-          },
-          { select: 'id' },
-        );
-        if (!created) continue;
-        subjectId = created.id;
-        subjectIds.set(subjectKey, subjectId);
-        createdSubjects += 1;
-      }
-
-      const classKey = `${subjectKey}|${row.data.grade}|${row.data.section}`;
-      let classId = classIds.get(classKey);
-      if (!classId) {
-        const found = await db.select<{ id: string }>('classes', {
-          select: 'id',
-          filters: [
-            ['workspace_id', 'eq', ws],
-            ['owner_id', 'eq', owner],
-            ['subject_id', 'eq', subjectId],
-            ['grade', 'eq', row.data.grade],
-            ['section', 'eq', row.data.section],
-          ],
-          limit: 1,
-        });
-        if (found[0]) {
-          classId = found[0].id;
-        } else {
-          const [created] = await db.insert<{ id: string }>(
-            'classes',
-            {
-              workspace_id: ws,
-              owner_id: owner,
-              subject_id: subjectId,
-              name: `Grade ${row.data.grade}${row.data.section ? ` ${row.data.section}` : ''} ${row.data.subject}`.slice(0, 80),
-              grade: row.data.grade,
-              section: row.data.section,
-            },
-            { select: 'id' },
-          );
-          if (!created) continue;
-          classId = created.id;
-          createdClasses += 1;
-        }
-        classIds.set(classKey, classId);
-      }
-
-      try {
-        await db.insert('schedule_slots', {
+    if (wantedSubjects.size > 0) {
+      /*
+       * Codes are de-duplicated BEFORE the insert. `subjects_code_unique` is
+       * (workspace_id, code), and two different names can slugify to the same
+       * code -- "Social Studies" and "social-studies" both give
+       * `social-studies`. In a row-at-a-time loop that was one failed insert;
+       * in one statement it would fail the whole batch and import nothing.
+       */
+      const usedCodes = new Set<string>();
+      const payload = [...wantedSubjects.entries()].map(([key, name], index) => {
+        const base = key.replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40);
+        let code = base || `subject-${index + 1}`;
+        let suffix = 2;
+        while (usedCodes.has(code)) code = `${base.slice(0, 36)}-${suffix++}`;
+        usedCodes.add(code);
+        return {
           workspace_id: ws,
           owner_id: owner,
-          class_id: classId,
-          subject_id: subjectId,
-          weekday: row.data.weekday,
-          start_time: row.data.startTime,
-          end_time: row.data.endTime,
-          period_label: row.data.periodLabel,
-          room: row.data.room || null,
+          code,
+          name,
+          visibility: 'private',
+        };
+      });
+
+      const created = await db.insert<{ id: string; name: string }>('subjects', payload, {
+        select: 'id,name',
+      });
+      for (const subject of created) {
+        const key = subject.name.toLowerCase();
+        subjectIds.set(key, subject.id);
+        subjectNames.set(subject.id, key);
+      }
+      createdSubjects = created.length;
+    }
+
+    /* -------------------------------------------- pass 2: missing classes */
+    const wantedClasses = new Map<
+      string,
+      { subjectId: string; subject: string; grade: string; section: string }
+    >();
+    for (const row of toImport) {
+      const subjectId = subjectIds.get(row.data.subject.toLowerCase());
+      if (!subjectId) continue;
+      const key = `${row.data.subject.toLowerCase()}|${row.data.grade}|${row.data.section}`;
+      if (!classIds.has(key)) {
+        wantedClasses.set(key, {
+          subjectId,
+          subject: row.data.subject,
+          grade: row.data.grade,
+          section: row.data.section,
         });
-        createdSlots += 1;
+      }
+    }
+
+    if (wantedClasses.size > 0) {
+      const payload = [...wantedClasses.values()].map((c) => ({
+        workspace_id: ws,
+        owner_id: owner,
+        subject_id: c.subjectId,
+        name: `Grade ${c.grade}${c.section ? ` ${c.section}` : ''} ${c.subject}`.slice(0, 80),
+        grade: c.grade,
+        section: c.section,
+      }));
+
+      const created = await db.insert<{
+        id: string; subject_id: string; grade: string; section: string;
+      }>('classes', payload, { select: 'id,subject_id,grade,section' });
+
+      /*
+       * Mapped back by (subject, grade, section) rather than by array position.
+       * PostgREST does return rows in the order they were sent, but relying on
+       * that would attach a period to the wrong class if it ever stopped being
+       * true, and a period under the wrong class is invisible to the teacher.
+       */
+      for (const cls of created) {
+        const name = subjectNames.get(cls.subject_id);
+        if (!name) continue;
+        classIds.set(`${name}|${cls.grade}|${cls.section}`, cls.id);
+      }
+      createdClasses = created.length;
+    }
+
+    /* ----------------------------------------------- pass 3: the periods */
+    const slotPayload: Record<string, unknown>[] = [];
+    for (const row of toImport) {
+      const subjectKey = row.data.subject.toLowerCase();
+      const subjectId = subjectIds.get(subjectKey);
+      const classId = classIds.get(`${subjectKey}|${row.data.grade}|${row.data.section}`);
+      if (!subjectId || !classId) {
+        // Its subject or class could not be resolved, so the period has
+        // nowhere to hang. Counted, not silently dropped.
+        skipped += 1;
+        continue;
+      }
+
+      /*
+       * De-duplicated in memory against `slots_no_duplicate`
+       * (workspace_id, owner_id, weekday, start_time, class_id) before the
+       * insert, for the same reason as the subject codes: one duplicate row
+       * would fail the whole statement.
+       */
+      const slotKey = `${row.data.weekday}|${row.data.startTime.slice(0, 5)}|${classId}`;
+      if (slotKeys.has(slotKey)) {
+        skipped += 1;
+        continue;
+      }
+      slotKeys.add(slotKey);
+
+      slotPayload.push({
+        workspace_id: ws,
+        owner_id: owner,
+        class_id: classId,
+        subject_id: subjectId,
+        weekday: row.data.weekday,
+        start_time: row.data.startTime,
+        end_time: row.data.endTime,
+        period_label: row.data.periodLabel,
+        room: row.data.room || null,
+      });
+    }
+
+    const CHUNK = 500;
+    for (let at = 0; at < slotPayload.length; at += CHUNK) {
+      const chunk = slotPayload.slice(at, at + CHUNK);
+      try {
+        await db.insert('schedule_slots', chunk);
+        createdSlots += chunk.length;
       } catch (error) {
-        // The unique constraint is the real idempotency guarantee; a concurrent
-        // commit of the same preview lands here rather than duplicating a period.
+        /*
+         * `slots_no_duplicate` remains the real idempotency guarantee: two
+         * commits racing the same preview land here rather than doubling a
+         * teacher's week. The statement is atomic, so none of the chunk was
+         * written and every period in it is already present.
+         */
         if (error instanceof ApiError && error.code === 'already_exists') {
-          skipped += 1;
+          skipped += chunk.length;
           continue;
         }
         throw error;
