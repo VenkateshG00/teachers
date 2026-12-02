@@ -2,7 +2,7 @@
   "name": "lessonwell",
   "version": "0.1.0",
   "private": true,
-  "description": "LessonWell — a private, all-subject teacher workspace. React PWA + Cloudflare Worker API + Supabase.",
+  "description": "LessonWell \u2014 a private, all-subject teacher workspace. React PWA + Cloudflare Worker API + Supabase.",
   "type": "module",
   "engines": {
     "node": ">=22.12.0"
@@ -29,7 +29,8 @@
     "restore": "node scripts/restore.mjs",
     "deploy": "npm run verify && wrangler deploy",
     "build:sw": "node scripts/build-sw.mjs",
-    "build:katex": "node scripts/build-katex-css.mjs"
+    "build:katex": "node scripts/build-katex-css.mjs",
+    "test:e2e": "playwright test"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.119.2",

@@ -23,7 +23,15 @@
   "include": ["src", "shared", "tests", "vite.config.ts", "vitest.config.ts"],
   // These exercise Worker runtime code, so they are typechecked by
   // tsconfig.worker.json (which has @cloudflare/workers-types, not the DOM lib).
+  //
+  // `tests/e2e` is excluded for a different reason: it imports
+  // `@playwright/test`, which is NOT installed in this repository yet (the
+  // install and the chromium download need approving once -- see
+  // playwright.config.ts). Without it every `page` parameter is an implicit
+  // any and `npm run verify` fails. Remove this line the moment Playwright is
+  // installed, so the suite is typechecked like everything else.
   "exclude": [
+    "tests/e2e",
     "tests/unit/auth.test.ts",
     "tests/unit/routing.test.ts",
     "tests/unit/http.test.ts",
