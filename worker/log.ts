@@ -50,11 +50,21 @@ export interface LogFields {
   readonly note?: string;
 }
 
+/*
+ * Every member of LogFields must appear here or it is silently dropped.
+ *
+ * `aiFallbackProvider` was declared and omitted, so `ai.failover` in
+ * worker/ai/service.ts logged a failover WITHOUT the one fact the line exists
+ * to carry: which provider it fell over to. Nothing surfaced that -- the field
+ * was typed, the call compiled, and the log was simply poorer than it looked.
+ * tests/unit/log.test.ts now drives this list from the type, so a field added
+ * to LogFields and not added here fails the suite.
+ */
 const ALLOWED_FIELDS: readonly (keyof LogFields)[] = [
   'requestId', 'method', 'route', 'status', 'durationMs', 'code', 'actor', 'workspace',
-  'role', 'aiProvider', 'aiModel', 'aiMode', 'aiStatus', 'aiLatencyMs', 'inputTokens',
-  'outputTokens', 'quotaDecision', 'teacherUsed', 'teacherLimit', 'workspaceUsed',
-  'workspaceLimit', 'count', 'skipped', 'failed', 'note',
+  'role', 'aiProvider', 'aiFallbackProvider', 'aiModel', 'aiMode', 'aiStatus', 'aiLatencyMs',
+  'inputTokens', 'outputTokens', 'quotaDecision', 'teacherUsed', 'teacherLimit',
+  'workspaceUsed', 'workspaceLimit', 'count', 'skipped', 'failed', 'note',
 ];
 
 function pick(fields: LogFields): Record<string, unknown> {
@@ -95,7 +105,15 @@ export interface Logger {
 export function createLogger(requestId: string, isProduction: boolean): Logger {
   const emit = (level: LogLevel, fields: LogFields): void => {
     if (level === 'debug' && isProduction) return;
-    const line = JSON.stringify({ level, requestId, ...pick(fields) });
+    /*
+     * The logger's own requestId wins; a caller cannot override it.
+     *
+     * `requestId` is itself allowlisted, so with the spread last a caller
+     * passing one would have re-attributed the line to a different request --
+     * not a disclosure, but it would quietly break the one thing a request id
+     * is for, which is tying lines together during an incident.
+     */
+    const line = JSON.stringify({ level, ...pick(fields), requestId });
     if (level === 'error') console.error(line);
     else if (level === 'warn') console.warn(line);
     else console.log(line);

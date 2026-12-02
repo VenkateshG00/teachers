@@ -43,6 +43,9 @@
     "tests/unit/view-as.test.ts",
     "tests/unit/answer.test.ts",
     "tests/unit/syllabus-import.test.ts",
-    "tests/unit/resolve-owner.test.ts"
+    "tests/unit/resolve-owner.test.ts",
+    "tests/unit/log.test.ts",
+    "tests/unit/routes-scoping.test.ts",
+    "tests/support/route-harness.ts"
   ]
 }
