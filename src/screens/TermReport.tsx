@@ -215,6 +215,20 @@ export function TermReportScreen(): ReactNode {
   const [termId, setTermId] = useState('');
   const [classId, setClassId] = useState('');
 
+  /*
+   * Whose records the figures cover.
+   *
+   * 0028 lets the SUPER ADMIN read every teacher's lessons, results, class
+   * logs and syllabus; an ordinary administrator still cannot, and the routes
+   * refuse `scope=all` to anybody else with a 403. So the toggle is offered
+   * only to the owner, and defaults OFF -- a figure that silently covered the
+   * whole school would be a different number from the one the same screen
+   * showed yesterday.
+   */
+  const canReadSchool = me.membership.role === 'super_admin';
+  const [schoolWide, setSchoolWide] = useState(false);
+  const scopeParam = schoolWide && canReadSchool ? '&scope=all' : '';
+
   const [report, setReport] = useState<Report | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -284,8 +298,11 @@ export function TermReportScreen(): ReactNode {
          * fetch of the class's topics gives both the term-scoped figure and the
          * count of topics that are not in it.
          */
-        listAll<Topic>(classId ? `/api/topics?classId=${classId}` : '/api/topics', 'topics'),
-        listAll<QuizResult>(`/api/quiz-results?termId=${termId}${classFilter}`, 'results'),
+        listAll<Topic>(
+          classId ? `/api/topics?classId=${classId}${scopeParam}` : `/api/topics?${scopeParam.slice(1)}`,
+          'topics',
+        ),
+        listAll<QuizResult>(`/api/quiz-results?termId=${termId}${classFilter}${scopeParam}`, 'results'),
         /*
          * The `scope` parameter is left at its default 'mine'.
          * `GET /api/lessons` adds an owner filter for 'mine' and none for
@@ -293,8 +310,8 @@ export function TermReportScreen(): ReactNode {
          * colleagues' SHARED lessons — rows this account did not teach — into a
          * count presented as its own teaching.
          */
-        listAll<Lesson>(`/api/lessons?termId=${termId}${classFilter}`, 'lessons'),
-        listAll<ClassLog>(`/api/class-logs?termId=${termId}${classFilter}`, 'logs'),
+        listAll<Lesson>(`/api/lessons?termId=${termId}${classFilter}${scopeParam}`, 'lessons'),
+        listAll<ClassLog>(`/api/class-logs?termId=${termId}${classFilter}${scopeParam}`, 'logs'),
       ]);
 
       if (runRef.current !== run) return;
@@ -348,7 +365,9 @@ export function TermReportScreen(): ReactNode {
     } finally {
       if (runRef.current === run) setLoading(false);
     }
-  }, [isAdmin, termId, classId, classById]);
+    // `scopeParam` is in the list: without it, toggling "the whole school"
+    // would change the label and leave the figures as they were.
+  }, [isAdmin, termId, classId, classById, scopeParam]);
 
   useEffect(() => {
     void loadReport();
@@ -420,11 +439,28 @@ export function TermReportScreen(): ReactNode {
         teacher's rows.
       */}
       <Callout tone="info">
-        These figures cover the records this account owns. Lessons, quiz results,
-        class logs and syllabus topics are readable only by the teacher who entered
-        them, so a report cannot total the whole school from here. Every result is a
-        class average; LessonWell holds no records about individual pupils.
+        {schoolWide && canReadSchool
+          ? 'These figures cover every teacher in the school. Every result is a class average; LessonWell holds no records about individual pupils.'
+          : canReadSchool
+            ? 'These figures cover the records this account owns. Turn on \u201cthe whole school\u201d below to include every teacher. Every result is a class average; LessonWell holds no records about individual pupils.'
+            : 'These figures cover the records this account owns. A teacher\u2019s lessons, results and class logs are readable only by that teacher and by the head of the school, so the office cannot total the school from here. Every result is a class average; LessonWell holds no records about individual pupils.'}
       </Callout>
+
+      {canReadSchool ? (
+        <Card title="Whose records">
+          <Button
+            size="sm"
+            variant={schoolWide ? 'primary' : 'secondary'}
+            onClick={() => setSchoolWide((on) => !on)}
+          >
+            {schoolWide ? 'Showing the whole school' : 'Show the whole school'}
+          </Button>
+          <p className="text-sm text-muted">
+            As the head of the school you may read every teacher&rsquo;s lessons, results, class
+            logs and syllabus. You cannot change them. An administrator cannot read them at all.
+          </p>
+        </Card>
+      ) : null}
 
       {error ? <Callout tone="danger">{error}</Callout> : null}
 
