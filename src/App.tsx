@@ -33,6 +33,9 @@ import { LessonsScreen } from './screens/Lessons.js';
 import { QuizzesScreen } from './screens/Quizzes.js';
 import { QuizEditorScreen } from './screens/QuizEditor.js';
 import { AdminTimetableScreen } from './screens/AdminTimetable.js';
+import { ClassHistoryScreen } from './screens/ClassHistory.js';
+import { TermReportScreen } from './screens/TermReport.js';
+import { SubstituteScreen } from './screens/Substitute.js';
 import { MoreScreen } from './screens/More.js';
 import { Chatbot } from './components/Chatbot.js';
 
@@ -263,6 +266,13 @@ function Sidebar(): ReactNode {
         <span aria-hidden="true">◈</span> Quizzes
       </Link>
       <Link
+        to="/history"
+        className="sidebar-item"
+        aria-current={isActive('/history', route.path) ? 'page' : undefined}
+      >
+        <span aria-hidden="true">◷</span> Class history
+      </Link>
+      <Link
         to="/curriculum"
         className="sidebar-item"
         aria-current={isActive('/curriculum', route.path) ? 'page' : undefined}
@@ -302,6 +312,20 @@ function Sidebar(): ReactNode {
             aria-current={isActive('/admin/timetable', route.path) ? 'page' : undefined}
           >
             <span aria-hidden="true">▦</span> School timetable
+          </Link>
+          <Link
+            to="/admin/substitute"
+            className="sidebar-item"
+            aria-current={isActive('/admin/substitute', route.path) ? 'page' : undefined}
+          >
+            <span aria-hidden="true">⇄</span> Cover for absence
+          </Link>
+          <Link
+            to="/admin/term-report"
+            className="sidebar-item"
+            aria-current={isActive('/admin/term-report', route.path) ? 'page' : undefined}
+          >
+            <span aria-hidden="true">▥</span> Term report
           </Link>
         </>
       ) : null}
@@ -352,6 +376,7 @@ function Routes(): ReactNode {
   if (route.path === '/curriculum') return <CurriculumScreen />;
   if (route.path === '/lessons') return <LessonsScreen />;
   if (route.path === '/quizzes') return <QuizzesScreen />;
+  if (route.path === '/history') return <ClassHistoryScreen />;
   if (route.path === '/more') return <MoreScreen />;
 
   const lesson = matchPath('/lessons/:id', route.path);
@@ -367,6 +392,8 @@ function Routes(): ReactNode {
       return <Callout tone="warning">You do not have access to the administration area.</Callout>;
     }
     if (route.path === '/admin/timetable') return <AdminTimetableScreen />;
+    if (route.path === '/admin/term-report') return <TermReportScreen />;
+    if (route.path === '/admin/substitute') return <SubstituteScreen />;
     return <AdminScreen />;
   }
 

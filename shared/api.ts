@@ -258,6 +258,42 @@ export const CreateExceptionSchema = z
     },
   );
 
+/**
+ * A one-off period on one date: a remedial class, a revision session before an
+ * exam, a make-up for a period that was lost.
+ *
+ * No `teacherId`, unlike `CreateSlotSchema`, and that is a decision rather than
+ * an omission. `extra_periods` has only the four owner-scoped policies from
+ * 0006 — 0019 gave `schedule_slots`, `period_exceptions` and `classes` an
+ * administrator write policy and did NOT give one to this table. An
+ * administrator naming a teacher here would be refused by
+ * `extra_periods_insert_own` at the database, so the field would be a
+ * parameter that cannot work. Admitting the office would need a migration and
+ * the owner-membership guard trigger, which is a separate piece of work.
+ *
+ * `note` is absent for a different reason: `ResolvedPeriod` in shared/day.ts
+ * does not carry it, so nothing in the application could ever show it back. A
+ * field a teacher types into and never sees again is worse than no field.
+ */
+export const CreateExtraPeriodSchema = z
+  .object({
+    date: isoDate,
+    startTime: localTime,
+    endTime: localTime,
+    classId: uuid,
+    subjectId: uuid,
+    /** Shown in the week beside the time — "Remedial", "Revision". */
+    periodLabel: z.string().trim().max(40).default(''),
+    room: z.string().trim().max(40).nullable().default(null),
+  })
+  .strict()
+  // Mirrors the `extra_time_order` CHECK, so an inverted period is a 400 with a
+  // field name rather than a generic database error.
+  .refine((v) => v.startTime < v.endTime, {
+    message: 'the period must not end before it starts',
+    path: ['endTime'],
+  });
+
 export const CreateCalendarDaySchema = z
   .object({
     date: isoDate,

@@ -40,6 +40,12 @@ const WORK: readonly Destination[] = [
     description: 'The topics for each class, and how far through them you are.',
   },
   {
+    to: '/history',
+    icon: '◷',
+    label: 'Class history',
+    description: 'Read back what you logged after each class, and the results you recorded with it.',
+  },
+  {
     to: '/lessons',
     icon: '▧',
     label: 'My lessons',
@@ -118,6 +124,29 @@ export function MoreScreen(): ReactNode {
                 <span className="more-label">Administration</span>
                 <span className="more-description">
                   Teachers, school settings, AI limits and the audit log.
+                </span>
+              </span>
+            </Link>
+            <Link to="/admin/substitute" className="more-row">
+              <span className="more-icon" aria-hidden="true">
+                ⇄
+              </span>
+              <span>
+                <span className="more-label">Cover for absence</span>
+                <span className="more-description">
+                  See an absent teacher&rsquo;s periods for a day, and whether a lesson is ready for
+                  whoever stands in.
+                </span>
+              </span>
+            </Link>
+            <Link to="/admin/term-report" className="more-row">
+              <span className="more-icon" aria-hidden="true">
+                ▥
+              </span>
+              <span>
+                <span className="more-label">Term report</span>
+                <span className="more-description">
+                  Syllabus coverage, class averages and lessons for one term.
                 </span>
               </span>
             </Link>

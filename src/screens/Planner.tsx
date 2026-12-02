@@ -8,7 +8,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
-import { api, downloadBlob } from '../lib/api.js';
+import { ApiClientError, api, downloadBlob } from '../lib/api.js';
 import { useAppState } from '../lib/app-state.js';
 import { useNavigate, useRoute } from '../lib/router.js';
 import {
@@ -52,6 +52,10 @@ export function PlannerScreen(): ReactNode {
   /** The period a teacher has opened the actions dialog for. */
   const [acting, setActing] = useState<ResolvedPeriod | null>(null);
   const [addOpen, setAddOpen] = useState(false);
+  /** The date a teacher is adding a one-off period to. Null when the dialog is shut. */
+  const [extraFor, setExtraFor] = useState<string | null>(null);
+  /** The key of the one-off period whose removal is awaiting a confirmation. */
+  const [removingExtra, setRemovingExtra] = useState<string | null>(null);
   const [holidayFor, setHolidayFor] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -64,6 +68,15 @@ export function PlannerScreen(): ReactNode {
   const week = weekDates(anchor);
   const from = week[0]!;
   const to = week[6]!;
+
+  /*
+   * Which date the toolbar's one-off period starts on: today when the week on
+   * screen contains it, otherwise that week's first day. A teacher looking at
+   * next week means next week, and a date field pre-filled with today would
+   * quietly put the remedial class in the wrong one.
+   */
+  const todayHere = todayInZone(timezone);
+  const extraDefaultDate = todayHere >= from && todayHere <= to ? todayHere : from;
 
   const load = useCallback(async (): Promise<void> => {
     setLoading(true);
@@ -120,7 +133,21 @@ export function PlannerScreen(): ReactNode {
       await load();
       return true;
     } catch (caught) {
-      setActionError(caught instanceof Error ? caught.message : 'Could not save that change.');
+      /*
+       * Field messages first. The server's top-level `message` is one of a
+       * fixed vocabulary — a clash with an existing period arrives as "That
+       * already exists", which does not say WHICH period, while the field
+       * message the route attached does.
+       */
+      const fields =
+        caught instanceof ApiClientError ? Object.values(caught.fields).filter(Boolean) : [];
+      setActionError(
+        fields.length > 0
+          ? fields.join(' ')
+          : caught instanceof Error
+            ? caught.message
+            : 'Could not save that change.',
+      );
       return false;
     } finally {
       setBusy(false);
@@ -191,6 +218,18 @@ export function PlannerScreen(): ReactNode {
         <Button size="sm" variant="primary" onClick={() => setAddOpen(true)}>
           Add a period
         </Button>
+        {/* A remedial class, a revision session, a make-up for a period that
+            was lost: it belongs to one date and has no weekly rule, which is a
+            different thing from the recurring period above. */}
+        <Button
+          size="sm"
+          onClick={() => {
+            setActionError(null);
+            setExtraFor(extraDefaultDate);
+          }}
+        >
+          Add a one-off period
+        </Button>
         <Button size="sm" onClick={() => setImportOpen(true)}>
           Import a timetable
         </Button>
@@ -208,6 +247,15 @@ export function PlannerScreen(): ReactNode {
       </div>
 
       {error ? <Callout tone="danger">{error}</Callout> : null}
+      {/*
+        `actionError` is rendered by whichever dialog is open — but the week
+        itself has edit buttons too (Undo, Not a holiday, Remove this one-off
+        period), and when one of those failed the message was set and shown
+        nowhere. Only when no dialog is open, so it is never said twice.
+      */}
+      {actionError && !acting && !addOpen && !extraFor && !holidayFor ? (
+        <Callout tone="danger">{actionError}</Callout>
+      ) : null}
       {importResult ? <Callout tone="info">{importResult}</Callout> : null}
 
       {loading ? (
@@ -349,15 +397,24 @@ export function PlannerScreen(): ReactNode {
                     ) : (
                       <Badge tone="neutral">Plan it</Badge>
                     )}
+                    {/* Says which periods are not part of the weekly pattern,
+                        and carries the teacher's own label when she gave one —
+                        "Remedial", "Revision" — because nothing else in the
+                        week shows `periodLabel`. */}
+                    {period.source === 'extra' ? (
+                      <Badge tone="info">{period.periodLabel || 'One-off'}</Badge>
+                    ) : null}
                     {period.changed ? (
                       <span className="text-sm text-muted">
                         Moved from {period.changed.originalDate}
                       </span>
                     ) : null}
                   </button>
-                  {/* Only a real recurring slot can be edited. An `extra`
-                      period exists solely because an exception moved it here,
-                      so it has no rule of its own to change. */}
+                  {/* Only a recurring slot has a weekly rule to change. A
+                      one-off period belongs to its single date, so the action
+                      it offers is removal, not editing. A period moved here by
+                      an exception still carries its slot, so it takes the
+                      first branch. */}
                   {period.slotId ? (
                     <Button
                       size="sm"
@@ -370,10 +427,68 @@ export function PlannerScreen(): ReactNode {
                     >
                       Change this period
                     </Button>
-                  ) : null}
+                  ) : removingExtra === period.key ? (
+                    <>
+                      {/* Confirmed, because a lesson may already be written
+                          against this period: the lesson survives, but it
+                          stops being attached to anything. */}
+                      <Callout tone="danger">
+                        Remove this one-off period? Any lesson you wrote for it is kept, but it
+                        will no longer be attached to a period.
+                      </Callout>
+                      <div className="row-wrap no-print">
+                        <Button
+                          size="sm"
+                          variant="danger"
+                          loading={busy}
+                          onClick={() =>
+                            void edit(() =>
+                              /* `extra:<id>` from shared/day.ts — the id after
+                                 the prefix is the `extra_periods` row. */
+                              api.delete(`/api/extra-periods/${period.key.slice('extra:'.length)}`),
+                            ).then((ok) => {
+                              if (ok) setRemovingExtra(null);
+                            })
+                          }
+                        >
+                          Yes, remove it
+                        </Button>
+                        <Button size="sm" variant="ghost" onClick={() => setRemovingExtra(null)}>
+                          Keep it
+                        </Button>
+                      </div>
+                    </>
+                  ) : (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="no-print"
+                      onClick={() => {
+                        setActionError(null);
+                        setRemovingExtra(period.key);
+                      }}
+                    >
+                      Remove this one-off period
+                    </Button>
+                  )}
                   </div>
                 ))}
               </div>
+
+              {/* Adding to THIS date, which is the whole point of a one-off
+                  period: the dialog opens with the day already chosen rather
+                  than asking a teacher to retype a date she just clicked. */}
+              <Button
+                size="sm"
+                variant="ghost"
+                className="no-print"
+                onClick={() => {
+                  setActionError(null);
+                  setExtraFor(day.date);
+                }}
+              >
+                + One-off period
+              </Button>
             </div>
           ))}
         </div>
@@ -393,6 +508,38 @@ export function PlannerScreen(): ReactNode {
         onSubmit={async (payload) => {
           const ok = await edit(() => api.post('/api/slots', payload));
           if (ok) setAddOpen(false);
+        }}
+      />
+
+      {/* ---------------------------------------- add a one-off period */}
+      <AddExtraPeriodDialog
+        /* Keyed on the date so the component REMOUNTS when another day is
+           clicked. Without it the draft state — including the date field, which
+           is seeded from this prop — would be initialised once, while the
+           dialog was shut and the date was null, and never again. */
+        key={extraFor ?? 'closed'}
+        date={extraFor}
+        busy={busy}
+        error={actionError}
+        timezone={timezone}
+        classes={classes}
+        subjects={subjectList}
+        onClose={() => {
+          setExtraFor(null);
+          setActionError(null);
+        }}
+        onSubmit={async (payload) => {
+          const ok = await edit(() => api.post('/api/extra-periods', payload));
+          if (!ok) return;
+          setExtraFor(null);
+          /*
+           * Follow the date. The field is editable, so a teacher can enter one
+           * in another week — and the period would then be saved and nowhere
+           * on screen, which reads as a failure. Moving the anchor refetches
+           * only when the week actually changes, because `load` depends on the
+           * week's first and last dates rather than on the anchor.
+           */
+          setAnchor(payload.date);
         }}
       />
 
@@ -697,6 +844,136 @@ function AddPeriodDialog({
           }
         >
           Add period
+        </Button>
+        <Button variant="ghost" onClick={onClose}>
+          Cancel
+        </Button>
+      </div>
+    </Dialog>
+  );
+}
+
+interface NewExtraPeriod {
+  date: string;
+  startTime: string;
+  endTime: string;
+  classId: string;
+  subjectId: string;
+  periodLabel: string;
+  room: string | null;
+}
+
+/**
+ * One period, one date, no weekly rule.
+ *
+ * Mounted on a date rather than on a boolean, like HolidayDialog: the date the
+ * teacher clicked IS the dialog's identity, so opening it on another day
+ * discards the half-typed draft rather than carrying it across.
+ *
+ * The date stays editable. It is the one field that is wrong often enough to
+ * matter — a make-up class agreed for Friday, clicked on Thursday — and
+ * closing and reopening the dialog to fix it would throw the rest away.
+ */
+function AddExtraPeriodDialog({
+  date,
+  busy,
+  error,
+  timezone,
+  classes,
+  subjects,
+  onClose,
+  onSubmit,
+}: {
+  readonly date: string | null;
+  readonly busy: boolean;
+  readonly error: string | null;
+  readonly timezone: string;
+  readonly classes: readonly { id: string; label: string }[];
+  readonly subjects: readonly { id: string; name: string }[];
+  readonly onClose: () => void;
+  readonly onSubmit: (payload: NewExtraPeriod) => void | Promise<void>;
+}): ReactNode {
+  const [when, setWhen] = useState(date ?? '');
+  const [startTime, setStartTime] = useState('15:30');
+  const [endTime, setEndTime] = useState('16:10');
+  const [classId, setClassId] = useState('');
+  const [subjectId, setSubjectId] = useState('');
+  const [periodLabel, setPeriodLabel] = useState('');
+  const [room, setRoom] = useState('');
+
+  if (!date) return null;
+
+  // Both come from the catalogue and neither can be typed, exactly as for a
+  // recurring period — so say so rather than show a form that cannot submit.
+  const missingCatalog = classes.length === 0 || subjects.length === 0;
+  const ready = Boolean(when) && Boolean(classId) && Boolean(subjectId) && startTime < endTime;
+
+  return (
+    <Dialog title={`One-off period on ${formatDateLabel(date, timezone)}`} open onClose={onClose}>
+      {error ? <Callout tone="danger">{error}</Callout> : null}
+
+      {missingCatalog ? (
+        <Callout tone="warning">
+          A period needs a class and a subject. <a href="/curriculum">Add those first</a>.
+        </Callout>
+      ) : null}
+
+      <Callout tone="info">
+        This happens once, on one date — a remedial class, a revision session, or a make-up for a
+        period that was lost. It does not repeat.
+      </Callout>
+
+      <TextField label="Date" type="date" value={when} onChange={setWhen} />
+      <SelectField
+        label="Class"
+        value={classId}
+        placeholder="Choose a class"
+        options={classes.map((c) => ({ value: c.id, label: c.label }))}
+        onChange={setClassId}
+      />
+      <SelectField
+        label="Subject"
+        value={subjectId}
+        placeholder="Choose a subject"
+        options={subjects.map((s) => ({ value: s.id, label: s.name }))}
+        onChange={setSubjectId}
+      />
+      <div className="row-wrap">
+        <TextField label="Starts" type="time" value={startTime} onChange={setStartTime} />
+        <TextField
+          label="Ends"
+          type="time"
+          value={endTime}
+          onChange={setEndTime}
+          error={startTime < endTime ? undefined : 'Must be after the start time.'}
+        />
+      </div>
+      <TextField
+        label="What to call it (optional)"
+        value={periodLabel}
+        onChange={setPeriodLabel}
+        hint="Shown on the day, for example “Remedial” or “Revision”."
+      />
+      <TextField label="Room (optional)" value={room} onChange={setRoom} />
+
+      <div className="row-wrap">
+        <Button
+          variant="primary"
+          loading={busy}
+          disabled={!ready || missingCatalog}
+          onClick={() =>
+            void onSubmit({
+              date: when,
+              startTime,
+              endTime,
+              classId,
+              subjectId,
+              periodLabel,
+              room: room.trim() || null,
+            })
+          }
+        >
+          Add this period
         </Button>
         <Button variant="ghost" onClick={onClose}>
           Cancel

@@ -11,6 +11,7 @@ import { ApiError } from '../../shared/errors.js';
 import {
   CreateCalendarDaySchema,
   CreateExceptionSchema,
+  CreateExtraPeriodSchema,
   CreateSlotSchema,
   DateRangeQuerySchema,
   ScheduleScopeQuerySchema,
@@ -532,6 +533,136 @@ export function registerScheduleRoutes(router: Router<AuthedContext>): void {
     const id = requireUuid(params, 'id');
     const db = userClient(ctx.principal, ctx.env);
     await db.delete('period_exceptions', {
+      filters: [
+        ['id', 'eq', id],
+        ['workspace_id', 'eq', ctx.principal.membership.workspaceId],
+      ],
+    });
+    return noContent();
+  });
+
+  /* --------------------------------------------------------- extra periods */
+
+  /**
+   * A one-off period on one date — a remedial class, a revision session before
+   * an exam, a make-up for a period that was lost.
+   *
+   * The table, its RLS policies and the code that reads it in
+   * `loadTeachingDays` have existed since 0003; nothing could write it, so a
+   * remedial class was tracked outside LessonWell. docs/API.md lists the
+   * absence under "endpoints that do not exist".
+   *
+   * No `teacherId`. `extra_periods` carries only the four owner-scoped
+   * policies from 0006 — 0019 added an administrator write policy to
+   * `schedule_slots`, `period_exceptions` and `classes` and not to this one —
+   * so a row named for somebody else would be refused by
+   * `extra_periods_insert_own` at the database. The owner is the caller, which
+   * is also the only thing the Planner needs: it always builds the caller's
+   * own week.
+   */
+  router.post('/api/extra-periods', async (ctx) => {
+    const input = await readJson(ctx.request, CreateExtraPeriodSchema);
+    const db = userClient(ctx.principal, ctx.env);
+    const workspaceId = ctx.principal.membership.workspaceId;
+    const ownerId = ctx.principal.user.userId;
+    const timeZone = await workspaceTimezone(ctx);
+
+    const [resolved, ownClass] = await Promise.all([
+      /*
+       * The clash check reads the RESOLVED day rather than the raw tables, and
+       * that is the whole reason this check lives in the route and not in a
+       * trigger like `slots_no_overlap` from 0025.
+       *
+       * The commonest extra period is a make-up for one that was cancelled:
+       * Monday's 09:30 is called off and a remedial goes in its place. SQL
+       * comparing `schedule_slots` rows would see the recurring 09:30 and
+       * refuse exactly that, because the cancellation lives in
+       * `period_exceptions` and only `buildTeachingDay` knows it applies.
+       * Holidays, moved periods and a slot's active range are the same story.
+       */
+      loadTeachingDays(db, workspaceId, timeZone, input.date, input.date, ownerId),
+      /*
+       * A period must belong to the teacher who teaches it, and so must its
+       * class: `classes_select_own` is `owner_id = auth.uid()`, so an extra
+       * period pointing at somebody else's class would render in her week as a
+       * period whose class cannot be resolved. Filtered on `owner_id`
+       * explicitly rather than relying on RLS, because an administrator's
+       * `classes_select_admin` policy would return the whole school's.
+       */
+      db
+        .select<{ id: string }>('classes', {
+          select: 'id',
+          filters: [
+            ['id', 'eq', input.classId],
+            ['workspace_id', 'eq', workspaceId],
+            ['owner_id', 'eq', ownerId],
+          ],
+          limit: 1,
+        })
+        .then((rows) => rows[0] ?? null),
+    ]);
+
+    if (!ownClass) throw new ApiError('not_found', { detail: 'no such class for this teacher' });
+
+    /*
+     * A teacher cannot be in two places at once — the rule 0025 established
+     * for the weekly pattern, applied to the one-off periods it does not
+     * cover. Overlap is strict, as it is there: a period ending at 10:10 and
+     * one starting at 10:10 do not clash.
+     *
+     * Not race-proof, unlike 0025's advisory lock. Two concurrent inserts
+     * would both see a free slot; `extra_unique` still refuses the exact
+     * repeat, which is what a double-tapped button produces. A genuine race
+     * needs one teacher submitting two different overlapping times at the same
+     * instant, from two devices, and the cost of being wrong is a clash she
+     * can see and delete in her own week.
+     */
+    const clash = (resolved[0]?.periods ?? []).find(
+      (period) => period.startTime < input.endTime && period.endTime > input.startTime,
+    );
+    if (clash) {
+      // `fields`, not `detail`: `detail` reaches the log only, and a teacher
+      // told "that already exists" without being told what would have to open
+      // her week and work it out herself.
+      throw new ApiError('already_exists', {
+        fields: {
+          startTime: `You already have a period from ${clash.startTime} to ${clash.endTime} on that date.`,
+        },
+      });
+    }
+
+    const [row] = await db.insert(
+      'extra_periods',
+      {
+        workspace_id: workspaceId,
+        owner_id: ownerId,
+        class_id: input.classId,
+        subject_id: input.subjectId,
+        date: input.date,
+        start_time: input.startTime,
+        end_time: input.endTime,
+        period_label: input.periodLabel,
+        room: input.room,
+      },
+      { select: 'id,date,start_time,end_time,class_id,subject_id,period_label,room' },
+    );
+    return json({ extraPeriod: row }, 201);
+  });
+
+  /**
+   * Remove a one-off period.
+   *
+   * No PATCH: a one-off period has no recurrence to correct, and deleting and
+   * re-adding one is two taps. A lesson written against it keeps its
+   * `period_key` and simply stops being attached to a period, exactly as
+   * deleting a slot already does.
+   */
+  router.delete('/api/extra-periods/:id', async (ctx, params) => {
+    const id = requireUuid(params, 'id');
+    const db = userClient(ctx.principal, ctx.env);
+    // Scoped the same way as `DELETE /api/slots/:id`: the workspace filter is
+    // explicit and `extra_periods_delete_own` narrows it to the caller's rows.
+    await db.delete('extra_periods', {
       filters: [
         ['id', 'eq', id],
         ['workspace_id', 'eq', ctx.principal.membership.workspaceId],
