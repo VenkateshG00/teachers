@@ -14,6 +14,34 @@ if it were finished; [docs/STATUS.md](docs/STATUS.md) holds the full picture.
 
 ## [Unreleased]
 
+### Fixed — a build shipped a policy that blocked sign-in for everyone
+
+`scripts/build-sw.mjs` builds the Content-Security-Policy from
+`process.env.SUPABASE_URL`, which lives in `.env.local` — and a plain Node
+script does not read it. Every build emitted `connect-src 'self'`, so the
+browser refused every request to Supabase and **nobody could sign in**. Static
+assets bypass the Worker, so that file is the only CSP the HTML ever gets.
+
+Three safety nets missed it: the build guard asserted the header *names* were
+present, which they always are; the tests covered the header function, which
+was never wrong; and the screen said "Sign-in could not be completed", because
+a blocked fetch is an ordinary network error. The guard now checks that
+`connect-src` names an https origin and **fails the build** otherwise, the
+script loads `.env.local`, and sign-in distinguishes a request that never
+arrived from a wrong password.
+
+### Verified — the office entering a teacher's timetable, with a real teacher
+
+A second teacher accepted an invitation, which made the longest-standing gap
+testable at last. Against production: the roster shows her **name** rather
+than "unnamed member", a class and a period created for her are owned by
+**her**, **she can see them**, she cannot read another teacher's lesson, and
+the head of the school can read both. Test rows removed.
+
+This is the gap that let the view-as feature ship completely broken — refusal
+paths were tested and the success path was not.
+
+
 ### Added — five features, and the office can finally cover an absence
 
 - **Cover for absence.** An administrator picks the absent teacher and a date

@@ -287,18 +287,28 @@ Honest list of what I would fix next, in priority order.
    it real; see `playwright.config.ts`. Nine screens added on 2026-12-02 have
    therefore still not been driven in a browser.
 
-3. **The HTTP seam for a second teacher is unproven.** The database half is
-   now covered: eight tests in `tests/integration/rls.test.ts` prove the office
-   creates a period and a class owned by teacher A, that teacher A can read
-   both and teacher B cannot, and that a teacher cannot forge one. What is
-   still unproven is a real second member's JWT arriving at a real route —
-   creating an account in the owner's production project was refused by a
-   permission check, twice. That seam is shared by all 92 endpoints and
-   exercised constantly, which is the honest reason to accept it rather than a
-   reason to pretend otherwise.
+3. **~~The HTTP seam for a second teacher is unproven.~~ CLOSED 2026-12-02.**
+   A second teacher was invited and accepted, so the path could finally be run
+   against the deployed Worker with two real accounts. Verified in production:
 
-   Also still unproven: `?scope=all` on subjects being refused to a
-   non-super-admin.
+   - `GET /api/admin/teachers` returns her **display name**, not "unnamed
+     member" — the HIGH finding from the 2026-12-02 review, which was
+     invisible while the workspace had one member;
+   - `POST /api/classes` and `POST /api/slots` with her `teacherId` create rows
+     owned by **her**, not by the office;
+   - she can read the period the office made for her, which is the whole point
+     — a row owned by the office would be invisible to her;
+   - she cannot read another teacher's lesson;
+   - the Super Admin can read the period (0019) and her class logs (0028).
+
+   The last three were checked by evaluating RLS under her identity against
+   the production database, read-only in a rolled-back transaction, because
+   her password is hers and not something this project holds. Test rows were
+   removed; her own onboarding class and period were left alone.
+
+   **Still unproven:** `?scope=all` being refused to a non-super-admin through
+   a real teacher session. The decision is unit-tested (`scopeToOwner`) and the
+   database half is covered, but no request has been made with her token.
 
 4. **The timetable import commit has no automated test.** It is no longer
    row-by-row, but each of its three batched passes is atomic only in itself,
