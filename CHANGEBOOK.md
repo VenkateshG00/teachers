@@ -14,6 +14,82 @@ if it were finished; [docs/STATUS.md](docs/STATUS.md) holds the full picture.
 
 ## [Unreleased]
 
+### Security — public signup was open on the live project
+
+`enable_signup` was `true`, and email confirmations off. With the public anon
+key served by `GET /api/config` by design, anyone could create an account for
+an address they did not control and then claim an invited teacher's
+membership — which carries lessons, quiz **answer keys** and class results.
+Migration 0011 documented the chain; the decisive fix was always the operator
+setting, and it is now `false` and verified live. The Supabase auth config is
+pulled into `supabase/config.jsonc` and tracked in git, so the setting is no
+longer a dashboard checkbox that nothing would notice drifting.
+
+Not exploitable while it was open: one membership, no pending invitation. It
+would have become exploitable with the first invitation.
+
+### Added — approval is required before a lesson reaches a class
+
+The PRD says "nothing reaches a class until the teacher approves it", and
+`GET /api/lessons/:id/presentation` filtered on id and workspace only, while
+Today offered "Open Class Mode" beside a badge reading "Draft". Enforced in
+that one endpoint because it is the door to all three ways material reaches
+pupils: the projector, the pupil worksheet print, and the offline download.
+
+No answer key was ever exposed by this — `toPresentation` projects from an
+allowlist and `assertNoTeacherContent` throws regardless of status — so it was
+a product rule not being kept, not a leak.
+
+### Added — four screens for backends that had no buttons
+
+An audit found 19 of ~92 endpoints with no client caller.
+
+- **My lessons.** A lesson not attached to a period could never be found
+  again, and the Assistant opened from the nav creates exactly that. Delete
+  and copy-to-another-class were also unreachable, so the PRD's central reuse
+  case had an endpoint and no way to call it.
+- **Quizzes.** There was no quiz screen at all. The Assistant's own failure
+  message said "open it and check every question has an answer" when nothing
+  could open it, and After class said "approve a quiz" with no control that
+  could. A quiz that failed validation was permanently unusable *and*
+  permanently undeletable.
+- **School timetable.** Migration 0019, `resolveOwner` and `teacherId` on four
+  endpoints all existed and `grep teacherId src/` returned nothing: the office
+  could not enter anybody's week.
+- **Attachments.** A complete backend with zero buttons. The signed-URL flow
+  had never been observed; it has now been exercised end to end against live
+  Storage, bytes byte-identical both ways.
+
+### Added — classes, subjects and terms can be managed after onboarding
+
+Onboarding's step 2 is "Add your first class", singular. `POST /api/classes`
+and `POST /api/subjects` had one caller each, inside that wizard, and the two
+screens that need a class both told the teacher to "add those in
+Administration first" — a screen that could not. A teacher with five classes
+finished setup with one.
+
+A Super Admin can now also *see* every teacher's private subject (0022) and
+still cannot rename, archive or delete one.
+
+**Terms** now work: every client write hard-coded `termId: null`, so the
+`?termId=` filter could only match nothing and nobody could ask how Class 6
+did in Term 1. A row's term is derived from its own date by a trigger (0023)
+rather than by a dropdown on every screen — a teacher knows the date, the
+school knows the terms, and a date cannot be filed wrong.
+
+### Fixed — the timetable import could already exceed the free-tier limit
+
+It wrote row by row at up to four subrequests per row, against a cap of 50. A
+60-period week costs about 90, so a full timetable could fail part way
+through, leaving subjects and classes created without their periods. Now three
+batched passes at a constant ~8 subrequests, verified live with a 60-period
+week.
+
+The syllabus importer (new) was built the same way for the same reason, and
+0021 makes it idempotent in the database rather than by a read-then-write the
+application performs.
+
+
 ### Fixed — five dead chains, each one button
 
 A product review walked a teacher from sign-in to recording a lesson and found

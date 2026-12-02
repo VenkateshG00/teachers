@@ -1,6 +1,6 @@
 # Implementation status
 
-**Last updated:** 2026-12-02 · repository revision `030802a`
+**Last updated:** 2026-12-02 · repository revision `690a8c9` deployed
 
 This document separates four different things, because conflating them is how a
 project comes to look finished and is not:
@@ -269,131 +269,119 @@ the fix was testable, pinned by a test.
 
 ## 9. Known defects and rough edges
 
-Honest list of what I would fix next, in priority order. Items marked **fixed
-since 2026-11-27** were on this list and are no longer true; they are kept for
-one revision so a reader of the old document is not misled.
+Honest list of what I would fix next, in priority order.
 
-1. **Public signup is still enabled on the live Supabase project, and so is
-   autoconfirm.** Checked 2026-12-02: `GET /auth/v1/settings` returns
-   `disable_signup: false` and `mailer_autoconfirm: true`. Migration
-   [0011](../supabase/migrations/0011_claim_requires_confirmed_email.sql)
-   documents the chain this opens — read the public anon key from
-   `/api/config`, sign up as an invited teacher's address, get confirmed with
-   no proof of the inbox, claim the invitation, and hold a membership carrying
-   lessons, quiz answer keys and class results.
-
-   **Not currently exploitable:** there is exactly one membership
-   (`super_admin`, active) and no pending invitation, so there is nothing to
-   claim. It becomes exploitable the moment the first teacher is invited.
-   The fix is the operator's, in the Supabase dashboard, and no code depends on
-   signup being on: `src/lib/auth.ts` passes `shouldCreateUser: false`, and
-   invitations are created through the service-role `/auth/v1/invite` endpoint.
-   **This is the single thing to do before inviting anybody.**
-
-2. **`mfa_required` is an error code that nothing ever throws.** It is defined
+1. **`mfa_required` is an error code that nothing ever throws.** It is defined
    in `shared/errors.ts` with a user-facing message, and no `aal2` or factor
    check exists anywhere in `worker/`. Privileged-action MFA is documented as
-   an enrollment step; there is no server-side enforcement. The code path looks
-   implemented and is not.
+   an enrollment step; there is no server-side enforcement. TOTP enroll and
+   verify ARE enabled on the Supabase project, so this protects sign-in only.
+   A code path that looks implemented and is not.
 
-3. **The timetable import commit is not transactional and has no automated
-   test.** `worker/routes/imports.ts` writes row by row with up to three
-   subrequests per row, so a mid-commit failure can leave a subject and a class
-   created without their period, and the response cannot say where it stopped.
-   The syllabus importer no longer shares this: it batches 500 rows per
-   statement, returns `requested` alongside `createdTopics` so a shortfall is
-   visible, and
-   [0021](../supabase/migrations/0021_topic_identity.sql) makes re-importing
-   safe. The timetable importer should be given the same treatment.
+2. **No end-to-end browser test, and now a lot more untested interface.** Four
+   screens were added on 2026-12-02 (lessons, quizzes, the school timetable,
+   attachments) and **none has been driven in a browser**. Their API contracts
+   were each exercised against the deployed Worker, and the built bundle is
+   checked for each button's handler beside its label — that check exists
+   because "I added the button" was twice untrue — but neither proves a screen
+   renders or that a click does what it says.
 
-4. **Attachment upload has never been exercised end to end.** The signed-URL
-   flow depends on Supabase Storage responses that have not been observed, and
-   there is no upload UI yet.
+3. **The office acting for a SECOND teacher is unproven.** The workspace has
+   one member, so `POST /api/slots` and `POST /api/classes` with another
+   teacher's `teacherId`, and `?scope=all` being refused to a non-super-admin,
+   can only be tested once a teacher is invited. This is the exact gap that let
+   the view-as feature ship completely broken: refusal paths were tested and
+   the success path was not.
 
-5. **No end-to-end browser test.** Every UI claim rests on code review, unit
-   tests of the logic beneath the components, and — since 2026-11-30 — checks
-   that the built bundle contains each button's handler next to its label. That
-   last check exists because "I added the button" was twice untrue.
+4. **The timetable import commit has no automated test.** It is no longer
+   row-by-row, but each of its three batched passes is atomic only in itself,
+   so a failure between passes can still leave subjects and classes created
+   without their periods. The response reports `requested` against what was
+   written, so a shortfall is visible rather than silent.
 
-6. **Several tables still have no UI.** `extra_periods`, `quotes` and terms are
-   reachable only through the API or direct SQL. Every client write hard-codes
-   `termId: null`, so `lessons.term_id`, `quizzes.term_id`,
-   `quiz_results.term_id` and `syllabus_topics.term_id` are unreachable and a
-   principal cannot ask "how did Class 6 do in Term 1".
+5. **An attachment row is created before its bytes.** `upload-url` inserts the
+   row, then signs; nothing confirms the upload. A dropped PUT on a weak phone
+   connection leaves a row with no object, counting against the 500-per-owner
+   quota. The client deletes the row on every failure path it can see, but a
+   closed tab mid-upload still orphans one, and there is no
+   `GET /api/attachments` to find it with. A list endpoint or a confirm step is
+   the real fix.
 
-7. **A suspended teacher keeps readable offline downloads until next sign-in.**
-   Deliberate — the alternative is a lesson vanishing mid-class — but it is a
-   genuine gap between "access revoked" and "content unreachable", and it is
-   documented in [OPERATIONS.md](OPERATIONS.md) and shown in the app.
+6. **A term cannot be edited or removed.** `/api/terms` has GET and POST only.
+   Overlapping terms are not forbidden by the database either, and 0023's
+   lookup resolves an overlap by taking the earliest match — so the later term
+   would silently collect nothing. The Terms panel warns about overlap before
+   it is created, which is all it can do.
 
-8. **No alerting.** Logs are structured and redacted, but nothing watches them.
+7. **Several tables still have no UI.** `extra_periods` and `quotes` are
+   reachable only through the API or direct SQL.
+
+8. **A suspended teacher keeps readable offline downloads until next sign-in.**
+   Deliberate — the alternative is a lesson vanishing mid-class — and
+   documented in [OPERATIONS.md](OPERATIONS.md).
+
+9. **No alerting.** Logs are structured and redacted, but nothing watches them.
    See check 43 in [SECURITY_AUDIT.md](SECURITY_AUDIT.md).
 
-9. **Several security-critical modules have no automated test.** Nothing
-   exercises `worker/auth.ts` (JWT verification and the algorithm allowlist),
-   `worker/http.ts`, `worker/log.ts`, `worker/supabase.ts`,
-   `worker/push/vapid.ts`, or any route handler. The access model is well
-   tested _at the database_, which is where it is enforced, but the
-   token-verification path in front of it is reviewed rather than tested. This
-   is the largest gap in the test suite.
+10. **Security-critical modules with no automated test.** Nothing exercises
+    `worker/auth.ts` (JWT verification and the algorithm allowlist),
+    `worker/http.ts`, `worker/log.ts`, `worker/supabase.ts`,
+    `worker/push/vapid.ts`, or any route handler. The access model is well
+    tested *at the database*, which is where it is enforced, but the
+    token-verification path in front of it is reviewed rather than tested.
 
-10. **19 of ~92 endpoints have no client caller**, found by an audit on
-    2026-11-30. The ones that matter: no quiz screen at all, so a quiz cannot
-    be opened, edited or deleted after it is saved, and After-class tells the
-    teacher to "approve a quiz" with no control that can; no lesson list, so a
-    lesson not attached to a period cannot be found again; the whole attachment
-    API; and `GET /api/class-logs`, so a teacher can never re-read what they
-    wrote about a class.
-
-11. **The school timetable has no UI.** Migration 0019, `resolveOwner` and the
-    `teacherId` parameter on four endpoints all exist, and `grep teacherId src/`
-    returns nothing. The office cannot enter anybody's timetable; every teacher
-    still imports their own.
+11. **Remaining dead endpoints.** `GET /api/class-logs` still has no caller, so
+    a teacher cannot re-read what she wrote about a class; `GET
+    /api/quiz-results` likewise, so recorded results are visible only inside
+    the current week's Review. `POST /api/ai/translate` has no caller and the
+    Assistant hides the mode.
 
 ### Fixed since 2026-11-27
 
-- **A draft lesson could be projected.** `GET /api/lessons/:id/presentation`
-  filtered on id and workspace only, while `Today` offered "Open Class Mode"
-  beside a badge reading "Draft" — against PRD §3, "nothing reaches a class
-  until the teacher approves it". The endpoint now refuses anything not
-  approved, which covers all three doors into a classroom: the projector, the
-  pupil worksheet print, and the offline download. No answer key was ever
-  exposed by this: `toPresentation` projects from an allowlist and
-  `assertNoTeacherContent` throws afterwards, whatever the status.
-- **No Telugu webfont was bundled.** `public/fonts/noto-sans-telugu-subset.woff2`
-  is in the tree and precached.
-- **Class Mode loaded "the first quiz" rather than the linked one.**
-  `ListQuerySchema` now has a `lessonId` filter.
-- **Nothing closed a carry-forward.** `PATCH /api/carry-forward/:id` writes
-  `resolved_at` and `Review` calls it.
-- **No class or subject management after onboarding.** `src/screens/Curriculum.tsx`.
-- **No syllabus import.** `worker/routes/syllabus-import.ts`.
-- **Cancelled periods could not be un-cancelled.**
+- **Public signup was open on the live project** (`enable_signup: true` with
+  email confirmations off) — the invitation-takeover chain migration 0011
+  documents. Now `false`, verified against `/auth/v1/settings`, and the auth
+  config is tracked in `supabase/config.jsonc` rather than being a dashboard
+  checkbox nothing would notice drifting.
+- **A draft lesson could be projected.** The presentation endpoint now refuses
+  anything not approved, covering the projector, the pupil worksheet and the
+  offline download. Verified against the deployed Worker.
+- **The timetable import could exceed the free-tier subrequest limit.** A
+  60-period week cost ~90 subrequests against a cap of 50. Now ~8, constant.
+  Verified live with 60 periods.
+- **Attachment upload had never been exercised end to end.** Signed upload, PUT
+  to Storage, signed download, bytes byte-identical, DELETE, then 404 —
+  verified against live Supabase Storage.
+- **No quiz screen, no lesson list, no school-timetable UI, no attachment UI.**
+- **No class or subject management after onboarding**, and **no syllabus
+  import**.
+- **Terms were never set.** Every client write hard-coded `termId: null`; a
+  row's term is now derived from its own date (0023), and the `?termId=` filter
+  separates Term 1 from Term 2 where it previously matched nothing.
+- **A Telugu webfont is bundled**, **Class Mode loads the linked quiz**, and
+  **carry-forwards can be closed**.
 
 ---
 
 ## 10. What the owner needs to do next
 
-Steps 1 to 4 of the original list are **done**: the Supabase project exists in
-`ap-south-1` with all 22 migrations applied, the workspace and Super Admin
+Steps 1 to 4 of the original list are **done**, and public signup has since
+been closed: the Supabase project exists in `ap-south-1` with all 24
+migrations applied, the workspace and Super Admin
 membership are bootstrapped, the Worker is deployed at
 `teachers.lessonwell.workers.dev`, and Groq is connected and generating. What
 remains, in order:
 
-1. **Turn off public signup and autoconfirm in the Supabase dashboard**
-   (Authentication → Sign In / Providers). See §9 item 1. Do this **before**
-   step 3, not after: inviting a teacher while signup is open is what makes the
-   hole reachable.
-2. **Change the Super Admin password.** It is currently a weak one that was
+1. **Change the Super Admin password.** It is currently a weak one that was
    typed into a chat transcript. Settings → Password. Then enable MFA on the
-   account — noting §9 item 2, that the application does not yet enforce MFA on
+   account — noting §9 item 1, that the application does not yet enforce MFA on
    privileged actions, so this protects sign-in only.
-3. Invite one teacher and confirm whether invitation email actually sends; if
+2. Invite one teacher and confirm whether invitation email actually sends; if
    not, use the documented owner-assisted path
    ([TEACHER_ONBOARDING.md](TEACHER_ONBOARDING.md)).
-4. Take a backup and **restore it into a second, throwaway Supabase project**
+3. Take a backup and **restore it into a second, throwaway Supabase project**
    before relying on it ([BACKUP_RESTORE.md](BACKUP_RESTORE.md)).
-5. Install the PWA on an Android phone, save a lesson offline, and test it in
+4. Install the PWA on an Android phone, save a lesson offline, and test it in
    airplane mode.
-6. Only after a classroom pilot: package the APK
+5. Only after a classroom pilot: package the APK
    ([APK_PACKAGING.md](APK_PACKAGING.md)).
