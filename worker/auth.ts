@@ -30,6 +30,13 @@ export interface AuthenticatedUser {
   /** The raw token, forwarded to PostgREST so RLS evaluates as this user. */
   readonly token: string;
   readonly expiresAt: number;
+  /**
+   * Supabase's authenticator assurance level from the verified token: `aal1`
+   * for a password or a magic link, `aal2` once a second factor has been used
+   * in THIS session. Read from the signed payload, never from a header, so it
+   * cannot be claimed by a caller.
+   */
+  readonly assuranceLevel: string;
 }
 
 export interface Membership {
@@ -275,6 +282,9 @@ export async function authenticate(request: Request, env: Env): Promise<Authenti
     email: typeof payload.email === 'string' ? payload.email : null,
     token,
     expiresAt: exp,
+    // Absent on an older token; treated as aal1, which is the safe reading --
+    // it means "no second factor was used", not "no second factor is needed".
+    assuranceLevel: typeof payload.aal === 'string' ? payload.aal : 'aal1',
   };
 }
 
@@ -353,4 +363,52 @@ export function requireSuperAdmin(principal: Principal): void {
  */
 export function requireAdmin(principal: Principal): void {
   if (!principal.isAdmin) throw new ApiError('forbidden');
+}
+
+/**
+ * A privileged action, for an account that has enrolled MFA.
+ *
+ * `mfa_required` has been in the error vocabulary since the first build with a
+ * user-facing message and NOTHING that throws it. This is what throws it.
+ *
+ * THE RULE: if you have enrolled a second factor, a privileged action requires
+ * you to have used it in this session. If you have not enrolled one, nothing
+ * changes.
+ *
+ * That shape is deliberate and it is the only safe one here. The hosted project
+ * has TOTP enabled and zero factors enrolled, so a guard that simply demanded
+ * `aal2` would have locked the owner out of their own administration area --
+ * the single account that could undo it -- the moment it deployed. Protection
+ * that switches itself on at enrollment cannot do that, and needs no setting
+ * that somebody has to remember to turn on.
+ *
+ * Costs one subrequest, which is why it is called only on the handful of
+ * actions that appoint a role, suspend a colleague, or change what the school
+ * spends -- not on every admin read.
+ */
+export async function requirePrivileged(
+  principal: Principal,
+  db: { rpc<T>(fn: string, args?: Record<string, unknown>): Promise<T> },
+): Promise<void> {
+  if (principal.user.assuranceLevel === 'aal2') return;
+
+  /*
+   * Asked with the CALLER's token, and `app_caller_has_mfa()` takes no
+   * argument, so this can only ever reveal something about the caller's own
+   * account. A failure to answer is treated as "not enrolled": refusing a
+   * privileged action because a lookup was briefly unavailable would hand the
+   * owner a lockout by a different route.
+   */
+  let enrolled: boolean;
+  try {
+    enrolled = (await db.rpc<boolean>('app_caller_has_mfa')) === true;
+  } catch {
+    enrolled = false;
+  }
+
+  if (enrolled) {
+    throw new ApiError('mfa_required', {
+      detail: 'privileged action requires the second factor used this session',
+    });
+  }
 }

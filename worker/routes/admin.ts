@@ -27,7 +27,7 @@ import {
 import { json, readJson, requireUuid, Router } from '../http.js';
 import { serviceClient, userClient, viewAsClient } from '../supabase.js';
 import { availableAiProviders } from '../env.js';
-import { requireAdmin, requireSuperAdmin } from '../auth.js';
+import { requirePrivileged, requireAdmin, requireSuperAdmin } from '../auth.js';
 import { audit } from '../audit.js';
 import type { AuthedContext } from '../context.js';
 import type { Role } from '../../shared/constants.js';
@@ -147,6 +147,15 @@ export function registerAdminRoutes(router: Router<AuthedContext>): void {
      * is no path here that creates a second owner.
      */
     if (input.role === 'admin') requireSuperAdmin(ctx.principal);
+    if (input.role === 'admin') {
+    /*
+     * A privileged action: it appoints, suspends, or decides what the school
+     * spends. If this account has enrolled MFA, the second factor must have
+     * been used in this session. If it has not, nothing changes -- see
+     * `requirePrivileged`, which explains why it cannot simply demand aal2.
+     */
+    await requirePrivileged(ctx.principal, userClient(ctx.principal, ctx.env));
+    }
     const workspaceId = ctx.principal.membership.workspaceId;
     const db = serviceClient(ctx.env);
 
@@ -283,6 +292,14 @@ export function registerAdminRoutes(router: Router<AuthedContext>): void {
    */
   router.patch('/api/admin/teachers/:id/ai-limit', async (ctx, params) => {
     requireSuperAdmin(ctx.principal);
+
+    /*
+     * A privileged action: it appoints, suspends, or decides what the school
+     * spends. If this account has enrolled MFA, the second factor must have
+     * been used in this session. If it has not, nothing changes -- see
+     * `requirePrivileged`, which explains why it cannot simply demand aal2.
+     */
+    await requirePrivileged(ctx.principal, userClient(ctx.principal, ctx.env));
 
     const id = requireUuid(params, 'id');
     const input = await readJson(ctx.request, SetTeacherAiLimitSchema);
@@ -495,6 +512,13 @@ export function registerAdminRoutes(router: Router<AuthedContext>): void {
      * what makes the role a rung rather than a synonym.
      */
     if (target.role !== 'teacher') requireSuperAdmin(ctx.principal);
+    /*
+     * A privileged action: it appoints, suspends, or decides what the school
+     * spends. If this account has enrolled MFA, the second factor must have
+     * been used in this session. If it has not, nothing changes -- see
+     * `requirePrivileged`, which explains why it cannot simply demand aal2.
+     */
+    await requirePrivileged(ctx.principal, userClient(ctx.principal, ctx.env));
     if (target.role === 'super_admin' && input.status === 'suspended') {
       const admins = await db.select<{ id: string }>('memberships', {
         select: 'id',
@@ -585,6 +609,15 @@ export function registerAdminRoutes(router: Router<AuthedContext>): void {
       input.aiPerTeacherPerDay !== undefined ||
       input.aiPerWorkspacePerDay !== undefined;
     if (spendFields) requireSuperAdmin(ctx.principal);
+    if (spendFields) {
+    /*
+     * A privileged action: it appoints, suspends, or decides what the school
+     * spends. If this account has enrolled MFA, the second factor must have
+     * been used in this session. If it has not, nothing changes -- see
+     * `requirePrivileged`, which explains why it cannot simply demand aal2.
+     */
+    await requirePrivileged(ctx.principal, userClient(ctx.principal, ctx.env));
+    }
     const db = userClient(ctx.principal, ctx.env);
 
     const patch: Record<string, unknown> = {};

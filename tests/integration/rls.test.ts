@@ -1249,3 +1249,143 @@ describe('what 0019 missed', () => {
     expect(seen).toHaveLength(1);
   });
 });
+
+/*
+ * The office entering a teacher's timetable (0019), end to end at the database.
+ *
+ * This is the half of the feature that could not be proven against the
+ * deployed Worker: the live workspace has ONE member, so acting for ANOTHER
+ * teacher had no success path to test. Refusals were testable and were tested;
+ * "it actually works" was not — which is precisely how the view-as feature
+ * shipped completely broken.
+ *
+ * Here there are two real teachers and a real office account, so the claim can
+ * be checked properly: the office writes the row, the TEACHER can read it, and
+ * her colleague cannot.
+ */
+describe('the office entering a teacher timetable', () => {
+  it('an administrator can create a period owned by a teacher', async () => {
+    await db.asUser(
+      USERS.officeAdmin,
+      `insert into schedule_slots
+         (workspace_id, owner_id, class_id, subject_id, weekday, start_time, end_time, period_label)
+       values ($1, $2, $3, (select subject_id from classes where id = $3), 'thursday', '14:00', '14:40', 'Office period')`,
+      [ws.id, USERS.teacherA, ws.teacherAClassId],
+    );
+
+    const [row] = await db.asService<{ owner_id: string }>(
+      `select owner_id from schedule_slots where period_label = 'Office period'`,
+    );
+    // Owned by the TEACHER, not by the office that created it.
+    expect(row!.owner_id).toBe(USERS.teacherA);
+  });
+
+  it('the teacher can read the period the office created for her', async () => {
+    /*
+     * The reason ownership matters. `schedule_slots_select_own` is
+     * `owner_id = auth.uid()`, so a period the office kept for itself would be
+     * invisible to her: her planner would show nothing, and the whole feature
+     * would be silently useless.
+     */
+    const mine = await db.asUser<{ period_label: string }>(
+      USERS.teacherA,
+      `select period_label from schedule_slots where period_label = 'Office period'`,
+    );
+    expect(mine).toHaveLength(1);
+  });
+
+  it('her colleague cannot', async () => {
+    const theirs = await db.asUser<{ period_label: string }>(
+      USERS.teacherB,
+      `select period_label from schedule_slots where period_label = 'Office period'`,
+    );
+    expect(theirs).toHaveLength(0);
+  });
+
+  it('an administrator can create a class owned by a teacher, and she can read it', async () => {
+    await db.asUser(
+      USERS.officeAdmin,
+      `insert into classes (workspace_id, owner_id, subject_id, name, grade, section)
+       values ($1, $2, (select id from subjects where visibility = 'shared' limit 1),
+               'Office class', '9', 'Z')`,
+      [ws.id, USERS.teacherA],
+    );
+
+    const mine = await db.asUser<{ name: string }>(
+      USERS.teacherA,
+      `select name from classes where name = 'Office class'`,
+    );
+    expect(mine).toHaveLength(1);
+
+    const theirs = await db.asUser<{ name: string }>(
+      USERS.teacherB,
+      `select name from classes where name = 'Office class'`,
+    );
+    expect(theirs).toHaveLength(0);
+  });
+
+  it('a TEACHER cannot create a period owned by a colleague', async () => {
+    /*
+     * The database backstop behind `resolveOwner`. The route refuses this
+     * first, but a route check that is the only guard is one refactor from
+     * being gone.
+     */
+    await expect(
+      db.asUser(
+        USERS.teacherB,
+        `insert into schedule_slots
+           (workspace_id, owner_id, class_id, subject_id, weekday, start_time, end_time, period_label)
+         values ($1, $2, $3, (select subject_id from classes where id = $3), 'friday', '15:00', '15:40', 'Forged')`,
+        [ws.id, USERS.teacherA, ws.teacherAClassId],
+      ),
+    ).rejects.toThrow();
+  });
+
+  it('refuses a period for somebody who is not an active member', async () => {
+    // `app_guard_owned_row_membership` (0019): a suspended teacher cannot read
+    // what we would write, and an invited one has no account to own it.
+    await expect(
+      db.asUser(
+        USERS.officeAdmin,
+        `insert into schedule_slots
+           (workspace_id, owner_id, class_id, subject_id, weekday, start_time, end_time, period_label)
+         values ($1, $2, $3, (select subject_id from classes where id = $3), 'friday', '16:00', '16:40', 'Suspended')`,
+        [ws.id, USERS.suspended, ws.teacherAClassId],
+      ),
+    ).rejects.toThrow();
+  });
+
+  it('refuses two periods that overlap for one teacher (0025)', async () => {
+    // The clash guard, which the live check found was NOT enforced by
+    // `slots_no_duplicate`: same teacher, same weekday, overlapping times, a
+    // different class was accepted and produced two periods at once.
+    await expect(
+      db.asUser(
+        USERS.officeAdmin,
+        `insert into schedule_slots
+           (workspace_id, owner_id, class_id, subject_id, weekday, start_time, end_time, period_label)
+         values ($1, $2, (select id from classes where name = 'Office class'),
+                 (select subject_id from classes where name = 'Office class'),
+                 'thursday', '14:20', '15:00', 'Clash')`,
+        [ws.id, USERS.teacherA],
+      ),
+    ).rejects.toThrow();
+  });
+
+  it('allows a period that merely touches another at the boundary', async () => {
+    // Must NOT be refused, or a normal back-to-back timetable is unbuildable.
+    await db.asUser(
+      USERS.officeAdmin,
+      `insert into schedule_slots
+         (workspace_id, owner_id, class_id, subject_id, weekday, start_time, end_time, period_label)
+       values ($1, $2, (select id from classes where name = 'Office class'),
+               (select subject_id from classes where name = 'Office class'),
+               'thursday', '14:40', '15:20', 'Back to back')`,
+      [ws.id, USERS.teacherA],
+    );
+    const [row] = await db.asService<{ n: number }>(
+      `select count(*)::int as n from schedule_slots where period_label = 'Back to back'`,
+    );
+    expect(row!.n).toBe(1);
+  });
+});

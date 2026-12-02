@@ -16,7 +16,7 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { requireAdmin, requireSuperAdmin } from '../../worker/auth.js';
+import { requireAdmin, requirePrivileged, requireSuperAdmin } from '../../worker/auth.js';
 import type { Principal } from '../../worker/auth.js';
 import { ApiError } from '../../shared/errors.js';
 import {
@@ -148,5 +148,75 @@ describe('canAdminister — what the interface offers', () => {
       }
       expect(canAdminister(role)).toBe(serverAllows);
     }
+  });
+});
+
+/*
+ * MFA on privileged actions.
+ *
+ * `mfa_required` sat in shared/errors.ts with a user-facing message and NO
+ * thrower for the whole life of the project, so the feature read as
+ * implemented and was not. These tests pin the rule that replaced it, and in
+ * particular the no-lockout half: the hosted project has TOTP enabled and
+ * zero factors enrolled, so a guard that simply demanded aal2 would have shut
+ * the owner out of their own administration area on deploy.
+ */
+describe('requirePrivileged', () => {
+  const withAal = (aal: string): Principal => {
+    const base = principal('super_admin');
+    return { ...base, user: { ...base.user, assuranceLevel: aal } };
+  };
+
+  /** Stands in for the RPC that reports whether the caller has enrolled. */
+  const db = (enrolled: boolean | Error) => ({
+    rpc: async <T,>(): Promise<T> => {
+      if (enrolled instanceof Error) throw enrolled;
+      return enrolled as T;
+    },
+  });
+
+  it('allows an account that has NOT enrolled MFA', async () => {
+    // The whole reason this guard is shaped the way it is. Demanding aal2 here
+    // would lock out the only account that could undo the demand.
+    await expect(requirePrivileged(withAal('aal1'), db(false))).resolves.toBeUndefined();
+  });
+
+  it('refuses an enrolled account that has not used its second factor', async () => {
+    await expect(requirePrivileged(withAal('aal1'), db(true))).rejects.toSatisfy(
+      (error: unknown) => error instanceof ApiError && error.code === 'mfa_required',
+    );
+  });
+
+  it('allows an enrolled account that has used its second factor', async () => {
+    await expect(requirePrivileged(withAal('aal2'), db(true))).resolves.toBeUndefined();
+  });
+
+  it('does not even ask when the session is already aal2', async () => {
+    // No subrequest when the answer cannot change the outcome.
+    let asked = false;
+    await requirePrivileged(withAal('aal2'), {
+      rpc: async <T,>(): Promise<T> => {
+        asked = true;
+        return true as T;
+      },
+    });
+    expect(asked).toBe(false);
+  });
+
+  it('allows the action when the enrollment lookup FAILS', async () => {
+    /*
+     * Deliberate. Refusing a privileged action because a lookup was briefly
+     * unavailable would hand the owner a lockout by a different route, which
+     * is the failure this whole design is avoiding.
+     */
+    await expect(
+      requirePrivileged(withAal('aal1'), db(new Error('postgrest unavailable'))),
+    ).resolves.toBeUndefined();
+  });
+
+  it('treats a token with no aal claim as aal1', async () => {
+    await expect(requirePrivileged(withAal(''), db(true))).rejects.toSatisfy(
+      (error: unknown) => error instanceof ApiError && error.code === 'mfa_required',
+    );
   });
 });
