@@ -334,10 +334,25 @@ function NextPeriodCard({
       <div className="row" style={{ marginTop: 'var(--space-4)' }}>
         {period.plan ? (
           <>
-            {/* One tap from Today into the classroom view. */}
-            <Button variant="primary" size="lg" onClick={onOpenClassMode}>
-              Open Class Mode
-            </Button>
+            {/*
+              One tap from Today into the classroom view -- but only once the
+              lesson is approved.
+
+              This button used to be offered for a draft, immediately beside a
+              badge reading "Draft", and the presentation endpoint served it.
+              PRD §3 is explicit: "nothing reaches a class until the teacher
+              approves it." The endpoint now refuses a draft, so offering the
+              button here would be offering a refusal.
+            */}
+            {period.plan.status === 'approved' ? (
+              <Button variant="primary" size="lg" onClick={onOpenClassMode}>
+                Open Class Mode
+              </Button>
+            ) : (
+              <Button variant="primary" size="lg" onClick={onEditLesson}>
+                Check it over and approve
+              </Button>
+            )}
             <Button variant="ghost" onClick={onEditLesson} className="no-print">
               <span style={{ color: 'inherit' }}>Edit lesson</span>
             </Button>

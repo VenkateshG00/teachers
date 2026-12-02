@@ -9,7 +9,7 @@
 
 import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
-import { api } from '../lib/api.js';
+import { api, ApiClientError } from '../lib/api.js';
 import { useMe } from '../lib/app-state.js';
 import { Button, Callout, Loading } from '../components/ui.js';
 import { DiagramView } from '../components/Diagram.js';
@@ -29,10 +29,14 @@ export function WorksheetPrintScreen({ lessonId }: { lessonId: string }): ReactN
           `/api/lessons/${lessonId}/presentation`,
         );
         setLesson(response.presentation);
-      } catch {
+      } catch (caught) {
         const cached = await getOfflinePresentation(me.user.id, lessonId);
         if (cached) setLesson(cached);
-        else setError('Could not load this worksheet.');
+        // A worksheet goes into thirty pairs of hands, so an unapproved lesson
+        // is refused here too. Name the reason rather than blaming the network.
+        else if (caught instanceof ApiClientError && caught.code === 'lesson_not_approved') {
+          setError(caught.message);
+        } else setError('Could not load this worksheet.');
       }
     })();
   }, [lessonId, me.user.id]);

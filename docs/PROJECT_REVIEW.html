@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>LessonWell readiness review</title>
+  <style>
+    body { max-width: 48rem; margin: 3rem auto; padding: 0 1.25rem; font: 1rem/1.65 system-ui, sans-serif; color: #172725; }
+    h1, h2 { line-height: 1.2; }
+    li { margin-block: .65rem; }
+    a { color: #12634f; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>LessonWell readiness review</h1>
+  <p>2 December 2026 · Repository revision <code>030802a</code></p>
+  <p>LessonWell has enough functionality for a supervised pilot with one invited teacher once enrollment and lesson approval are checked. A full staff rollout should follow a real teaching week and a recovery drill.</p>
+
+  <h2>What is in place</h2>
+  <ul>
+    <li>Teachers can manage classes, subjects and syllabi, import curricula, work from personal or school timetables, and move or cancel individual periods. <a href="../src/screens/Curriculum.tsx">Curriculum</a> · <a href="../src/screens/Planner.tsx">Planner</a></li>
+    <li>Teachers can write a lesson manually or start from an AI draft, prepare English and Telugu materials, link quizzes, print lessons and pupil worksheets, and download lessons for offline presentation. <a href="../src/screens/LessonEditor.tsx">Lesson editor</a> · <a href="../src/screens/ClassMode.tsx">Class Mode</a></li>
+    <li>The workspace includes class-level results, follow-up tasks, carry-forward completion, evidence-linked weekly review, library sharing, DIKSHA links, and role-based administration. <a href="../src/screens/Review.tsx">Weekly review</a> · <a href="../CHANGEBOOK.md">Changebook</a></li>
+    <li>The Changebook records a live bilingual Groq generation and deployed API checks for lesson publishing and linked quizzes. The local tree includes 22 migration files. The deployed revision and migration level were unverified in this review. <a href="../CHANGEBOOK.md">Deployment evidence</a></li>
+  </ul>
+
+  <h2>Before inviting the pilot teacher</h2>
+  <ol>
+    <li><strong>Confirm invite-only enrollment in production.</strong> The last recorded Supabase check showed public signup enabled. Verify the current setting, disable public signup if necessary, and test invite acceptance, password setup, and an owner-assisted recovery with a real teacher account. <a href="STATUS.md">Recorded signup state</a> · <a href="TEACHER_ONBOARDING.md">Onboarding guide</a></li>
+    <li><strong>Enforce the lesson approval rule across classroom entry points.</strong> The PRD requires approval before teaching. Today opens Class Mode for an attached draft, and the lesson presentation endpoint reads an owned lesson without checking its status. Keep draft preview purposeful and verify presentation, pupil printing, and offline download behavior. <a href="PRD.md">PRD</a> · <a href="../src/screens/Today.tsx">Today</a> · <a href="../worker/routes/lessons.ts">Lesson routes</a></li>
+  </ol>
+
+  <h2>Before inviting the rest of the staff</h2>
+  <ol>
+    <li><strong>Test the actual browser journey.</strong> Start with invitation and onboarding, then plan, approve, present, print, record an aggregate result, and act on it in Review. Automate that path in CI. On a physical Android phone, install the PWA and reopen a downloaded bilingual lesson and linked quiz in airplane mode. Check Telugu print output and shared-device sign-out. Verify push delivery if the pilot depends on reminders. <a href="UX_FLOWS.md">User journeys</a> · <a href="TESTING.md">Test strategy</a></li>
+    <li><strong>Rehearse restoring service.</strong> Restore into a separate free project if a slot is available. Verify teacher sign-in, content access, and teacher isolation after restoring. Include attachment bytes if uploads enter scope. <a href="BACKUP_RESTORE.md">Restore runbook</a></li>
+    <li><strong>Make spreadsheet imports recoverable.</strong> Timetable writes proceed row by row, while syllabus writes use multiple chunks. Cover failed and repeated commits, and provide atomic commit or explicit partial-progress recovery before relying on bulk imports for school setup. <a href="../worker/routes/imports.ts">Timetable import</a> · <a href="../worker/routes/syllabus-import.ts">Syllabus import</a></li>
+    <li><strong>Reconcile release evidence.</strong> Update the status and test documents against the deployed commit, applied migrations, and pilot results. The current status document still lists several implemented features as missing. <a href="STATUS.md">Implementation status</a> · <a href="../CHANGEBOOK.md">Changebook</a></li>
+  </ol>
+
+  <h2>Feature priorities after the pilot</h2>
+  <ol>
+    <li><strong>Reuse a lesson in another section.</strong> Add a Library action that copies approved material into an editable draft for a chosen class and date. The copy endpoint exists. Verify that a shared copy carries only the permitted content. <a href="../worker/routes/lessons.ts">Lesson copy endpoint</a> · <a href="../src/screens/Resources.tsx">Library</a></li>
+    <li><strong>Track syllabus pacing by class.</strong> Use syllabus topics, class logs, and carry-forwards to show what is planned, taught, and due for reteaching. Give parallel sections independent progress and make the next reteach session easy to schedule. <a href="../src/screens/Syllabus.tsx">Syllabus</a> · <a href="../src/screens/AfterClass.tsx">After class</a></li>
+    <li><strong>Offer a short check for understanding.</strong> Let teachers write or adapt a two- or three-question exit ticket without AI, optionally in both languages. Record class totals and a common misconception so the next lesson can address it. Keep the result at class level. <a href="../src/screens/Assistant.tsx">Assistant</a> · <a href="../src/screens/AfterClass.tsx">After class</a></li>
+    <li><strong>Support one-off periods if the pilot needs them.</strong> Prioritize adding a remedial or extra lesson from Planner if teachers currently track these outside LessonWell. <a href="../worker/routes/schedule.ts">Schedule routes</a> · <a href="../src/screens/Planner.tsx">Planner</a></li>
+  </ol>
+  <p>Keep the $0 budget and teacher-only scope. Defer APK packaging, file upload UI, and Google Forms response import until the pilot establishes demand. Student records, attendance, marks registers, and parent portals are outside the current product scope.</p>
+
+  <h2>Acceptance against the original build brief</h2>
+  <p>All four phases have work remaining under the original acceptance criteria.</p>
+  <ul>
+    <li><strong>Phase 1.</strong> The foundation and configurable curriculum exist. Gemini has an adapter, while the recorded live bilingual lesson used Groq. The original Gemini-first and single-provider launch requirements differ from the current provider options. The complete custom-subject journey as an invited teacher still needs browser evidence, including the second teacher's access check.</li>
+    <li><strong>Phase 2.</strong> Class Mode, linked quizzes, worksheet printing, offline lesson downloads, and class logs exist. The brief still calls for a Translate screen, approved warm-up and topic-aligned daily practice, teacher quote selection, separate printable answer keys, and supported offline attachments. The four live AI examples and Android airplane-mode reopening still need acceptance evidence.</li>
+    <li><strong>Phase 3.</strong> Tasks, library search and sharing, syllabus and timetable imports, aggregate quiz results, and spreadsheet exports exist. Class and term reporting, full library filters, teacher file management, and copying syllabus, lesson, or quiz material across classes or terms remain incomplete. The archived-subject history check, hosted restore with sample files, encrypted MEGA copy, push delivery, and live quota concurrency lack verification evidence.</li>
+    <li><strong>Phase 4.</strong> Local tests cover teacher isolation, sharing, suspension, and audit controls. Privileged-action MFA is documented as an enrollment step but a server-side enforcement check was not found. Live invitation and recovery, the school-week pilot, Digital Asset Links, a signed Bubblewrap APK, and device installation and update are open.</li>
+  </ul>
+  <p>Google Forms link resources exist. Embedding and approved response-sheet import remain conditional on permissions and source access. Cloudinary, HubSpot, and AI image generation depend on the conditions in the brief.</p>
+
+  <h2>Verification in this review</h2>
+  <p><code>npm run verify</code> exited 0. Lint, both TypeScript projects, 641 tests across 24 files, and the production build passed. Vite reported a large main bundle and a deprecated service-worker build option. No new signed-in production checks, email delivery, push delivery, hosted restore, or classroom device tests were performed.</p>
+</main>
+</body>
+</html>

@@ -389,7 +389,17 @@ export function LessonEditorScreen({ lessonId }: { lessonId: string }): ReactNod
                   Return to draft
                 </Button>
               )}
-              <Button size="sm" variant="ghost" onClick={() => navigate(`/print/worksheet/${lessonId}`)}>
+              {/*
+                Both of these go through `/api/lessons/:id/presentation`, which
+                refuses anything not approved. Disabled rather than hidden, so
+                it is clear the action exists and what unlocks it.
+              */}
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={status !== 'approved'}
+                onClick={() => navigate(`/print/worksheet/${lessonId}`)}
+              >
                 Print worksheet
               </Button>
                 {/*
@@ -406,16 +416,30 @@ export function LessonEditorScreen({ lessonId }: { lessonId: string }): ReactNod
                   size="sm"
                   variant="ghost"
                   loading={publishing}
-                  disabled={published}
+                  disabled={published || status !== 'approved'}
                   onClick={() => void publish()}
                 >
                   {published ? 'In the library' : 'Publish to library'}
                 </Button>
             </>
           ) : null}
-          <Button size="sm" onClick={() => navigate(`/class/${lessonId}`)}>
+          {/*
+            A shared lesson arrives with status 'approved' (see the shared
+            branch of GET /api/lessons/:id), so this one condition covers both
+            your own drafts and a colleague's published material.
+          */}
+          <Button
+            size="sm"
+            disabled={status !== 'approved'}
+            onClick={() => navigate(`/class/${lessonId}`)}
+          >
             Class Mode
           </Button>
+          {status !== 'approved' ? (
+            <span className="text-sm text-muted">
+              Approve it to teach from it, print pupil worksheets, or save it for offline use.
+            </span>
+          ) : null}
             {/*
               The ONLY thing that ever sets `?lesson=`.
               The Assistant has always READ it and nothing ever SENT it — so
@@ -492,7 +516,14 @@ export function LessonEditorScreen({ lessonId }: { lessonId: string }): ReactNod
                   void download();
                 }
               }}
-              disabled={!online && !downloaded}
+              /*
+               * An unapproved lesson cannot be downloaded, because the download
+               * fetches the presentation and that is now refused. Removing an
+               * existing download stays available whatever the status: a
+               * lesson returned to draft after being saved to a device should
+               * still be removable from it.
+               */
+              disabled={(!online && !downloaded) || (!downloaded && status !== 'approved')}
             >
               {downloaded ? 'Remove download' : 'Save for offline'}
             </Button>

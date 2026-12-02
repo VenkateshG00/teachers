@@ -1,6 +1,6 @@
 # Implementation status
 
-**Last updated:** 2026-11-27
+**Last updated:** 2026-12-02 · repository revision `030802a`
 
 This document separates four different things, because conflating them is how a
 project comes to look finished and is not:
@@ -19,17 +19,26 @@ test, the test is named.
 
 ## 1. Verification actually performed
 
-Run on this machine on 2026-11-27, against the current working tree:
+Run on this machine on 2026-12-02, against the current working tree:
 
 ```
 npm run verify     → exit 0
   ├─ lint          → ESLint, --max-warnings=0, clean
   ├─ typecheck     → tsc on BOTH projects (client + worker), clean
-  ├─ test          → 9 files, 149 tests, all passing
-  └─ build         → production build; service worker precached 8 files (666.6 KiB)
+  ├─ test          → 24 files, 641 tests, all passing
+  └─ build         → production build; service worker precached 10 files (889.0 KiB)
 
 npm audit          → 0 vulnerabilities
 ```
+
+Two build warnings, both known and neither blocking: the main chunk exceeds
+Vite's 500 kB advisory limit, and `inlineDynamicImports` is deprecated in
+favour of `codeSplitting: false`.
+
+**Not run on 2026-12-02:** no deployment (the Wrangler OAuth token has expired
+and needs an interactive `wrangler login`), so the approval gate described in
+§9 is verified by the test suite and by reading the code, **not** against the
+deployed Worker.
 
 The integration tests run against **real PostgreSQL** (PGlite, Postgres compiled
 to WebAssembly) with the actual migrations, the actual RLS policies and the
@@ -41,8 +50,9 @@ stubs.
 
 Applied to a real hosted project on 2026-11-27 (`ap-south-1`, Postgres 17):
 
-- All 10 migrations applied cleanly: 30 tables, 88 policies, 19 functions,
-  9 enums, RLS enabled on 29 tables, private `attachments` bucket.
+- All 22 migrations applied cleanly, re-checked against the live project on
+  2026-12-02: 30 tables, 91 policies, 23 functions, 9 enums, RLS enabled on
+  29 tables, private `attachments` bucket.
 - Bootstrap created the workspace, the Super Admin membership and the synthetic
   demo content.
 - **Row-level security re-verified against the real database**, not only PGlite:
@@ -248,61 +258,131 @@ the fix was testable, pinned by a test.
 
 ## 9. Known defects and rough edges
 
-Honest list of what I would fix next, in priority order.
+Honest list of what I would fix next, in priority order. Items marked **fixed
+since 2026-11-27** were on this list and are no longer true; they are kept for
+one revision so a reader of the old document is not misled.
 
-1. **No Telugu webfont is bundled.** Telugu renders from whatever face the
-   device provides, so the typography is not deterministic across devices. The
-   CSP, the precache glob and the font stack are already set up for a bundled
-   font; only the file is missing.
-2. **The import commit path has no automated test.** The reader, writer and
-   validation are well covered; the resolve-or-create commit is not. It is also
-   **not wrapped in a transaction**, so a mid-commit failure can leave a subject
-   and class created without their period.
-3. **Attachment upload has never been exercised end to end.** The signed-URL flow
-   depends on Supabase Storage responses that have not been observed, and there
-   is no upload UI yet.
-4. **No end-to-end browser test.** Every UI claim rests on code review and unit
-   tests of the logic beneath the components.
-5. **Class Mode loads "the first quiz" rather than a linked one.** `quizzes` has
-   a `lesson_id` column and `CreateQuizSchema` accepts it, but `ListQuerySchema`
-   has no `lessonId` filter, so the association is heuristic.
-6. **Several tables have no UI.** `extra_periods`, `quotes`, terms, calendar days
-   and period exceptions are reachable only through the API or direct SQL.
-   Nothing closes a carry-forward (`resolved_at` is never set).
+1. **Public signup is still enabled on the live Supabase project, and so is
+   autoconfirm.** Checked 2026-12-02: `GET /auth/v1/settings` returns
+   `disable_signup: false` and `mailer_autoconfirm: true`. Migration
+   [0011](../supabase/migrations/0011_claim_requires_confirmed_email.sql)
+   documents the chain this opens — read the public anon key from
+   `/api/config`, sign up as an invited teacher's address, get confirmed with
+   no proof of the inbox, claim the invitation, and hold a membership carrying
+   lessons, quiz answer keys and class results.
+
+   **Not currently exploitable:** there is exactly one membership
+   (`super_admin`, active) and no pending invitation, so there is nothing to
+   claim. It becomes exploitable the moment the first teacher is invited.
+   The fix is the operator's, in the Supabase dashboard, and no code depends on
+   signup being on: `src/lib/auth.ts` passes `shouldCreateUser: false`, and
+   invitations are created through the service-role `/auth/v1/invite` endpoint.
+   **This is the single thing to do before inviting anybody.**
+
+2. **`mfa_required` is an error code that nothing ever throws.** It is defined
+   in `shared/errors.ts` with a user-facing message, and no `aal2` or factor
+   check exists anywhere in `worker/`. Privileged-action MFA is documented as
+   an enrollment step; there is no server-side enforcement. The code path looks
+   implemented and is not.
+
+3. **The timetable import commit is not transactional and has no automated
+   test.** `worker/routes/imports.ts` writes row by row with up to three
+   subrequests per row, so a mid-commit failure can leave a subject and a class
+   created without their period, and the response cannot say where it stopped.
+   The syllabus importer no longer shares this: it batches 500 rows per
+   statement, returns `requested` alongside `createdTopics` so a shortfall is
+   visible, and
+   [0021](../supabase/migrations/0021_topic_identity.sql) makes re-importing
+   safe. The timetable importer should be given the same treatment.
+
+4. **Attachment upload has never been exercised end to end.** The signed-URL
+   flow depends on Supabase Storage responses that have not been observed, and
+   there is no upload UI yet.
+
+5. **No end-to-end browser test.** Every UI claim rests on code review, unit
+   tests of the logic beneath the components, and — since 2026-11-30 — checks
+   that the built bundle contains each button's handler next to its label. That
+   last check exists because "I added the button" was twice untrue.
+
+6. **Several tables still have no UI.** `extra_periods`, `quotes` and terms are
+   reachable only through the API or direct SQL. Every client write hard-codes
+   `termId: null`, so `lessons.term_id`, `quizzes.term_id`,
+   `quiz_results.term_id` and `syllabus_topics.term_id` are unreachable and a
+   principal cannot ask "how did Class 6 do in Term 1".
+
 7. **A suspended teacher keeps readable offline downloads until next sign-in.**
    Deliberate — the alternative is a lesson vanishing mid-class — but it is a
    genuine gap between "access revoked" and "content unreachable", and it is
    documented in [OPERATIONS.md](OPERATIONS.md) and shown in the app.
+
 8. **No alerting.** Logs are structured and redacted, but nothing watches them.
    See check 43 in [SECURITY_AUDIT.md](SECURITY_AUDIT.md).
+
 9. **Several security-critical modules have no automated test.** Nothing
    exercises `worker/auth.ts` (JWT verification and the algorithm allowlist),
    `worker/http.ts`, `worker/log.ts`, `worker/supabase.ts`,
-   `worker/push/vapid.ts`, any route handler, or anything in `src/`. The tests
-   cover the domain model, the SQL layer and the spreadsheet code. The access
-   model is well tested _at the database_, which is where it is enforced, but
-   the token-verification path in front of it is reviewed rather than tested.
-   This is the largest gap in the test suite and the first thing I would close.
+   `worker/push/vapid.ts`, or any route handler. The access model is well
+   tested _at the database_, which is where it is enforced, but the
+   token-verification path in front of it is reviewed rather than tested. This
+   is the largest gap in the test suite.
+
+10. **19 of ~92 endpoints have no client caller**, found by an audit on
+    2026-11-30. The ones that matter: no quiz screen at all, so a quiz cannot
+    be opened, edited or deleted after it is saved, and After-class tells the
+    teacher to "approve a quiz" with no control that can; no lesson list, so a
+    lesson not attached to a period cannot be found again; the whole attachment
+    API; and `GET /api/class-logs`, so a teacher can never re-read what they
+    wrote about a class.
+
+11. **The school timetable has no UI.** Migration 0019, `resolveOwner` and the
+    `teacherId` parameter on four endpoints all exist, and `grep teacherId src/`
+    returns nothing. The office cannot enter anybody's timetable; every teacher
+    still imports their own.
+
+### Fixed since 2026-11-27
+
+- **A draft lesson could be projected.** `GET /api/lessons/:id/presentation`
+  filtered on id and workspace only, while `Today` offered "Open Class Mode"
+  beside a badge reading "Draft" — against PRD §3, "nothing reaches a class
+  until the teacher approves it". The endpoint now refuses anything not
+  approved, which covers all three doors into a classroom: the projector, the
+  pupil worksheet print, and the offline download. No answer key was ever
+  exposed by this: `toPresentation` projects from an allowlist and
+  `assertNoTeacherContent` throws afterwards, whatever the status.
+- **No Telugu webfont was bundled.** `public/fonts/noto-sans-telugu-subset.woff2`
+  is in the tree and precached.
+- **Class Mode loaded "the first quiz" rather than the linked one.**
+  `ListQuerySchema` now has a `lessonId` filter.
+- **Nothing closed a carry-forward.** `PATCH /api/carry-forward/:id` writes
+  `resolved_at` and `Review` calls it.
+- **No class or subject management after onboarding.** `src/screens/Curriculum.tsx`.
+- **No syllabus import.** `worker/routes/syllabus-import.ts`.
+- **Cancelled periods could not be un-cancelled.**
 
 ---
 
 ## 10. What the owner needs to do next
 
-In order:
+Steps 1 to 4 of the original list are **done**: the Supabase project exists in
+`ap-south-1` with all 22 migrations applied, the workspace and Super Admin
+membership are bootstrapped, the Worker is deployed at
+`teachers.lessonwell.workers.dev`, and Groq is connected and generating. What
+remains, in order:
 
-1. Create a Supabase project and run the migrations
-   ([DEPLOYMENT.md](DEPLOYMENT.md)).
-2. Run the bootstrap command to create the workspace and Super Admin
-   ([SUPER_ADMIN_BOOTSTRAP.md](SUPER_ADMIN_BOOTSTRAP.md)), then enable MFA.
-3. Set the Worker secrets and deploy.
-4. Add a Gemini API key, read the real rate limits, and set the workspace quota
-   to match ([AI_PROVIDER.md](AI_PROVIDER.md)).
-5. Invite one teacher and confirm whether invitation email actually sends; if
+1. **Turn off public signup and autoconfirm in the Supabase dashboard**
+   (Authentication → Sign In / Providers). See §9 item 1. Do this **before**
+   step 3, not after: inviting a teacher while signup is open is what makes the
+   hole reachable.
+2. **Change the Super Admin password.** It is currently a weak one that was
+   typed into a chat transcript. Settings → Password. Then enable MFA on the
+   account — noting §9 item 2, that the application does not yet enforce MFA on
+   privileged actions, so this protects sign-in only.
+3. Invite one teacher and confirm whether invitation email actually sends; if
    not, use the documented owner-assisted path
    ([TEACHER_ONBOARDING.md](TEACHER_ONBOARDING.md)).
-6. Take a backup and **restore it into a second, throwaway Supabase project**
+4. Take a backup and **restore it into a second, throwaway Supabase project**
    before relying on it ([BACKUP_RESTORE.md](BACKUP_RESTORE.md)).
-7. Install the PWA on an Android phone, save a lesson offline, and test it in
+5. Install the PWA on an Android phone, save a lesson offline, and test it in
    airplane mode.
-8. Only after a classroom pilot: package the APK
+6. Only after a classroom pilot: package the APK
    ([APK_PACKAGING.md](APK_PACKAGING.md)).

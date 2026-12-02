@@ -130,13 +130,36 @@ export function registerLessonRoutes(router: Router<AuthedContext>): void {
     const id = requireUuid(params, 'id');
     const db = userClient(ctx.principal, ctx.env);
     const [row] = await db.select<LessonRow>('lessons', {
-      select: 'id,title,body',
+      select: 'id,title,body,status',
       filters: [
         ['id', 'eq', id],
         ['workspace_id', 'eq', ctx.principal.membership.workspaceId],
       ],
       limit: 1,
     });
+
+    /*
+     * Approval is enforced HERE, once, because this endpoint is the only door
+     * into everything that reaches a class: Class Mode (the projector), the
+     * pupil worksheet print, and the offline download that Class Mode reads in
+     * airplane mode. Gating the three callers instead would be three places to
+     * forget, and the worksheet is the one most easily overlooked -- handing a
+     * sheet to thirty pupils is as much "reaching a class" as projecting it.
+     *
+     * PRD §3: "nothing reaches a class until the teacher approves it." Until
+     * now the filter above was id + workspace only, while `Today` offered
+     * "Open Class Mode" beside a badge that read "Draft".
+     *
+     * The check is on the OWNED row only. The shared fallback below cannot be
+     * unapproved: `POST /api/resources/publish` refuses anything whose status
+     * is not `approved`, so a lesson can only be in the library approved. It
+     * also carries no `status` to test -- `app_shared_lesson` does not return
+     * one.
+     *
+     * An archived lesson is refused too, which is deliberate: it was taught,
+     * and it is no longer the current material.
+     */
+    if (row && row.status !== 'approved') throw new ApiError('lesson_not_approved');
     /*
      * Fall back to the shared, sanitised copy.
      *

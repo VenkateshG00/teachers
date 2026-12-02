@@ -17,7 +17,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
-import { api } from '../lib/api.js';
+import { api, ApiClientError } from '../lib/api.js';
 import { Maths } from '../components/Maths.js';
 import { useAppState, useMe } from '../lib/app-state.js';
 import { useNavigate } from '../lib/router.js';
@@ -79,13 +79,24 @@ export function ClassModeScreen({ lessonId }: { lessonId: string }): ReactNode {
       setLesson(response.presentation);
       setLanguage(response.presentation.language);
       setFromCache(false);
-    } catch {
-      // A flaky connection in a classroom is normal; fall back silently.
+    } catch (caught) {
+      /*
+       * A flaky connection in a classroom is normal, so the offline copy is
+       * still tried first -- including for an unapproved lesson, because a
+       * lesson downloaded while approved and since returned to draft should
+       * not vanish from a device mid-lesson.
+       *
+       * But "not approved" is not a connection problem, and the generic
+       * message sent the teacher looking for a network fault. If there is no
+       * cached copy, say the real reason, which names the fix.
+       */
       const cached = await getOfflinePresentation(me.user.id, lessonId);
       if (cached) {
         setLesson(cached);
         setLanguage(cached.language);
         setFromCache(true);
+      } else if (caught instanceof ApiClientError && caught.code === 'lesson_not_approved') {
+        setError(caught.message);
       } else {
         setError('Could not open this lesson, and no offline copy is saved on this device.');
       }

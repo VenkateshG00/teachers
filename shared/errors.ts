@@ -24,6 +24,12 @@ export const ERROR_CODES = {
   // 404 / 409
   not_found: 404,
   conflict: 409,
+  /*
+   * A state refusal, not a permission one: the lesson IS yours, it simply is
+   * not ready to go in front of a class. A distinct code so the client can
+   * offer "approve it" rather than a dead end, which `forbidden` could not.
+   */
+  lesson_not_approved: 409,
   already_exists: 409,
   // 429
   rate_limited: 429,
@@ -60,6 +66,8 @@ export const ERROR_MESSAGES: Record<ErrorCode, string> = {
   mfa_required: 'Confirm your identity to make this change.',
   not_found: 'That item could not be found.',
   conflict: 'That change conflicts with the current version. Reload and try again.',
+  lesson_not_approved:
+    'Approve this lesson before using it with a class. Open it, check it over, and press Approve.',
   already_exists: 'That already exists.',
   rate_limited: 'Too many requests. Please wait a moment and try again.',
   ai_quota_exhausted:
