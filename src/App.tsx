@@ -29,6 +29,10 @@ import { WorksheetPrintScreen } from './screens/WorksheetPrint.js';
 import { LessonPrintScreen } from './screens/LessonPrint.js';
 import { SyllabusScreen } from './screens/Syllabus.js';
 import { CurriculumScreen } from './screens/Curriculum.js';
+import { LessonsScreen } from './screens/Lessons.js';
+import { QuizzesScreen } from './screens/Quizzes.js';
+import { QuizEditorScreen } from './screens/QuizEditor.js';
+import { AdminTimetableScreen } from './screens/AdminTimetable.js';
 import { MoreScreen } from './screens/More.js';
 import { Chatbot } from './components/Chatbot.js';
 
@@ -245,6 +249,20 @@ function Sidebar(): ReactNode {
         <span aria-hidden="true">✓</span> After class
       </Link>
       <Link
+        to="/lessons"
+        className="sidebar-item"
+        aria-current={isActive('/lessons', route.path) ? 'page' : undefined}
+      >
+        <span aria-hidden="true">▧</span> My lessons
+      </Link>
+      <Link
+        to="/quizzes"
+        className="sidebar-item"
+        aria-current={isActive('/quizzes', route.path) ? 'page' : undefined}
+      >
+        <span aria-hidden="true">◈</span> Quizzes
+      </Link>
+      <Link
         to="/curriculum"
         className="sidebar-item"
         aria-current={isActive('/curriculum', route.path) ? 'page' : undefined}
@@ -272,9 +290,18 @@ function Sidebar(): ReactNode {
           <Link
             to="/admin"
             className="sidebar-item"
-            aria-current={isActive('/admin', route.path) ? 'page' : undefined}
+            /* An exact match, not `isActive`: that one is a prefix test, so
+               /admin/timetable would light up Administration as well. */
+            aria-current={route.path === '/admin' ? 'page' : undefined}
           >
             <span aria-hidden="true">⚙</span> Administration
+          </Link>
+          <Link
+            to="/admin/timetable"
+            className="sidebar-item"
+            aria-current={isActive('/admin/timetable', route.path) ? 'page' : undefined}
+          >
+            <span aria-hidden="true">▦</span> School timetable
           </Link>
         </>
       ) : null}
@@ -323,10 +350,15 @@ function Routes(): ReactNode {
   if (route.path === '/settings') return <SettingsScreen />;
   if (route.path === '/syllabus') return <SyllabusScreen />;
   if (route.path === '/curriculum') return <CurriculumScreen />;
+  if (route.path === '/lessons') return <LessonsScreen />;
+  if (route.path === '/quizzes') return <QuizzesScreen />;
   if (route.path === '/more') return <MoreScreen />;
 
   const lesson = matchPath('/lessons/:id', route.path);
   if (lesson) return <LessonEditorScreen lessonId={lesson.id!} />;
+
+  const quiz = matchPath('/quizzes/:id', route.path);
+  if (quiz) return <QuizEditorScreen quizId={quiz.id!} />;
 
   if (route.path.startsWith('/admin')) {
     // Server-side authorization is what actually protects the admin API; this
@@ -334,6 +366,7 @@ function Routes(): ReactNode {
     if (!canAdminister(me?.membership.role)) {
       return <Callout tone="warning">You do not have access to the administration area.</Callout>;
     }
+    if (route.path === '/admin/timetable') return <AdminTimetableScreen />;
     return <AdminScreen />;
   }
 

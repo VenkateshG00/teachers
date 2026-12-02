@@ -40,6 +40,19 @@ const WORK: readonly Destination[] = [
     description: 'The topics for each class, and how far through them you are.',
   },
   {
+    to: '/lessons',
+    icon: '▧',
+    label: 'My lessons',
+    description:
+      'Every lesson you have written, including ones not attached to a period. Search, copy to another class, or delete.',
+  },
+  {
+    to: '/quizzes',
+    icon: '◈',
+    label: 'Quizzes',
+    description: 'Check the questions and answers, approve a quiz, and tidy up old ones.',
+  },
+  {
     to: '/curriculum',
     icon: '◫',
     label: 'Classes & subjects',
@@ -105,6 +118,18 @@ export function MoreScreen(): ReactNode {
                 <span className="more-label">Administration</span>
                 <span className="more-description">
                   Teachers, school settings, AI limits and the audit log.
+                </span>
+              </span>
+            </Link>
+            <Link to="/admin/timetable" className="more-row">
+              <span className="more-icon" aria-hidden="true">
+                ▦
+              </span>
+              <span>
+                <span className="more-label">School timetable</span>
+                <span className="more-description">
+                  Enter a teacher&rsquo;s week for her, instead of asking her to import a
+                  spreadsheet.
                 </span>
               </span>
             </Link>

@@ -16,6 +16,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { api, ApiClientError, newIdempotencyKey } from '../lib/api.js';
+import { Attachments } from '../components/Attachments.js';
 import { useAppState, useMe } from '../lib/app-state.js';
 import { useNavigate } from '../lib/router.js';
 import {
@@ -489,6 +490,28 @@ export function LessonEditorScreen({ lessonId }: { lessonId: string }): ReactNod
             ))}
           </ul>
         </Callout>
+      ) : null}
+
+      {/*
+        Files the lesson was built from: a worksheet PDF, a photo of the board.
+        The attachment API has existed since the first build with no caller at
+        all, so a teacher had no way to keep the material a lesson came from.
+
+        It is a controlled component over `body.sources`, so an attachment is
+        only REMEMBERED by the lesson once the lesson is saved -- markDirty()
+        below is what makes the save button light up. `shared/present.ts` never
+        emits `sources`, so none of this widens the Class Mode payload.
+      */}
+      {!isShared ? (
+        <Attachments
+          lessonId={lessonId}
+          sources={body.sources}
+          onChange={(sources) => {
+            setBody((current) => ({ ...current, sources }));
+            markDirty();
+          }}
+          disabled={status === 'archived'}
+        />
       ) : null}
 
       <Card>
