@@ -16,8 +16,14 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { resolveProvider, worthFailingOverFor } from '../../worker/ai/service.js';
+import {
+  groqKeyChain,
+  resolveProvider,
+  worthFailingOverFor,
+  worthRotatingKeyFor,
+} from '../../worker/ai/service.js';
 import type { Config, Env } from '../../worker/env.js';
+import type { AiOutcome } from '../../worker/ai/provider.js';
 
 function env(overrides: Partial<Env> = {}): Env {
   return {
@@ -163,5 +169,113 @@ describe('worthFailingOverFor', () => {
     expect(worthFailingOverFor({ status: 'error', reason: 'fetch_TypeError', latencyMs: 10 })).toBe(
       false,
     );
+  });
+});
+
+/*
+ * Rotating to another KEY is a narrower question than failing over to another
+ * PROVIDER, and conflating the two is the mistake these tests exist to stop.
+ *
+ * Every key in `groqKeyChain` is Groq. Groq meters per ORGANISATION, so the
+ * platform's two keys share one rate limit and a 429 on the first is a 429 on
+ * the second. A 5xx is Groq being down, which both keys share too. The only
+ * failure a different key can actually fix is the key being refused.
+ *
+ * The 429 case carries a second, product reason: a TEACHER's own key hitting
+ * its limit must not silently fall through to the school's key, or "bring your
+ * own capacity" becomes "spend mine, then spend the school's".
+ */
+describe('worthRotatingKeyFor', () => {
+  it('rotates on a refused key, from any key — the one thing another key fixes', () => {
+    for (const from of ['teacher', 'primary'] as const) {
+      for (const reason of ['http_401', 'http_403']) {
+        expect(
+          worthRotatingKeyFor({ status: 'error', reason, latencyMs: 10 }, from),
+          `${from}/${reason}`,
+        ).toBe(true);
+      }
+    }
+  });
+
+  it('rotates a spent PLATFORM limit, because the fallback is a separate Groq account', () => {
+    // Groq meters per organisation, so the school's second account has its own
+    // limit and rotating genuinely buys capacity.
+    expect(worthRotatingKeyFor({ status: 'quota', latencyMs: 10 }, 'primary')).toBe(true);
+  });
+
+  it('does NOT rotate a spent TEACHER limit onto the school', () => {
+    /*
+     * The one that matters. A teacher's own allowance running out must not
+     * fall through to the school's key, or "bring your own capacity" becomes
+     * "spend mine, then spend the school's" — the opposite of why they added
+     * a key. They are told their own key is spent.
+     */
+    expect(worthRotatingKeyFor({ status: 'quota', latencyMs: 10 }, 'teacher')).toBe(false);
+  });
+
+  it('does not rotate on the provider being down, which is not key-specific', () => {
+    for (const from of ['teacher', 'primary'] as const) {
+      for (const reason of ['http_500', 'http_502', 'http_503']) {
+        expect(
+          worthRotatingKeyFor({ status: 'error', reason, latencyMs: 10 }, from),
+          `${from}/${reason}`,
+        ).toBe(false);
+      }
+    }
+  });
+
+  it('does not rotate on a timeout or unusable output', () => {
+    expect(worthRotatingKeyFor({ status: 'timeout', latencyMs: 10 }, 'primary')).toBe(false);
+    expect(
+      worthRotatingKeyFor({ status: 'invalid_output', reason: 'schema', latencyMs: 10 }, 'primary'),
+    ).toBe(false);
+  });
+
+  it('never rotates for something the provider rule would also refuse', () => {
+    /*
+     * Pins the relationship rather than two lists: a key rotation is always a
+     * subset of what would justify changing provider. If someone widens the
+     * key rule past that, this fails and they have to say why.
+     */
+    const outcomes: AiOutcome[] = [
+      { status: 'quota', latencyMs: 1 },
+      { status: 'timeout', latencyMs: 1 },
+      { status: 'invalid_output', reason: 'x', latencyMs: 1 },
+      ...['http_400', 'http_401', 'http_403', 'http_500', 'http_502', 'http_503'].map(
+        (reason) => ({ status: 'error' as const, reason, latencyMs: 1 }),
+      ),
+    ];
+    for (const from of ['teacher', 'primary'] as const) {
+      for (const outcome of outcomes) {
+        if (worthRotatingKeyFor(outcome, from)) {
+          expect(worthFailingOverFor(outcome), JSON.stringify(outcome)).toBe(true);
+        }
+      }
+    }
+  });
+});
+
+describe('groqKeyChain', () => {
+  const env = (over: Partial<Env>): Env => ({ ...over }) as Env;
+
+  it('puts the teacher first, then the platform, then its fallback', () => {
+    const chain = groqKeyChain(
+      env({ GROQ_API_KEY: 'gsk_primary', GROQ_API_KEY_FALLBACK: 'gsk_fallback' }),
+      'gsk_teacher',
+    );
+    expect(chain.map((c) => c.ref)).toEqual(['teacher', 'primary', 'fallback']);
+  });
+
+  it('is unchanged for a deployment with no fallback and no teacher key', () => {
+    // The whole feature must be invisible to a school that has not used it.
+    const chain = groqKeyChain(env({ GROQ_API_KEY: 'gsk_primary' }));
+    expect(chain.map((c) => c.ref)).toEqual(['primary']);
+  });
+
+  it('ignores a blank or whitespace teacher key rather than putting it first', () => {
+    for (const blank of ['', '   ']) {
+      const chain = groqKeyChain(env({ GROQ_API_KEY: 'gsk_primary' }), blank);
+      expect(chain.map((c) => c.ref), JSON.stringify(blank)).toEqual(['primary']);
+    }
   });
 });

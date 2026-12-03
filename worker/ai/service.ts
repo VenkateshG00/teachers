@@ -20,6 +20,11 @@
  * A failure between 2 and 3 leaves a `pending` row, which expires after 24 hours and
  * is swept by `app_prune_ephemeral`. That is deliberately fail-closed: the cost of a
  * rare lost slot is one unusable retry, versus double-spending a 20-a-day free quota.
+ *
+ * Step 2 may make at most TWO provider calls and still writes exactly ONE usage
+ * row, because the retry is part of the same reservation. The retry is either to
+ * the next key of the same provider (`groqKeyChain`) or to a different provider
+ * (`choice.fallbackProvider`), never both -- see the comments at each.
  */
 
 import { ApiError } from '../../shared/errors.js';
@@ -48,6 +53,58 @@ export interface WorkspaceAiChoice {
 }
 
 /**
+ * Which Groq key a call used. A NAME, never a value: this is what reaches the
+ * log, and `worker/log.ts` has no field that could carry a key even by mistake.
+ */
+export type AiKeyRef = 'teacher' | 'primary' | 'fallback';
+
+export interface AiKeyChoice {
+  readonly ref: AiKeyRef;
+  readonly key: string;
+}
+
+/**
+ * The Groq keys to try, in order. THE ORDER IS THE FEATURE:
+ *
+ *   1. `teacher`  — the teacher's own key, already decrypted by the caller and
+ *                   passed in as a parameter. This module never reads it from
+ *                   the database, and it is deliberately NOT part of
+ *                   `WorkspaceAiChoice`: that is workspace configuration a
+ *                   Super Admin sets, this is one person's own credential.
+ *   2. `primary`  — `GROQ_API_KEY`, the platform key, as before this change.
+ *   3. `fallback` — `GROQ_API_KEY_FALLBACK`, a second platform key. OPTIONAL:
+ *                   when it is unset the chain simply has one entry fewer, and
+ *                   nothing about the request changes. A deployment without it
+ *                   behaves exactly as it does today.
+ *
+ * DECISION — a failed teacher key DOES fall back to the platform's keys.
+ *
+ * The argument against is real: a teacher's key failing and the school's key
+ * answering means the school quietly spends its free-tier allowance on work the
+ * teacher offered to pay for. What settles it is that the spend is already
+ * bounded somewhere else. One request holds exactly one reservation from
+ * `app_ai_reserve` and writes exactly one `ai_usage` row whichever key answers,
+ * so a teacher with a dead key cannot consume more of the school's allowance
+ * than the same teacher with no key at all — their per-teacher daily limit is
+ * unchanged. Against that, failing closed would make setting a personal key
+ * strictly WORSE than not setting one: a key that expires overnight would turn
+ * every generation into `ai_unavailable` until the teacher noticed, with their
+ * quota spent on each failure. An opt-in boost should not become a new way for
+ * the assistant to break.
+ *
+ * This is a policy call, not a technical constraint. To reverse it, return only
+ * the teacher's entry when one is given; everything else here still works.
+ */
+export function groqKeyChain(env: Env, teacherKey?: string): AiKeyChoice[] {
+  const chain: AiKeyChoice[] = [];
+  const teacher = teacherKey?.trim();
+  if (teacher) chain.push({ ref: 'teacher', key: teacher });
+  if (env.GROQ_API_KEY) chain.push({ ref: 'primary', key: env.GROQ_API_KEY });
+  if (env.GROQ_API_KEY_FALLBACK) chain.push({ ref: 'fallback', key: env.GROQ_API_KEY_FALLBACK });
+  return chain;
+}
+
+/**
  * Whether a failed outcome is worth trying the other provider for.
  *
  * TRUE for a spent limit, a refused key, and the provider's own faults: a
@@ -62,6 +119,42 @@ export interface WorkspaceAiChoice {
  * asking a different model to produce the same JSON is a quality retry, not
  * failover, and the teacher should decide whether to spend that.
  */
+/**
+ * Is this failure worth trying the NEXT KEY in the chain?
+ *
+ * Narrower than `worthFailingOverFor`, which answers a different question --
+ * whether to try another PROVIDER. Every key here is Groq, so the answer turns
+ * on what a different key can actually fix, and that depends on WHICH key just
+ * failed.
+ *
+ *   - **A refused key (401/403)** is the one failure a different key always
+ *     fixes: revoked, rotated, mistyped, or pasted from the wrong account.
+ *     Rotate from any key.
+ *
+ *   - **A spent limit (429)** depends on whose limit it was. Groq meters per
+ *     ORGANISATION, so:
+ *       · from the PLATFORM's key, the fallback is a separate Groq account
+ *         with its own limit, so rotating genuinely buys capacity. Rotate.
+ *       · from a TEACHER's key, it is their own allowance that ran out.
+ *         Falling through to the school's key would quietly turn "bring your
+ *         own capacity" into "spend mine, then spend the school's" -- the
+ *         opposite of why they added it. They are told instead. Do not rotate.
+ *
+ *   - **Everything else** -- `timeout`, `invalid_output`, a 4xx that is not an
+ *     auth refusal, and Groq's own 5xx -- is not key-specific. A second key
+ *     fails the same way, and a timeout may still be running on the first.
+ *
+ * @param from which key produced the failure
+ */
+export function worthRotatingKeyFor(outcome: AiOutcome, from: AiKeyRef): boolean {
+  if (outcome.status === 'error') {
+    return outcome.reason === 'http_401' || outcome.reason === 'http_403';
+  }
+  // The teacher's own allowance is theirs to run out of.
+  if (outcome.status === 'quota') return from !== 'teacher';
+  return false;
+}
+
 export function worthFailingOverFor(outcome: AiOutcome): boolean {
   if (outcome.status === 'quota') return true;
   if (outcome.status !== 'error') return false;
@@ -92,6 +185,14 @@ export function resolveProvider(
   env: Env,
   config: Config,
   choice: WorkspaceAiChoice = {},
+  /**
+   * The Groq key to use instead of `GROQ_API_KEY`, chosen by `groqKeyChain`.
+   * A VALUE passed down one call, not a capability: the provider it reaches is
+   * still a function from a bounded request to validated JSON (see
+   * worker/ai/provider.ts). Ignored by every non-Groq provider, because a Groq
+   * key is meaningless to them.
+   */
+  groqKey?: string,
 ): AiProvider {
   if (!config.capabilities.ai) {
     throw new ApiError('feature_not_configured', { detail: 'no ai provider configured' });
@@ -110,11 +211,16 @@ export function resolveProvider(
         throw new ApiError('feature_not_configured', { detail: 'gemini selected but no key' });
       }
       return createGeminiProvider(env.GEMINI_API_KEY, model);
-    case 'groq':
-      if (!env.GROQ_API_KEY) {
+    case 'groq': {
+      // A teacher's own key counts as configuration for this one request, so a
+      // deployment whose platform key is missing can still serve the teacher
+      // who brought one.
+      const key = groqKey?.trim() || env.GROQ_API_KEY;
+      if (!key) {
         throw new ApiError('feature_not_configured', { detail: 'groq selected but no key' });
       }
-      return createGroqProvider(env.GROQ_API_KEY, model, effort ?? undefined);
+      return createGroqProvider(key, model, effort ?? undefined);
+    }
     default:
       // A provider named in settings but not implemented is a configuration
       // error, not a silent fallback to a different (possibly paid) provider.
@@ -189,6 +295,15 @@ export interface RunOptions {
   readonly aiRequest: AiRequest;
   /** Re-validates the provider's JSON. Throwing here means the output is unusable. */
   readonly validate: (data: unknown) => unknown;
+  /**
+   * The teacher's own Groq key, ALREADY DECRYPTED by the caller. Optional.
+   *
+   * It arrives as a parameter on purpose: this module does not read it from the
+   * database, does not store it, and never logs it -- not even truncated. Only
+   * the NAME of the key that answered is logged (`teacher` / `primary` /
+   * `fallback`). See `groqKeyChain`.
+   */
+  readonly apiKeyOverride?: string;
 }
 
 export async function runAiRequest(options: RunOptions): Promise<AiRunResult> {
@@ -291,8 +406,68 @@ export async function runAiRequest(options: RunOptions): Promise<AiRunResult> {
     log.warn({ code: 'ai.provider_settings_unreadable' });
   }
 
-  let provider = resolveProvider(env, config, choice);
+  /*
+   * Teacher key, then platform primary, then platform fallback. The chain is
+   * Groq-only; `resolveProvider` ignores `groqKey` for any other provider, and
+   * `usingKeyChain` below is what stops us reporting a key name that had no
+   * part in the call.
+   */
+  const keyChain = groqKeyChain(env, options.apiKeyOverride);
+  const firstKey = keyChain[0];
+  let provider = resolveProvider(env, config, choice, firstKey?.key);
+  const usingKeyChain = provider.name === 'groq' && firstKey !== undefined;
+  let keyRef: AiKeyRef | undefined = usingKeyChain ? firstKey?.ref : undefined;
   let outcome = await provider.generate(options.aiRequest);
+
+  /*
+   * One retry attempt, to the NEXT KEY of the same provider.
+   *
+   * The retry budget for a request is one attempt in total, for the reasons
+   * given under the provider failover below -- a teacher is waiting, and a chain
+   * of attempts can burn several limits on one bad afternoon. The key chain gets
+   * first claim on that one attempt: it is the same provider, the same model and
+   * the same request, so it is the cheapest retry available and the only one
+   * that cannot change the shape of the answer.
+   *
+   * No second reservation and no second usage row. This is still the one logical
+   * request reserved above -- `app_ai_complete` is called exactly once, below,
+   * with whichever key's outcome stands -- so a key rotation never charges the
+   * teacher's daily quota twice. Same rule as the provider failover, same shape.
+   *
+   * `worthRotatingKeyFor` decides, and it depends on WHICH key failed: a
+   * refused key always rotates, a spent limit rotates only when it was the
+   * platform's (whose fallback is a separate Groq account with its own limit)
+   * and never when it was the teacher's. See that function.
+   */
+  const nextKey = usingKeyChain ? keyChain[1] : undefined;
+  let retried = false;
+  if (nextKey && keyRef && worthRotatingKeyFor(outcome, keyRef)) {
+    retried = true;
+    // Key NAMES only. `note` is developer-written text and these refs come from
+    // our own union, never from a request; a key value is never logged at all.
+    log.warn({
+      code: 'ai.key_failover',
+      aiProvider: provider.name,
+      aiStatus: outcome.status,
+      note: `ai key ${keyRef ?? 'unknown'} -> ${nextKey.ref}`,
+    });
+    try {
+      const retryProvider = resolveProvider(env, config, choice, nextKey.key);
+      const second = await retryProvider.generate(options.aiRequest);
+      // Keep the better outcome, as with the provider failover: if the second
+      // key also fails the teacher sees the FIRST failure, which is the one that
+      // describes the key they or their school configured.
+      if (second.status === 'ok') {
+        provider = retryProvider;
+        keyRef = nextKey.ref;
+        outcome = second;
+      }
+    } catch {
+      // A misconfigured second key must not turn a clean "limit reached" into an
+      // internal error. The original outcome stands.
+      log.warn({ code: 'ai.key_failover_unavailable' });
+    }
+  }
 
   /*
    * One failover attempt, to a DIFFERENT provider.
@@ -309,6 +484,8 @@ export async function runAiRequest(options: RunOptions): Promise<AiRunResult> {
    */
   const fallbackName = choice.fallbackProvider?.trim();
   if (
+    // The one retry attempt is already spent on another key of this provider.
+    !retried &&
     fallbackName &&
     fallbackName !== provider.name &&
     worthFailingOverFor(outcome) &&
@@ -377,6 +554,8 @@ export async function runAiRequest(options: RunOptions): Promise<AiRunResult> {
     aiMode: mode,
     aiStatus: outcome.status,
     aiLatencyMs: outcome.latencyMs,
+    // Which key answered, by name. Never the key itself.
+    ...(keyRef ? { note: `ai key ${keyRef}` } : {}),
   });
 
   if (outcome.status === 'timeout') {

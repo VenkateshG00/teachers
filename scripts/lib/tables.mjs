@@ -13,6 +13,20 @@ export const TABLES = [
   'workspaces',
   'profiles',
   'memberships',
+  /*
+   * Durable, and backed up, with one caveat worth knowing before a restore.
+   *
+   * The rows hold a teacher's own provider key sealed under AI_KEY_SECRET,
+   * which lives in the Worker and is NOT in any backup. Restoring into the
+   * same deployment restores working keys. Restoring into a DIFFERENT one --
+   * a throwaway project for a restore drill, say -- restores ciphertext that
+   * cannot be opened, and each teacher simply pastes their key again. That is
+   * the correct outcome: a backup file should not be a way to lift forty
+   * teachers' credentials out of one deployment and into another.
+   *
+   * After `memberships` because the row references the member who owns it.
+   */
+  'teacher_ai_keys',
   'subjects',
   'classes',
   'terms',

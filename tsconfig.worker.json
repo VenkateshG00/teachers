@@ -33,6 +33,7 @@
     "tests/unit/resolve-owner.test.ts",
     "tests/unit/log.test.ts",
     "tests/unit/routes-scoping.test.ts",
-    "tests/support/route-harness.ts"
+    "tests/support/route-harness.ts",
+    "tests/unit/crypto.test.ts"
   ]
 }

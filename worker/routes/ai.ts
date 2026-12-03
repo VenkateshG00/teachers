@@ -30,6 +30,7 @@ import { QuizBodySchema } from '../../shared/quiz.js';
 import type { QuizBody } from '../../shared/quiz.js';
 import { findArithmeticErrors } from '../ai/arithmetic.js';
 import { filterValidDiagrams } from '../../shared/diagram.js';
+import { canSealSecrets, decryptSecret, requireAiKeySecret } from '../crypto.js';
 import { json, readJson, Router } from '../http.js';
 import { userClient } from '../supabase.js';
 import { enforceRateLimit } from '../ratelimit.js';
@@ -161,6 +162,52 @@ interface LessonDraftResponse {
   usedTeacherSource: boolean;
 }
 
+/**
+ * The teacher's own Groq key, decrypted, if they have set one.
+ *
+ * Returns `undefined` for the ordinary case — no key — and the request then
+ * uses the platform's, exactly as before this feature existed.
+ *
+ * NEVER THROWS. A key that cannot be decrypted (the Worker secret was rotated,
+ * the row was tampered with, the ciphertext is truncated) falls back to the
+ * platform key rather than failing the request. A teacher mid-lesson should
+ * not lose the assistant because of a credential they cannot see and did not
+ * break; the Settings screen is where a bad key gets reported, not here.
+ *
+ * Costs one subrequest per AI request. The chat path uses about eight of the
+ * free plan's fifty, so this is affordable; it is not cached because a key
+ * change must take effect on the next question, not whenever a cache expires.
+ *
+ * `owner_id` is filtered explicitly as well as by RLS. The policies on
+ * `teacher_ai_keys` are owner-only with no administrator or super-admin
+ * override — unlike the four tables 0028 widened — but this codebase has been
+ * bitten seven times by a widened read under an unwidened query, and a
+ * credential is the last place to rely on a policy staying narrow.
+ */
+async function loadTeacherAiKey(ctx: AuthedContext): Promise<string | undefined> {
+  if (!canSealSecrets(ctx.env)) return undefined;
+
+  try {
+    const db = userClient(ctx.principal, ctx.env);
+    const [row] = await db.select<{ ciphertext: string; iv: string }>('teacher_ai_keys', {
+      select: 'ciphertext,iv',
+      filters: [
+        ['workspace_id', 'eq', ctx.principal.membership.workspaceId],
+        ['owner_id', 'eq', ctx.principal.user.userId],
+      ],
+      limit: 1,
+    });
+    if (!row) return undefined;
+    return await decryptSecret(row.ciphertext, row.iv, requireAiKeySecret(ctx.env));
+  } catch (error) {
+    // Logged without the row, the ciphertext or the reason text — any of which
+    // could carry fragments of the credential.
+    ctx.log.warn({ code: 'ai.teacher_key_unreadable' });
+    void error;
+    return undefined;
+  }
+}
+
 export function registerAiRoutes(router: Router<AuthedContext>): void {
   /** Current quota, so the UI can show it before the teacher starts typing. */
   router.get('/api/ai/quota', async (ctx) => {
@@ -224,6 +271,7 @@ export function registerAiRoutes(router: Router<AuthedContext>): void {
       case 'explain':
       case 'worksheet': {
         const result = await runAiRequest({
+      apiKeyOverride: await loadTeacherAiKey(ctx),
           principal: ctx.principal,
           env: ctx.env,
           config: ctx.config,
@@ -246,6 +294,7 @@ export function registerAiRoutes(router: Router<AuthedContext>): void {
 
       case 'quiz': {
         const result = await runAiRequest({
+      apiKeyOverride: await loadTeacherAiKey(ctx),
           principal: ctx.principal,
           env: ctx.env,
           config: ctx.config,
@@ -295,6 +344,7 @@ export function registerAiRoutes(router: Router<AuthedContext>): void {
           });
         }
         const result = await runAiRequest({
+      apiKeyOverride: await loadTeacherAiKey(ctx),
           principal: ctx.principal,
           env: ctx.env,
           config: ctx.config,
@@ -369,6 +419,7 @@ export function registerAiRoutes(router: Router<AuthedContext>): void {
     }
 
     const result = await runAiRequest({
+      apiKeyOverride: await loadTeacherAiKey(ctx),
       principal: ctx.principal,
       env: ctx.env,
       config: ctx.config,
@@ -482,6 +533,7 @@ export function registerAiRoutes(router: Router<AuthedContext>): void {
     };
 
     const result = await runAiRequest({
+      apiKeyOverride: await loadTeacherAiKey(ctx),
       principal: ctx.principal,
       env: ctx.env,
       config: ctx.config,
@@ -534,6 +586,7 @@ export function registerAiRoutes(router: Router<AuthedContext>): void {
     await enforceRateLimit(ctx.env, ctx.log, 'ai', ctx.principal.user.userId);
 
     const result = await runAiRequest({
+      apiKeyOverride: await loadTeacherAiKey(ctx),
       principal: ctx.principal,
       env: ctx.env,
       config: ctx.config,

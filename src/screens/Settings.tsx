@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
-import { api } from '../lib/api.js';
+import { api, ApiClientError } from '../lib/api.js';
 import {
   setPassword,
   listMfaFactors,
@@ -12,7 +12,7 @@ import {
 } from '../lib/auth.js';
 import type { MfaEnrollment } from '../lib/auth.js';
 import { useAppState, useMe } from '../lib/app-state.js';
-import { Button, Callout, Card, SelectField, TextField } from '../components/ui.js';
+import { Button, Callout, Card, Loading, SelectField, TextField } from '../components/ui.js';
 import { ROLE_LABELS, LANGUAGES, LANGUAGE_LABELS } from '../../shared/constants.js';
 import type { Language } from '../../shared/constants.js';
 import { getPublicConfig } from '../lib/auth.js';
@@ -73,6 +73,112 @@ export function SettingsScreen(): ReactNode {
   useEffect(() => {
     void refreshFactors();
   }, [refreshFactors]);
+
+  /* -------------------------------------------------------- the teacher's own AI key */
+  const [aiKey, setAiKey] = useState<AiKeyStatus | null>(null);
+  const [aiKeyLoad, setAiKeyLoad] = useState<'loading' | 'ready' | 'unconfigured' | 'offline' | 'failed'>(
+    'loading',
+  );
+  const [aiKeyInput, setAiKeyInput] = useState('');
+  const [aiKeyEditing, setAiKeyEditing] = useState(false);
+  const [aiKeyBusy, setAiKeyBusy] = useState(false);
+  const [aiKeyNotice, setAiKeyNotice] = useState<string | null>(null);
+  const [aiKeyError, setAiKeyError] = useState<string | null>(null);
+  /* The server's own message for the key field, kept apart from the card-level
+     error so a rejected key is shown ON the input the teacher must correct. */
+  const [aiKeyFieldError, setAiKeyFieldError] = useState<string | undefined>(undefined);
+
+  const loadAiKey = useCallback(async (): Promise<void> => {
+    setAiKeyLoad('loading');
+    try {
+      setAiKey(await api.get<AiKeyStatus>('/api/me/ai-key'));
+      setAiKeyLoad('ready');
+    } catch (caught) {
+      /*
+       * Three outcomes that are not the same thing, and were treated as one in
+       * an earlier card: the school has not switched the feature on, the phone
+       * is on a dead staffroom connection, or the call genuinely failed. Only
+       * the last one is worth a "try again"; offering the form in the first
+       * case would be a control that cannot work.
+       */
+      if (caught instanceof ApiClientError && caught.code === 'feature_not_configured') {
+        setAiKeyLoad('unconfigured');
+      } else if (caught instanceof ApiClientError && caught.code === 'offline') {
+        setAiKeyLoad('offline');
+      } else {
+        setAiKeyLoad('failed');
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadAiKey();
+  }, [loadAiKey]);
+
+  /**
+   * Saves the teacher's own Groq key.
+   *
+   * The input is cleared the instant the save succeeds, for the same reason the
+   * Password card above clears itself: a credential left sitting in a form on a
+   * shared staffroom machine is exactly what this must not cause. Nothing here
+   * ever puts the key back on screen — the response carries only the last four
+   * characters, and that is all this card has to show.
+   */
+  const saveAiKey = async (): Promise<void> => {
+    setAiKeyBusy(true);
+    setAiKeyError(null);
+    setAiKeyNotice(null);
+    setAiKeyFieldError(undefined);
+    try {
+      const saved = await api.post<AiKeyStatus>('/api/me/ai-key', {
+        provider: 'groq',
+        apiKey: aiKeyInput.trim(),
+      });
+      setAiKeyInput('');
+      setAiKeyEditing(false);
+      setAiKey({ configured: true, hint: saved.hint, provider: saved.provider, updatedAt: saved.updatedAt });
+      setAiKeyLoad('ready');
+      setAiKeyNotice('Saved. Your AI requests now go through your own Groq account.');
+    } catch (caught) {
+      if (caught instanceof ApiClientError && caught.code === 'validation_failed') {
+        // The server tried the key against Groq and Groq refused it. Its field
+        // message says why; swallowing it would leave the teacher re-pasting
+        // the same bad key.
+        const [field] = Object.values(caught.fields).filter(Boolean);
+        setAiKeyFieldError(field ?? 'Groq would not accept that key. Check you copied all of it.');
+      } else if (caught instanceof ApiClientError && caught.code === 'offline') {
+        setAiKeyError('You are offline. Your key has not been sent anywhere — try again when you reconnect.');
+      } else if (caught instanceof ApiClientError && caught.code === 'feature_not_configured') {
+        setAiKeyLoad('unconfigured');
+      } else {
+        setAiKeyError(caught instanceof Error ? caught.message : 'Could not save that key.');
+      }
+    } finally {
+      setAiKeyBusy(false);
+    }
+  };
+
+  const removeAiKey = async (): Promise<void> => {
+    setAiKeyBusy(true);
+    setAiKeyError(null);
+    setAiKeyNotice(null);
+    setAiKeyFieldError(undefined);
+    try {
+      await api.delete('/api/me/ai-key');
+      setAiKey({ configured: false, hint: null, provider: null, updatedAt: null });
+      setAiKeyInput('');
+      setAiKeyEditing(false);
+      setAiKeyNotice('Removed. Your AI requests use the school’s shared allowance again.');
+    } catch (caught) {
+      if (caught instanceof ApiClientError && caught.code === 'offline') {
+        setAiKeyError('You are offline. The key is still saved — try again when you reconnect.');
+      } else {
+        setAiKeyError(caught instanceof Error ? caught.message : 'Could not remove that key.');
+      }
+    } finally {
+      setAiKeyBusy(false);
+    }
+  };
 
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -394,6 +500,133 @@ export function SettingsScreen(): ReactNode {
         )}
       </Card>
 
+      {/*
+        A teacher's own AI key.
+
+        Optional on purpose: the school's shared Groq allowance is the default
+        and must keep working for everyone who ignores this card. A teacher who
+        is heavy on the assistant can put their own free Groq account behind
+        their own requests instead.
+
+        Every control here maps to one of the three endpoints — PUT to save or
+        replace, DELETE to remove, GET to show what is set. There is
+        deliberately no "test" button: PUT already tries the key against Groq
+        before storing it, so a separate test would be a second control doing
+        the same work, and a fourth endpoint that does not exist.
+      */}
+      <Card title="Your own AI key">
+        {aiKeyLoad === 'loading' ? (
+          <Loading label="Checking" />
+        ) : aiKeyLoad === 'unconfigured' ? (
+          <Callout tone="info">
+            Your own AI key is not switched on for this school yet. The assistant still works on the
+            school&rsquo;s shared allowance.
+          </Callout>
+        ) : aiKeyLoad === 'offline' ? (
+          <Callout tone="info">
+            You are offline, so this cannot be checked right now. Nothing is lost &mdash; open
+            Settings again when you reconnect.
+          </Callout>
+        ) : aiKeyLoad === 'failed' ? (
+          <>
+            <Callout tone="warning">Could not check whether you have a key set.</Callout>
+            <Button loading={aiKeyBusy} onClick={() => void loadAiKey()}>
+              Try again
+            </Button>
+          </>
+        ) : (
+          <>
+            <p className="text-sm text-muted">
+              Optional. Leaving this empty is completely normal &mdash; the assistant works for
+              everyone on the school&rsquo;s shared allowance.
+            </p>
+            <p className="text-sm text-muted">
+              If you add your own key, your AI requests go through your own Groq account instead of
+              the school&rsquo;s. Create a free one at console.groq.com, under API Keys.
+            </p>
+
+            {aiKeyNotice ? <Callout tone="success">{aiKeyNotice}</Callout> : null}
+            {aiKeyError ? <Callout tone="danger">{aiKeyError}</Callout> : null}
+
+            {aiKey?.configured && !aiKeyEditing ? (
+              <>
+                {/* The last four characters are all the server will ever
+                    return, and all a teacher needs to recognise which key
+                    this is. */}
+                <p>
+                  Set on {formatKeyDate(aiKey.updatedAt)} &middot; ending {aiKey.hint ?? '····'}
+                </p>
+                <p className="text-sm text-muted">
+                  Remove it and your AI requests go straight back to the school&rsquo;s shared
+                  allowance.
+                </p>
+                <div className="row-wrap">
+                  <Button
+                    disabled={aiKeyBusy}
+                    onClick={() => {
+                      setAiKeyEditing(true);
+                      setAiKeyError(null);
+                      setAiKeyNotice(null);
+                      setAiKeyFieldError(undefined);
+                    }}
+                  >
+                    Replace
+                  </Button>
+                  <Button variant="danger" loading={aiKeyBusy} onClick={() => void removeAiKey()}>
+                    Remove
+                  </Button>
+                </div>
+              </>
+            ) : (
+              <>
+                <TextField
+                  label={aiKey?.configured ? 'Your new Groq API key' : 'Your Groq API key'}
+                  type="password"
+                  value={aiKeyInput}
+                  onChange={(value) => {
+                    setAiKeyInput(value);
+                    setAiKeyFieldError(undefined);
+                  }}
+                  // Never offer to remember or refill a credential of this kind,
+                  // and never let it be read over a shoulder in a staffroom.
+                  autoComplete="off"
+                  error={aiKeyFieldError}
+                  hint="Saving checks the key against Groq first, so one that does not work is refused rather than quietly stored."
+                />
+                <p className="text-sm text-muted">
+                  Once saved, the key cannot be read back &mdash; not by you, not by the office, not
+                  by the head of the school. Only the last four characters are ever shown again.
+                  {aiKey?.configured ? ' Saving this replaces the key you have now.' : ''}
+                </p>
+                <div className="row-wrap">
+                  <Button
+                    variant="primary"
+                    loading={aiKeyBusy}
+                    disabled={aiKeyInput.trim() === ''}
+                    onClick={() => void saveAiKey()}
+                  >
+                    {aiKey?.configured ? 'Save the new key' : 'Save my key'}
+                  </Button>
+                  {aiKey?.configured ? (
+                    <Button
+                      variant="ghost"
+                      disabled={aiKeyBusy}
+                      onClick={() => {
+                        setAiKeyEditing(false);
+                        setAiKeyInput('');
+                        setAiKeyFieldError(undefined);
+                      }}
+                    >
+                      Cancel
+                    </Button>
+                  ) : null}
+                </div>
+              </>
+            )}
+          </>
+        )}
+      </Card>
+
       <Card title="Morning reminder">
         {pushState === 'unsupported' ? (
           <Callout tone="info">
@@ -445,6 +678,29 @@ export function SettingsScreen(): ReactNode {
       </Card>
     </div>
   );
+}
+
+/**
+ * What `GET /api/me/ai-key` returns.
+ *
+ * `hint` is the last four characters of the key and nothing more. The key
+ * itself is never returned by any endpoint, so there is nothing else here that
+ * could be rendered by mistake.
+ */
+interface AiKeyStatus {
+  readonly configured: boolean;
+  readonly hint: string | null;
+  readonly provider: 'groq' | null;
+  readonly updatedAt: string | null;
+}
+
+
+/** A date a teacher reads, not an ISO timestamp. */
+function formatKeyDate(iso: string | null): string {
+  if (!iso) return 'an earlier day';
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return 'an earlier day';
+  return date.toLocaleDateString(undefined, { day: 'numeric', month: 'long' });
 }
 
 /**

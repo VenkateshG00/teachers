@@ -16,6 +16,12 @@
  * context. That is the structural answer to security checks 39 and 40 — a prompt
  * injection in a teacher's pasted textbook extract can at worst produce bad lesson
  * text, because there is nothing the model can call.
+ *
+ * An adapter is given its API key as a plain constructor argument, and a request
+ * may be served by a different key of the same provider (a teacher's own key, or
+ * the platform's second key). That changes nothing here: a key is a VALUE handed
+ * to a function, not a capability the provider can use to reach anything else. An
+ * adapter still cannot choose its key, look one up, or learn whose it is.
  */
 
 export interface AiRequest {

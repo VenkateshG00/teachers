@@ -73,6 +73,13 @@ interface GroqResponse {
 export type ReasoningEffort = 'low' | 'medium' | 'high';
 
 export function createGroqProvider(
+  /**
+   * The key for THIS adapter. The caller picks it -- a teacher's own key, the
+   * platform's primary, or the platform's fallback (see `groqKeyChain` in
+   * service.ts) -- and the adapter neither knows nor records which it got. It is
+   * sent as an Authorization header below and goes nowhere else: it is never
+   * logged, never put in an outcome, and never echoed in an error reason.
+   */
   apiKey: string,
   model: string,
   reasoningEffort?: ReasoningEffort,

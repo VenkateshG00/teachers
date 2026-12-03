@@ -45,6 +45,36 @@ export interface Env {
    * whether this project still costs nothing to run. See worker/ai/groq.ts.
    */
   readonly GROQ_API_KEY?: string;
+  /**
+   * A SECOND Groq key for the platform, tried when the first fails in a way
+   * worth retrying.
+   *
+   * What it buys, stated honestly because it is easy to assume otherwise:
+   * Groq meters per ORGANISATION, so a second key cut from the same Groq
+   * account shares one rate limit and adds no capacity at all. It buys
+   * RESILIENCE -- a key that has been revoked, rotated or is erroring stops
+   * taking the school's AI down with it. Capacity only increases if a teacher
+   * brings a key from their own Groq account, which is what
+   * `teacher_ai_keys` is for.
+   *
+   * Optional. Absent simply means the chain has one platform key.
+   */
+  readonly GROQ_API_KEY_FALLBACK?: string;
+  /**
+   * Encrypts a teacher's own provider key before it is stored.
+   *
+   * The plaintext never reaches Postgres: `worker/crypto.ts` seals it with
+   * AES-GCM under this secret and only the ciphertext and IV are written. So a
+   * leaked database -- or a leaked backup, which is the likelier one -- yields
+   * nothing usable without a secret that lives only in the Worker. That is
+   * CLAUDE.md rule 5 applied to a credential the teacher owns rather than one
+   * the school does.
+   *
+   * Rotating it makes every stored teacher key undecryptable; they would each
+   * have to paste theirs again. There is no key-rotation path today, which is
+   * a deliberate omission for two users, not an oversight.
+   */
+  readonly AI_KEY_SECRET?: string;
   readonly VAPID_PUBLIC_KEY?: string;
   readonly VAPID_PRIVATE_KEY?: string;
   readonly VAPID_SUBJECT?: string;

@@ -584,6 +584,41 @@ export const InviteTeacherSchema = z
  * raises its own ceiling should carry every un-overridden teacher along
  * without anyone editing rows one at a time.
  */
+/**
+ * A teacher's OWN provider key.
+ *
+ * Optional for every teacher: with no key their requests use the school's,
+ * exactly as before. With one, their requests use their own Groq account and
+ * stop drawing on the school's daily allowance.
+ *
+ * `provider` is an enum of one today. It is an enum rather than a constant so
+ * that adding a second provider later does not change the request shape, and
+ * because `.strict()` plus `z.enum` is how every other provider choice in this
+ * file refuses a value the server cannot honour.
+ *
+ * The key is WRITE-ONLY from here on: no route returns it, no response carries
+ * it, and the only thing ever shown back is the last four characters. See
+ * worker/crypto.ts for why the plaintext never reaches Postgres.
+ */
+export const SetAiKeySchema = z
+  .object({
+    provider: z.enum(['groq']),
+    /*
+     * Groq keys begin `gsk_`. Checked here so an obviously wrong paste -- a
+     * Supabase key, an OpenAI key, a whole curl command -- is refused before
+     * the Worker spends a request verifying it upstream. The real test is the
+     * live call the route makes; this only rejects what cannot possibly work.
+     */
+    apiKey: z
+      .string()
+      .trim()
+      .min(20)
+      .max(200)
+      .regex(/^gsk_[A-Za-z0-9]+$/, 'a Groq key starts with gsk_'),
+  })
+  .strict();
+export type SetAiKeyInput = z.infer<typeof SetAiKeySchema>;
+
 export const SetTeacherAiLimitSchema = z
   .object({ dailyLimit: z.number().int().min(0).max(500).nullable() })
   .strict();
