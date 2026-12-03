@@ -236,7 +236,8 @@ export async function loadTeachingDays(
  * Falls back to the Worker var only if the row cannot be read, which should not
  * happen for an active member but must not take the screen down if it does.
  */
-async function workspaceTimezone(ctx: AuthedContext): Promise<string> {
+/** Exported so the AI context pack dates a teacher's week the same way Today does. */
+export async function workspaceTimezone(ctx: AuthedContext): Promise<string> {
   try {
     const db = userClient(ctx.principal, ctx.env);
     const [row] = await db.select<{ timezone: string }>('workspaces', {

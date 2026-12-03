@@ -30,6 +30,7 @@ import { QuizBodySchema } from '../../shared/quiz.js';
 import type { QuizBody } from '../../shared/quiz.js';
 import { findArithmeticErrors } from '../ai/arithmetic.js';
 import { filterValidDiagrams } from '../../shared/diagram.js';
+import { buildContextPack } from '../ai/context-pack.js';
 import { canSealSecrets, decryptSecret, requireAiKeySecret } from '../crypto.js';
 import { json, readJson, Router } from '../http.js';
 import { userClient } from '../supabase.js';
@@ -403,6 +404,14 @@ export function registerAiRoutes(router: Router<AuthedContext>): void {
     await enforceRateLimit(ctx.env, ctx.log, 'ai', ctx.principal.user.userId);
 
     const input = await readJson(ctx.request, AiChatSchema);
+
+    /*
+     * Built before the fingerprint, because the fingerprint includes its
+     * digest. Never throws -- see buildContextPack: a failed pack gives a
+     * less informed answer, which is exactly the behaviour every version
+     * before this one had, rather than a failed question.
+     */
+    const pack = await buildContextPack(ctx);
     const db = userClient(ctx.principal, ctx.env);
 
     let subjectName = 'their subject';
@@ -432,11 +441,27 @@ export function registerAiRoutes(router: Router<AuthedContext>): void {
         style: input.style,
         subjectId: input.subjectId,
         grade: input.grade,
+        /*
+         * COARSE, on purpose. The digest is counts and the date, never the
+         * pack's content: hashing the content would make a retry thirty
+         * seconds after the teacher edits a class log look like a new
+         * question and spend a second unit of their daily allowance on the
+         * same answer. Coarse enough to replay, specific enough that
+         * yesterday's answer is not served today.
+         */
+        context: pack.digest,
       },
       aiRequest: {
         system: chatSystemPrompt(input.style),
         user: [
           `A teacher of ${subjectName}${input.grade ? `, class ${input.grade}` : ''} asks:`,
+          /*
+           * The teacher's own week, where there is one. Fenced like the
+           * question because topic titles and class notes are text THEY
+           * typed: the system prompt is told this block is data to use, never
+           * instruction to follow.
+           */
+          pack.text,
           /*
            * `fence()`, not hand-written markers. It randomises the marker per
            * request, so a question containing the literal marker cannot close
