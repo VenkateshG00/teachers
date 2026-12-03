@@ -343,3 +343,44 @@ describe('the owner-scoped reads go to the table they claim to', () => {
     }
   });
 });
+
+/*
+ * `GET /api/review` — the seventh instance of this codebase's recurring defect,
+ * found by audit and fixed in the same commit as this test.
+ *
+ * Its four reads were filtered by workspace alone, relying on RLS to return
+ * only the caller's rows. Migration 0028 made that false: it gave the Super
+ * Admin a SELECT policy on syllabus_topics, class_logs and quiz_results, so
+ * the owner's own weekly Review began aggregating forty teachers' coverage,
+ * averages and recurring mistakes and showing them as their own. Silently —
+ * the numbers still look like numbers.
+ *
+ * 0028 shipped with a header enumerating six prior instances of exactly this
+ * shape. It then added the seventh, because `/api/review` was not in the list
+ * of routes anybody thought to check. This test is here so there is no eighth
+ * in this handler: it asserts on EVERY outgoing query rather than on named
+ * tables, so a read added to the handler later is covered the day it is
+ * written.
+ */
+describe('GET /api/review is one teacher week, for every role', () => {
+  for (const role of ROLES) {
+    it(`owner-scopes every query it makes, as ${role}`, async () => {
+      const result = await callRoute({
+        path: '/api/review?from=2026-12-01&to=2026-12-07',
+        role,
+      });
+      expect(result.status).toBe(200);
+
+      const reads = result.calls.filter((c) => c.method === 'GET' && c.table !== '');
+      expect(reads.length, 'the handler should still be making its reads').toBeGreaterThan(0);
+
+      for (const read of reads) {
+        expect(
+          filterValues(read, 'owner_id'),
+          `${read.table} is not scoped to the caller — it would return the whole school`,
+        ).toEqual([`eq.${IDS.caller}`]);
+        expect(filterValues(read, 'workspace_id')).toEqual([`eq.${IDS.workspace}`]);
+      }
+    });
+  }
+});

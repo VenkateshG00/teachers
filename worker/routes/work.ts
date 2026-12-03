@@ -158,11 +158,27 @@ export function registerWorkRoutes(router: Router<AuthedContext>): void {
     const range = parseQuery(ctx.url, DateRangeQuerySchema);
     const db = userClient(ctx.principal, ctx.env);
     const ws: [string, string, string] = ['workspace_id', 'eq', ctx.principal.membership.workspaceId];
+    /*
+     * Review is THIS teacher's week, always.
+     *
+     * Every select below was filtered by workspace alone, relying on RLS to
+     * return only the caller's rows. 0028 made that false: it gave the Super
+     * Admin a SELECT policy on syllabus_topics, class_logs and quiz_results,
+     * so the owner's own Review began aggregating forty teachers' coverage,
+     * averages and recurring mistakes and presenting them as their own --
+     * silently, because the numbers still look like numbers.
+     *
+     * That is the seventh instance of the defect 0028's own header enumerates
+     * six of, and it arrived in the commit that wrote the header. A
+     * school-wide view is a different screen and already exists: the term
+     * report, which asks for it explicitly with ?scope=all.
+     */
+    const mine: [string, string, string] = ['owner_id', 'eq', ctx.principal.user.userId];
 
     const [topics, logs, results, carried] = await Promise.all([
       db.select<{ id: string; subject_id: string; class_id: string | null; title: string; status: string }>(
         'syllabus_topics',
-        { select: 'id,subject_id,class_id,title,status', filters: [ws], limit: 500 },
+        { select: 'id,subject_id,class_id,title,status', filters: [ws, mine], limit: 500 },
       ),
       db.select<{
         id: string;
@@ -174,7 +190,7 @@ export function registerWorkRoutes(router: Router<AuthedContext>): void {
         next_step: string;
       }>('class_logs', {
         select: 'id,class_id,subject_id,topic_id,taught_on,common_mistakes,next_step',
-        filters: [ws, ['taught_on', 'gte', range.from], ['taught_on', 'lte', range.to]],
+        filters: [ws, mine, ['taught_on', 'gte', range.from], ['taught_on', 'lte', range.to]],
         limit: 300,
       }),
       db.select<{
@@ -186,14 +202,14 @@ export function registerWorkRoutes(router: Router<AuthedContext>): void {
         average_percent: number | null;
       }>('quiz_results', {
         select: 'id,quiz_id,class_id,taken_on,present_count,average_percent',
-        filters: [ws, ['taken_on', 'gte', range.from], ['taken_on', 'lte', range.to]],
+        filters: [ws, mine, ['taken_on', 'gte', range.from], ['taken_on', 'lte', range.to]],
         limit: 300,
       }),
       db.select<{ id: string; topic_id: string; reason: string; to_period_date: string }>(
         'carry_forwards',
         {
           select: 'id,topic_id,reason,to_period_date',
-          filters: [ws, ['resolved_at', 'is', null]],
+          filters: [ws, mine, ['resolved_at', 'is', null]],
           limit: 200,
         },
       ),
