@@ -34,6 +34,7 @@
     "tests/unit/log.test.ts",
     "tests/unit/routes-scoping.test.ts",
     "tests/support/route-harness.ts",
-    "tests/unit/crypto.test.ts"
+    "tests/unit/crypto.test.ts",
+    "tests/unit/context-pack.test.ts"
   ]
 }

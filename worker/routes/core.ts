@@ -11,7 +11,13 @@ import { json, noContent, readJson, Router } from '../http.js';
 import { userClient, preMembershipClient } from '../supabase.js';
 import { authenticate } from '../auth.js';
 import { enforceRateLimit } from '../ratelimit.js';
-import { encryptSecret, requireAiKeySecret, secretHint } from '../crypto.js';
+import {
+  aiKeyAad,
+  canSealSecrets,
+  encryptSecret,
+  requireAiKeySecret,
+  secretHint,
+} from '../crypto.js';
 import type { AuthedContext, PublicContext } from '../context.js';
 import type { Logger } from '../log.js';
 import { configProblems } from '../env.js';
@@ -322,7 +328,6 @@ export function registerMeRoutes(router: Router<AuthedContext>): void {
    * The key is write-only from the moment it arrives: no route returns it, no
    * log line holds it, and `/api/config` has never known about it.
    *
-   * PUT rather than POST because it is idempotent — pasting a key twice leaves
    * one row, which is also what the primary key in migration 0029 enforces.
    */
   /*
@@ -359,7 +364,17 @@ export function registerMeRoutes(router: Router<AuthedContext>): void {
 
     await verifyGroqKey(input.apiKey, ctx.log);
 
-    const sealed = await encryptSecret(input.apiKey, keySecret);
+    /*
+     * Sealed AGAINST THIS ROW. See the aad note in worker/crypto.ts: without
+     * it, a teacher could paste a colleague's ciphertext and iv into their own
+     * row -- a write their own RLS policy permits -- and spend the colleague's
+     * key. Both ids come from the session.
+     */
+    const sealed = await encryptSecret(
+      input.apiKey,
+      keySecret,
+      aiKeyAad(ctx.principal.membership.workspaceId, ctx.principal.user.userId),
+    );
     const hint = secretHint(input.apiKey);
 
     const db = userClient(ctx.principal, ctx.env);
@@ -369,9 +384,20 @@ export function registerMeRoutes(router: Router<AuthedContext>): void {
      * handler below. It keeps the ownership columns out of the UPDATE path
      * entirely: a re-paste rewrites only the sealed value and the hint.
      */
+    /*
+     * Both ids, not just the owner. The primary key is
+     * (workspace_id, owner_id), so a teacher who belonged to two workspaces
+     * would have the probe find the OTHER workspace's row, take the UPDATE
+     * branch, match zero rows, and get a 200 saying the key was stored when
+     * nothing was written. One school makes that unreachable today; the filter
+     * costs nothing and does not depend on it staying that way.
+     */
     const existing = await db.select<{ owner_id: string }>('teacher_ai_keys', {
       select: 'owner_id',
-      filters: [['owner_id', 'eq', ctx.principal.user.userId]],
+      filters: [
+        ['workspace_id', 'eq', ctx.principal.membership.workspaceId],
+        ['owner_id', 'eq', ctx.principal.user.userId],
+      ],
       limit: 1,
     });
 
@@ -426,10 +452,25 @@ export function registerMeRoutes(router: Router<AuthedContext>): void {
    * and never the ciphertext. The select list is the enforcement.
    */
   router.get('/api/me/ai-key', async (ctx) => {
+    /*
+     * Checked HERE as well as on the write, and that ordering is the point.
+     *
+     * Without it, a deployment with no AI_KEY_SECRET answered
+     * `{configured: false}`, Settings rendered the paste form, and the refusal
+     * arrived only after the teacher had typed their real Groq key and pressed
+     * Save. Offering a control the server will refuse is this codebase's most
+     * repeated defect; doing it with somebody's credential in the box is the
+     * worst version of it.
+     */
+    if (!canSealSecrets(ctx.env)) throw new ApiError('feature_not_configured');
     const db = userClient(ctx.principal, ctx.env);
     const [row] = await db.select<TeacherAiKeyRow>('teacher_ai_keys', {
       select: 'provider,hint,updated_at',
-      filters: [['owner_id', 'eq', ctx.principal.user.userId]],
+      filters: [
+        // Both, so this row is the same one POST writes and DELETE removes.
+        ['workspace_id', 'eq', ctx.principal.membership.workspaceId],
+        ['owner_id', 'eq', ctx.principal.user.userId],
+      ],
       limit: 1,
     });
 

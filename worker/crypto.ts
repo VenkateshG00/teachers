@@ -28,6 +28,18 @@
  * into the exact 256 bits AES-GCM wants. Choosing PBKDF2 here would cost CPU
  * on every AI request for no increase in difficulty.
  *
+ * WHY THE ROW'S IDENTITY IS BOUND IN. AES-GCM takes "additional authenticated
+ * data": bytes that are not encrypted but that the authentication tag covers,
+ * so a ciphertext only opens when the SAME aad is supplied again. The row's
+ * `workspace_id:owner_id` is passed as that aad, which closes a hole RLS cannot
+ * see. `authenticated` holds UPDATE on `teacher_ai_keys` and the owner may
+ * rewrite their own row, so a teacher who obtained a colleague's ciphertext and
+ * iv -- from a backup, a log, or their own read of the table -- could paste
+ * those two values into their own row and have the Worker happily decrypt and
+ * SPEND the colleague's provider key. Nothing in the policies forbids it: the
+ * row is theirs and so is the write. Binding the identity makes the stolen
+ * bytes fail to open once they sit under a different owner.
+ *
  * ROTATION. There is none. Changing `AI_KEY_SECRET` makes every stored key
  * undecryptable and each teacher has to paste theirs again. For a school with
  * a handful of teachers that is a deliberate omission rather than an oversight;
@@ -80,6 +92,16 @@ export function canSealSecrets(env: Env): boolean {
   return typeof secret === 'string' && secret.length >= MIN_SECRET_CHARS;
 }
 
+/**
+ * The aad for a teacher's stored key: the row it belongs in.
+ *
+ * Both ids come from the verified session at every call site, never from a
+ * request body (CLAUDE.md rule 2), so this cannot be aimed at another row.
+ */
+export function aiKeyAad(workspaceId: string, ownerId: string): Uint8Array {
+  return new TextEncoder().encode(`teacher_ai_key:${workspaceId}:${ownerId}`);
+}
+
 function toBase64(bytes: Uint8Array): string {
   let binary = '';
   for (const byte of bytes) binary += String.fromCharCode(byte);
@@ -116,13 +138,17 @@ export interface SealedSecret {
  * that breaks the construction outright, so it is generated here and never
  * derived from anything about the row.
  */
-export async function encryptSecret(plaintext: string, secret: string): Promise<SealedSecret> {
+export async function encryptSecret(
+  plaintext: string,
+  secret: string,
+  aad: Uint8Array,
+): Promise<SealedSecret> {
   if (!plaintext) throw new ApiError('invalid_request', { detail: 'nothing to encrypt' });
 
   const iv = crypto.getRandomValues(new Uint8Array(IV_BYTES));
   const key = await importKey(secret);
   const sealed = await crypto.subtle.encrypt(
-    { name: 'AES-GCM', iv },
+    { name: 'AES-GCM', iv, additionalData: aad },
     key,
     new TextEncoder().encode(plaintext),
   );
@@ -143,6 +169,7 @@ export async function decryptSecret(
   ciphertext: string,
   iv: string,
   secret: string,
+  aad: Uint8Array,
 ): Promise<string> {
   let sealedBytes: Uint8Array;
   let ivBytes: Uint8Array;
@@ -160,10 +187,16 @@ export async function decryptSecret(
   const key = await importKey(secret);
   let opened: ArrayBuffer;
   try {
-    opened = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: ivBytes }, key, sealedBytes);
+    opened = await crypto.subtle.decrypt(
+      { name: 'AES-GCM', iv: ivBytes, additionalData: aad },
+      key,
+      sealedBytes,
+    );
   } catch {
-    // Most likely AI_KEY_SECRET changed since the row was written. The teacher
-    // has to paste their key again; see the rotation note in the file header.
+    // Either AI_KEY_SECRET changed since the row was written -- the likely one,
+    // and the teacher has to paste their key again -- or the ciphertext was
+    // sealed for a DIFFERENT row and has been moved into this one, which is the
+    // attack the aad exists to stop. Both arrive here identically on purpose.
     throw new ApiError('internal_error', { detail: 'stored key could not be decrypted' });
   }
 

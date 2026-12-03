@@ -1508,3 +1508,135 @@ describe('who may read a teacher work (0028)', () => {
     expect(after!.n).toBe(before!.n);
   });
 });
+
+describe('a teacher own provider key (0029)', () => {
+  /*
+   * The owner-only claim, tested rather than asserted.
+   *
+   * This table is unlike every other one 0028 touches: it holds a credential
+   * belonging to a PERSON, not school work, so the super admin's widened read
+   * deliberately does NOT extend to it. That omission is invisible in the
+   * migration — it is the absence of an `app_is_super_admin` clause — which is
+   * exactly the kind of thing a later edit restores "for consistency". These
+   * tests are what makes that edit fail.
+   *
+   * The ciphertext and iv here are placeholders, shaped to satisfy 0029's
+   * base64 and length checks; the sealing itself is tested in
+   * tests/unit/crypto.test.ts. What is under test is who can reach the row.
+   */
+  const seal = async (owner: string, hint: string): Promise<void> => {
+    await db.asService(
+      `insert into teacher_ai_keys (workspace_id, owner_id, provider, ciphertext, iv, hint)
+       values ($1, $2, 'groq', 'c2VhbGVkYnl0ZXNzZWFs', 'aXYxMjM0NTY3OA==', $3)
+       on conflict (workspace_id, owner_id) do update set hint = excluded.hint`,
+      [ws.id, owner, hint],
+    );
+  };
+
+  const keysVisibleTo = async (actor: string): Promise<string[]> => {
+    const rows = await db.asUser<{ hint: string }>(actor, 'select hint from teacher_ai_keys');
+    return rows.map((r) => r.hint).sort();
+  };
+
+  beforeAll(async () => {
+    await seal(USERS.teacherA, 'AAAA');
+    await seal(USERS.teacherB, 'BBBB');
+  });
+
+  it('a teacher sees their own key and only their own', async () => {
+    expect(await keysVisibleTo(USERS.teacherA)).toEqual(['AAAA']);
+    expect(await keysVisibleTo(USERS.teacherB)).toEqual(['BBBB']);
+  });
+
+  it('the SUPER ADMIN cannot read a teacher key', async () => {
+    // The one place the owner's widened read must not reach. A provider key is
+    // billed to the teacher's own account and is not school work.
+    expect(await keysVisibleTo(USERS.admin)).toEqual([]);
+  });
+
+  it('an office administrator cannot read a teacher key', async () => {
+    expect(await keysVisibleTo(USERS.officeAdmin)).toEqual([]);
+  });
+
+  it('an anonymous visitor is refused at the privilege layer', async () => {
+    // 0029 revokes everything from `anon`, so this fails before RLS is asked.
+    await expect(db.asAnon('select * from teacher_ai_keys')).rejects.toSatisfy(isPermissionDenied);
+  });
+
+  it('a teacher cannot read a colleague key by naming the owner directly', async () => {
+    const rows = await db.asUser(
+      USERS.teacherB,
+      'select * from teacher_ai_keys where owner_id = $1',
+      [USERS.teacherA],
+    );
+    expect(rows).toHaveLength(0);
+  });
+
+  it('a teacher cannot OVERWRITE a colleague row', async () => {
+    /*
+     * The write half, and the reason it matters is not obvious: an UPDATE that
+     * matches no row under RLS does not raise. If the policy were widened, this
+     * would silently replace another teacher's sealed key — so the row is read
+     * back with the service role rather than trusting the statement's silence.
+     */
+    await db.asUser(
+      USERS.teacherB,
+      `update teacher_ai_keys set ciphertext = 'cGxhbnRlZHBsYW50ZWQ='`,
+    );
+    const [row] = await db.asService<{ ciphertext: string }>(
+      'select ciphertext from teacher_ai_keys where owner_id = $1',
+      [USERS.teacherA],
+    );
+    expect(row!.ciphertext).toBe('c2VhbGVkYnl0ZXNzZWFs');
+  });
+
+  it('a teacher cannot DELETE a colleague key', async () => {
+    await db.asUser(USERS.teacherB, 'delete from teacher_ai_keys where owner_id = $1', [
+      USERS.teacherA,
+    ]);
+    const [row] = await db.asService<{ n: number }>(
+      'select count(*)::int as n from teacher_ai_keys where owner_id = $1',
+      [USERS.teacherA],
+    );
+    expect(row!.n).toBe(1);
+  });
+
+  it('a teacher cannot INSERT a row owned by somebody else', async () => {
+    /*
+     * The shape of the attack the aad in worker/crypto.ts also guards: write a
+     * row that LOOKS like it belongs to a colleague, or plant your own sealed
+     * bytes under their id. `with check (owner_id = auth.uid())` refuses it.
+     */
+    await expect(
+      db.asUser(
+        USERS.teacherB,
+        `insert into teacher_ai_keys (workspace_id, owner_id, provider, ciphertext, iv, hint)
+         values ($1, $2, 'groq', 'cGxhbnRlZHBsYW50ZWQ=', 'aXYxMjM0NTY3OA==', 'ZZZZ')`,
+        [ws.id, USERS.outsider],
+      ),
+    ).rejects.toSatisfy(isPermissionDenied);
+  });
+
+  it('a teacher cannot MOVE their own key onto another owner', async () => {
+    // Allowed by USING (the row is theirs) and refused by WITH CHECK (the new
+    // owner is not). Both halves have to be present for this to fail.
+    await expect(
+      db.asUser(USERS.teacherB, 'update teacher_ai_keys set owner_id = $1', [USERS.teacherA]),
+    ).rejects.toSatisfy(isPermissionDenied);
+  });
+
+  it('a SUSPENDED teacher cannot reach their own key', async () => {
+    /*
+     * `app_is_active_member` is in all four policies. The reason it is here and
+     * not only on school work: a suspended account whose session has not yet
+     * expired must not keep spending a provider key through the school's
+     * Worker.
+     */
+    await seal(USERS.suspended, 'SSSS');
+    expect(await keysVisibleTo(USERS.suspended)).toEqual([]);
+  });
+
+  it('an outsider sees nothing', async () => {
+    expect(await keysVisibleTo(USERS.outsider)).toEqual([]);
+  });
+});

@@ -41,6 +41,7 @@ const LIMITS = {
   topics: 8,
   logs: 3,
   logChars: 180,
+  titleChars: 120,
   totalChars: 2500,
 } as const;
 
@@ -59,6 +60,33 @@ export interface ContextPack {
 }
 
 const EMPTY: ContextPack = { text: '', digest: 'none' };
+
+/** One field, shortened, with the cut marked so the model knows it is partial. */
+function clip(value: string, max = LIMITS.titleChars): string {
+  const text = value.trim();
+  return text.length <= max ? text : `${text.slice(0, max - 1)}…`;
+}
+
+/**
+ * As many whole lines as fit, keeping a heading only when something follows it.
+ *
+ * A heading with its last item dropped ("Recent class notes:" and then nothing)
+ * reads to the model as "there are none", which is a different claim from "the
+ * block ran out of room".
+ */
+function withinBudget(lines: readonly string[], max = LIMITS.totalChars): string[] {
+  const kept: string[] = [];
+  let used = 0;
+  for (const line of lines) {
+    const cost = line.length + (kept.length > 0 ? 1 : 0);
+    if (used + cost > max) break;
+    kept.push(line);
+    used += cost;
+  }
+  // Trailing headings — a line that is not an item and has no item under it.
+  while (kept.length > 0 && !(kept[kept.length - 1] ?? '').startsWith('- ')) kept.pop();
+  return kept;
+}
 
 /**
  * Builds the pack. Never throws: the assistant answering with less context is
@@ -81,14 +109,37 @@ export async function buildContextPack(ctx: AuthedContext): Promise<ContextPack>
      */
     const [days, topics, logs, classes, subjects] = await Promise.all([
       loadTeachingDays(db, ws, timeZone, today, tomorrow, owner),
+      /*
+       * `in` rather than `neq 'taught'`, and the tiebreaker is not decoration.
+       *
+       * `neq 'taught'` swept up `needs_revision` as well, and these lines were
+       * then printed under "Topics not yet taught" -- so a topic the teacher
+       * HAD taught and flagged for revisiting was presented to the model as
+       * untaught. The model repeats what the block says; the two states are
+       * rendered separately below.
+       *
+       * `sequence.asc` alone is ambiguous here, because sequence restarts at 1
+       * in every subject: eight topics numbered 1 have no defined order, so
+       * Postgres may return a different eight each call. Which topics the
+       * assistant can see should not depend on the planner's mood, and an
+       * unstable block also changes the answer to the same question.
+       */
       db.select<{ title: string; status: string }>('syllabus_topics', {
         select: 'title,status',
         filters: [
           ['workspace_id', 'eq', ws],
           ['owner_id', 'eq', owner],
-          ['status', 'neq', 'taught'],
+          /*
+           * `raw`, not `in`. `encodeFilterValue` quotes any value holding a
+           * comma or a bracket, so `['status','in','(a,b)']` goes out as
+           * `status=in."(a,b)"` and matches NOTHING -- silently, which here
+           * would mean the topics section quietly vanishing from every answer.
+           * The same trap is documented at worker/routes/admin.ts:95. The
+           * value is a literal written here, not anything from a request.
+           */
+          ['status', 'raw', 'in.(not_started,in_progress,needs_revision)'],
         ],
-        order: 'sequence.asc',
+        order: 'sequence.asc,title.asc',
         limit: LIMITS.topics,
       }),
       db.select<{ taught_on: string; what_was_taught: string; common_mistakes: string }>(
@@ -121,12 +172,20 @@ export async function buildContextPack(ctx: AuthedContext): Promise<ContextPack>
           ['workspace_id', 'eq', ws],
           ['owner_id', 'eq', owner],
         ],
-        limit: 100,
+        order: 'grade.asc,section.asc',
+        limit: 200,
       }),
+      /*
+       * Ordered, because an unordered `limit` is a silent truncation. A school
+       * has a handful of subjects, so 200 cannot bite; the order is here so
+       * that if it ever did, the same subjects would be missing every time
+       * rather than a different set per request.
+       */
       db.select<{ id: string; name: string }>('subjects', {
         select: 'id,name',
         filters: [['workspace_id', 'eq', ws]],
-        limit: 100,
+        order: 'name.asc',
+        limit: 200,
       }),
     ]);
 
@@ -155,9 +214,20 @@ export async function buildContextPack(ctx: AuthedContext): Promise<ContextPack>
       for (const p of periods.slice(0, LIMITS.periods)) lines.push(`- ${p}`);
     }
 
-    if (topics.length > 0) {
+    /*
+     * Two headings, because "not yet taught" and "taught, but needs
+     * revisiting" are opposite facts about a lesson and the model answers from
+     * the heading.
+     */
+    const untaught = topics.filter((t) => t.status !== 'needs_revision');
+    const revisit = topics.filter((t) => t.status === 'needs_revision');
+    if (untaught.length > 0) {
       lines.push('Topics not yet taught:');
-      for (const t of topics) lines.push(`- ${t.title} (${t.status})`);
+      for (const t of untaught) lines.push(`- ${clip(t.title)} (${t.status})`);
+    }
+    if (revisit.length > 0) {
+      lines.push('Topics already taught that need revisiting:');
+      for (const t of revisit) lines.push(`- ${clip(t.title)}`);
     }
 
     if (logs.length > 0) {
@@ -173,19 +243,37 @@ export async function buildContextPack(ctx: AuthedContext): Promise<ContextPack>
 
     if (lines.length === 0) return EMPTY;
 
-    const body = lines.join('\n').slice(0, LIMITS.totalChars);
+    /*
+     * Dropped WHOLE LINES, not sliced characters.
+     *
+     * `join('\n').slice(0, n)` cut the last line in half: a period could end
+     * up as "11:30-12:10 Scien", and a title as half a title. A truncated fact
+     * is worse than an absent one, because the model has no way to tell that it
+     * was truncated and will answer from the fragment.
+     */
+    const body = withinBudget(lines).join('\n');
+    if (!body) return EMPTY;
     return {
       text: fence('teacher_context', body),
       // Counts and the day only. See the field's own comment.
       digest: `${today}:${periods.length}:${topics.length}:${logs.length}`,
     };
-  } catch {
+  } catch (error) {
     /*
-     * Deliberately silent to the teacher. A failed pack means a less informed
-     * answer, not a failed question, and the fallback is exactly the behaviour
-     * every version before this one had.
+     * Deliberately silent to the TEACHER, not to the operator. A failed pack
+     * means a less informed answer, not a failed question, and the fallback is
+     * exactly the behaviour every version before this one had -- which is also
+     * why a permanently broken pack would otherwise be invisible: the chat
+     * keeps working and simply stops knowing anything.
+     *
+     * `exception` rather than `warn`, which is what gives the line a cause at
+     * all: it records the error's CONSTRUCTOR NAME and nothing else -- no
+     * message, no stack. A Supabase error message quotes the failing query,
+     * and a query here quotes a teacher's own rows, so the message is exactly
+     * the part that must not be logged. "TypeError" versus a network failure
+     * is the distinction an operator actually needs.
      */
-    ctx.log.warn({ code: 'ai.context_pack_failed' });
+    ctx.log.exception({ code: 'ai.context_pack_failed' }, error);
     return EMPTY;
   }
 }

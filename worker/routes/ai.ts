@@ -31,7 +31,7 @@ import type { QuizBody } from '../../shared/quiz.js';
 import { findArithmeticErrors } from '../ai/arithmetic.js';
 import { filterValidDiagrams } from '../../shared/diagram.js';
 import { buildContextPack } from '../ai/context-pack.js';
-import { canSealSecrets, decryptSecret, requireAiKeySecret } from '../crypto.js';
+import { aiKeyAad, canSealSecrets, decryptSecret, requireAiKeySecret } from '../crypto.js';
 import { json, readJson, Router } from '../http.js';
 import { userClient } from '../supabase.js';
 import { enforceRateLimit } from '../ratelimit.js';
@@ -199,7 +199,18 @@ async function loadTeacherAiKey(ctx: AuthedContext): Promise<string | undefined>
       limit: 1,
     });
     if (!row) return undefined;
-    return await decryptSecret(row.ciphertext, row.iv, requireAiKeySecret(ctx.env));
+    /*
+     * The aad must be the row this ciphertext was sealed for. A ciphertext
+     * copied out of another teacher's row fails to open here rather than
+     * yielding their key -- which is the whole point of binding it, since RLS
+     * cannot tell a legitimate re-paste from a transplanted one.
+     */
+    return await decryptSecret(
+      row.ciphertext,
+      row.iv,
+      requireAiKeySecret(ctx.env),
+      aiKeyAad(ctx.principal.membership.workspaceId, ctx.principal.user.userId),
+    );
   } catch (error) {
     // Logged without the row, the ciphertext or the reason text — any of which
     // could carry fragments of the credential.
@@ -442,14 +453,35 @@ export function registerAiRoutes(router: Router<AuthedContext>): void {
         subjectId: input.subjectId,
         grade: input.grade,
         /*
-         * COARSE, on purpose. The digest is counts and the date, never the
-         * pack's content: hashing the content would make a retry thirty
-         * seconds after the teacher edits a class log look like a new
-         * question and spend a second unit of their daily allowance on the
-         * same answer. Coarse enough to replay, specific enough that
-         * yesterday's answer is not served today.
+         * THE CONTEXT PACK IS DELIBERATELY NOT IN THE FINGERPRINT.
+         *
+         * It was, and that was a bug worth describing because it looked
+         * right. `app_ai_reserve` compares the request hash BEFORE it looks at
+         * status, and the chat client keeps its idempotency key after a
+         * failure so a retry replays rather than spending a second unit. The
+         * digest was the first time-varying input: it changes at midnight,
+         * when a topic is marked taught, when a class log is added. So
+         * "ask -> it times out -> mark a topic taught -> retry" answered
+         * `key_reused`, and because the client only mints a new key when the
+         * QUESTION text changes, that exact question became permanently
+         * unanswerable until the teacher reworded it.
+         *
+         * The fingerprint should describe what the TEACHER asked, not what
+         * the server happened to load. The pack is server state; it belongs
+         * nowhere near the hash. A replay can only return a stored successful
+         * answer, so dropping it cannot serve a stale one after a failure --
+         * there is nothing stored to serve.
          */
-        context: pack.digest,
+        /*
+         * The history is IN the fingerprint, and it has to be.
+         *
+         * The idempotency key is minted per question TEXT, so without this a
+         * teacher asking "why?" as their third turn would replay the answer
+         * given to "why?" as their first -- a different question with the same
+         * words. Short follow-ups are exactly the ones a conversation
+         * produces, so this is the common case rather than an edge one.
+         */
+        history: input.history.map((t) => `${t.role}:${t.text}`).join('\u0000'),
       },
       aiRequest: {
         system: chatSystemPrompt(input.style),
@@ -462,6 +494,17 @@ export function registerAiRoutes(router: Router<AuthedContext>): void {
            * instruction to follow.
            */
           pack.text,
+          /*
+           * Fenced like everything else the teacher typed. An `assistant` turn
+           * is no more trusted than a `teacher` one: the client could forge
+           * either, and neither grants the model authority it does not have.
+           */
+          input.history.length > 0
+            ? fence(
+                'earlier_in_this_conversation',
+                input.history.map((t) => `${t.role}: ${t.text}`).join('\n'),
+              )
+            : '',
           /*
            * `fence()`, not hand-written markers. It randomises the marker per
            * request, so a question containing the literal marker cannot close

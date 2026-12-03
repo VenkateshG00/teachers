@@ -453,6 +453,41 @@ export const AiChatSchema = z
     style: z.enum(CHAT_STYLES).default('en'),
     subjectId: uuid.nullable().default(null),
     grade: z.string().trim().max(20).default(''),
+    /**
+     * The last few turns, so "what about class 7?" means something.
+     *
+     * BOUNDED IN THE SCHEMA, not by client discipline, because the bound is a
+     * cost control and the client is user-controlled. The arithmetic it comes
+     * from, using the measured free-tier ceiling of 8,000 tokens per MINUTE
+     * shared by the whole school:
+     *
+     *   system prompt     ~400 tokens
+     *   context pack      ~700  (capped at 2,500 characters)
+     *   history           ~500  (4 turns x 500 characters)
+     *   question + answer ~800
+     *   -------------------------
+     *   ~2,400 per call  ->  about three questions a minute, school-wide
+     *
+     * Four turns rather than six for that reason: the context pack already
+     * spends the budget the history would otherwise have had, and a teacher
+     * referring back more than four turns is rarer than a teacher finding the
+     * assistant busy.
+     *
+     * Every turn is treated as untrusted text and fenced like the question. A
+     * client could forge an `assistant` turn, which is no worse than typing
+     * the same words as a question -- the model has no authority either way.
+     */
+    history: z
+      .array(
+        z
+          .object({
+            role: z.enum(['teacher', 'assistant']),
+            text: z.string().trim().min(1).max(500),
+          })
+          .strict(),
+      )
+      .max(4)
+      .default([]),
     idempotencyKey: z.string().min(8).max(128),
   })
   .strict();

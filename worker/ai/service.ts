@@ -483,9 +483,25 @@ export async function runAiRequest(options: RunOptions): Promise<AiRunResult> {
    * is waiting on cannot keep trying.
    */
   const fallbackName = choice.fallbackProvider?.trim();
+  /*
+   * A teacher's OWN spent allowance must not fall through to the school --
+   * here as well as in the key chain.
+   *
+   * `worthRotatingKeyFor` already refuses to rotate a teacher's 429 onto the
+   * platform's Groq key. That left a hole one layer down: declining to rotate
+   * leaves `retried` false, and `worthFailingOverFor` returns true for a
+   * quota outcome, so the request fell over to the workspace's FALLBACK
+   * PROVIDER instead -- the school's Gemini key, on the school's free tier,
+   * with nothing in the log to say whose limit had actually run out.
+   *
+   * The invariant is about whose allowance is spent, not about which vendor,
+   * so it has to be enforced on both paths.
+   */
+  const teacherOwnLimitSpent = keyRef === 'teacher' && outcome.status === 'quota';
   if (
     // The one retry attempt is already spent on another key of this provider.
     !retried &&
+    !teacherOwnLimitSpent &&
     fallbackName &&
     fallbackName !== provider.name &&
     worthFailingOverFor(outcome) &&

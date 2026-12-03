@@ -36,3 +36,30 @@ Bad:
   fluent.
 - A teacher who wants to think out loud has the **Ask a Question** mode, which is
   single-turn and does not remember the previous answer.
+  **Amended 2026-12-03 — this consequence no longer holds.**
+
+## Amendment, 2026-12-03: Ask a Question remembers four turns
+
+The decision above stands; one of its accepted consequences does not.
+
+Single-turn was chosen for two reasons, and only one of them survived contact
+with use. "No conversation state to store" is still true and still the reason
+nothing is written to the database: the transcript lives in React state and
+dies with the page.
+
+The other reason — token cost against a ceiling measured at 8,000 per minute
+for the whole school — turned out to cut the other way. A follow-up such as
+"why?" or "what about class 7?" was not merely unanswered; it was answered
+*wrongly*, because the model had no way to know the question was a follow-up.
+That wrong answer cost a request out of the same allowance the single-turn
+rule was protecting, and then the teacher asked again.
+
+So the assistant now receives the last **four** turns, bounded in
+`AiChatSchema` rather than by client discipline, at roughly 500 tokens. The
+injection concern is answered by the cap plus fencing every turn exactly as
+the question is fenced, so the surface no longer grows with the conversation.
+
+What has NOT changed: the form-first assistant for producing a lesson or a
+quiz. This amendment is about the chat panel only, and nothing here makes the
+chat a place where material is authored — rule 6 of the chat system prompt
+still sends a teacher to the Assistant for that.

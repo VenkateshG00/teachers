@@ -271,6 +271,15 @@ the fix was testable, pinned by a test.
 
 Honest list of what I would fix next, in priority order.
 
+0. **Not built, and deliberately so — voice input.** Dictating a question
+   instead of typing it is the single most requested thing for a teacher
+   holding chalk, and the browser's `SpeechRecognition` is free. It is **not
+   being built now**, by decision, not oversight: on Chrome for Android the API
+   sends audio to Google's servers, Telugu recognition of classroom vocabulary
+   is the part that would decide whether it is usable at all, and neither can be
+   judged from a desk. It belongs after a classroom pilot has shown whether
+   typing is actually the obstacle.
+
 1. **No privileged action has ever been performed with MFA actually on.**
    Enforcement now exists (0027 plus `requirePrivileged`), and the rule is that
    an account which has enrolled a second factor must use it. The hosted
@@ -383,7 +392,7 @@ Honest list of what I would fix next, in priority order.
 ## 10. What the owner needs to do next
 
 Steps 1 to 4 of the original list are **done**, and public signup has since
-been closed: the Supabase project exists in `ap-south-1` with all 24
+been closed: the Supabase project exists in `ap-south-1` with all 28
 migrations applied, the workspace and Super Admin
 membership are bootstrapped, the Worker is deployed at
 `teachers.lessonwell.workers.dev`, and Groq is connected and generating. What

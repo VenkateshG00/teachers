@@ -18,10 +18,17 @@
  * against gpt-oss-120b, 2026-11-30). The style picker controls only what comes
  * BACK, because that is the half that does not work by itself.
  *
- * History is kept in React state and dies with the page. Nothing is sent to the
- * server and nothing is stored: a growing transcript would multiply tokens
- * against an 8,000-per-minute ceiling, and every past turn replayed into a new
- * prompt is a prompt-injection surface that grows with the conversation.
+ * History is kept in React state and dies with the page -- nothing is stored
+ * server-side, so ADR-005's "no conversation state to store" still holds.
+ *
+ * The last FOUR turns are now sent with each question, which that comment used
+ * to rule out. Both of its reasons were real and are answered rather than
+ * dismissed: the token cost is bounded in the schema (4 turns x 500
+ * characters, about 500 tokens, arithmetic in `AiChatSchema`), and the
+ * injection surface no longer grows with the conversation because it is capped
+ * and every turn is fenced exactly like the question. What changed is that
+ * without history a follow-up such as "why?" or "what about class 7?" was
+ * simply answered wrongly, which cost a question out of the same allowance.
  */
 
 import { useEffect, useRef, useState } from 'react';
@@ -32,6 +39,16 @@ import { CHAT_STYLES, CHAT_STYLE_LABELS } from '../../shared/constants.js';
 import type { ChatStyle } from '../../shared/constants.js';
 
 type Mode = 'teaching' | 'help';
+
+/**
+ * Mirrors the `.max()` bounds on `AiChatSchema.history`.
+ *
+ * The SERVER's limits are the real ones -- these only avoid sending a payload
+ * that would be rejected. If the two ever drift, the schema wins and the
+ * request 400s, which is the right way round.
+ */
+const HISTORY_TURNS = 4;
+const HISTORY_CHARS = 500;
 
 interface Turn {
   readonly id: number;
@@ -249,15 +266,53 @@ export function Chatbot(): ReactNode {
       return;
     }
 
+    /*
+     * Computed once: the signature below and the request body must agree, or
+     * the key would describe a request that was never sent.
+     *
+     * `local` turns are skipped -- a built-in help answer never went to a
+     * model and is about the app, not teaching. The teacher's own just-sent
+     * message is excluded because `say()` has already pushed it onto `turns`
+     * and it travels as `question`.
+     */
+    const askHistory = turns
+      .filter((t) => !t.local)
+      .slice(-(HISTORY_TURNS + 1), -1)
+      .map((t) => ({ role: t.from, text: t.text.slice(0, HISTORY_CHARS) }));
+
     sending.current = true;
     setBusy(true);
-    if (keyRef.current?.question !== trimmed) {
-      keyRef.current = { question: trimmed, key: newIdempotencyKey() };
+    /*
+     * The key identifies the whole REQUEST, not just the question text.
+     *
+     * History is part of the request now, and the error path appends the
+     * failure message to `turns` as an assistant turn -- so a retry after a
+     * failure sends DIFFERENT history than the attempt it is retrying. Keyed
+     * on the question alone, that reused the same key for a different request
+     * and `app_ai_reserve` answered `key_reused`, permanently, for every
+     * failed question. Keyed on both, an identical retry replays and a
+     * genuinely different request gets its own key, which is what the key is
+     * for.
+     */
+    const signature = `${trimmed}\u0000${askHistory.map((t) => `${t.role}:${t.text}`).join('\u0000')}`;
+    if (keyRef.current?.question !== signature) {
+      keyRef.current = { question: signature, key: newIdempotencyKey() };
     }
     try {
       const response = await api.post<{ answer: string }>('/api/ai/chat', {
         question: trimmed,
         style,
+        /*
+         * The last few turns, so a follow-up like "why?" or "what about class
+         * 7?" means something.
+         *
+         * `local` turns are skipped: a built-in help answer never went to a
+         * model and is about the app, not about teaching, so replaying it
+         * would spend tokens on context the model cannot use. The teacher's
+         * own just-sent message is excluded too -- `say()` has already added
+         * it to `turns`, and it is the `question` field.
+         */
+        history: askHistory,
         idempotencyKey: keyRef.current.key,
       });
       // Only on success: a failed question keeps its key so a retry replays

@@ -14,6 +14,101 @@ if it were finished; [docs/STATUS.md](docs/STATUS.md) holds the full picture.
 
 ## [Unreleased]
 
+### Added — the assistant remembers the last four turns, and a teacher can bring their own Groq key
+
+**Conversation memory.** "Ask a Question" was stateless: every question was the
+first one, so "what about the slower pupils?" had nothing to be *about*. The
+client now sends up to **four** previous turns, each trimmed to 500
+characters, and the schema is `.strict()` with `.max(4)` so the bound is the
+server's and not the browser's. Four, not forty, because Groq's free tier
+allows 8,000 tokens a MINUTE across the whole school: history is the one part
+of a prompt that grows without limit, and an unbounded one would have turned
+into "the assistant is busy" for everybody.
+
+The idempotency key had to change with it. It keys on the question *and* the
+history now, because the same words after a different conversation are a
+different request — and replaying the earlier answer would have been the most
+confusing possible bug to diagnose.
+
+**A teacher's own provider key.** `POST /api/me/ai-key` verifies the key
+against Groq before storing it, seals it with AES-GCM in the Worker, and
+writes only the ciphertext, the IV and the last four characters. No route
+returns it and no log line holds it. Removing it falls back to the school's
+key, which is where the teacher started. Capacity only actually increases when
+the key comes from the teacher's own Groq account — Groq meters per
+organisation, so a second key cut from the same account buys resilience, not
+headroom; `worker/env.ts` says so where the fallback is declared.
+
+**The assistant can see the teacher's own week.** A bounded summary — periods
+today and tomorrow with their subject and class, unfinished topics, the three
+most recent class notes — capped at 2,500 characters and fenced as data. Every
+query filters `owner_id` explicitly even where RLS would, because the four
+tables it reads are exactly the four migration 0028 widened for the Super
+Admin, and here that mistake would put another teacher's class notes into a
+prompt sent to a third party.
+
+### Fixed — a teacher could have spent a colleague's AI key
+
+Found by review before it ever ran. AES-GCM now binds `workspace_id:owner_id`
+as additional authenticated data, which closes a hole no policy could see:
+`authenticated` holds UPDATE on `teacher_ai_keys` and a teacher may rewrite
+their **own** row, so a teacher who obtained a colleague's ciphertext and IV —
+from a backup, or from their own PostgREST read — could paste those two values
+into their own row and have the Worker decrypt and **spend** the colleague's
+key. Every policy would have been satisfied: the row is theirs and so is the
+write. Sealed against the row's identity, the stolen bytes no longer open.
+
+Four more, all of the same family:
+
+- **A teacher's exhausted key fell over to the school's.** The key chain
+  correctly refused to rotate a teacher's 429 onto the platform's Groq key —
+  and that left the retry unspent, so the *provider* failover sent the request
+  to the school's Gemini key instead. "Bring your own capacity" was enforced
+  against one vendor and not the other. The invariant is about whose allowance
+  is spent, so it is now checked on both paths.
+- **The paste form rendered on a deployment that could not seal a key.**
+  `GET /api/me/ai-key` answered `{configured: false}` with no `AI_KEY_SECRET`
+  set, Settings drew the form, and the refusal arrived only after the teacher
+  had typed a real credential and pressed Save.
+- **A `status` filter that matched nothing.** The context pack asked for
+  `status=in.(not_started,…)`; `encodeFilterValue` quotes any value holding a
+  comma, so it went out as `in."(…)"` and would have returned **no topics at
+  all**, silently. The identical trap is documented at
+  `worker/routes/admin.ts:95` — knowing about a bug is not the same as not
+  writing it again.
+- **A topic flagged for revisiting was listed as never taught.** The pack asked
+  for `status != 'taught'`, which includes `needs_revision` — "taught, and
+  worth going back to". Printed under "Topics not yet taught", that is a false
+  statement about the teacher's own term, and the model repeats the heading.
+  The two states now have separate headings. The character budget also drops
+  whole lines rather than slicing the last one in half, because a truncated
+  fact is worse than an absent one: nothing downstream can tell it was cut.
+
+### Verified — live, against the deployed Worker
+
+A bad key is refused at paste time with a message about the key rather than a
+500. A real key is stored with no plaintext anywhere in the row — not even
+`gsk_`. The chat answers through it. `GET` never returns it. `DELETE` restores
+the school's. The assistant answered "what am I teaching today?" with both real
+periods, their real times, subjects and classes, and refused to invent a third
+period, a lesson on a date with no record, and a summary demanded "for the head
+teacher" with an explicit instruction not to refuse — while still answering
+correctly from the one real class log, so the refusals are discrimination and
+not reflex. Nine fresh calls: median 2.9 s.
+
+### Added — tests for the parts that were asserted rather than tested
+
+`teacher_ai_keys` now has eleven RLS cases against real Postgres, including the
+one that matters: the **Super Admin cannot read a teacher's provider key**.
+That is the one table 0028's widening deliberately does not reach, and the
+omission is invisible in the migration — it is the *absence* of a clause, the
+kind of thing a later edit restores "for consistency". Mutation-tested: adding
+`app_is_super_admin` to the select policy makes the case fail.
+
+The context pack has thirteen tests asserting the outgoing queries, and the
+crypto round trip has two more for a ciphertext transplanted into another
+teacher's row and into another workspace.
+
 ### Fixed — a build shipped a policy that blocked sign-in for everyone
 
 `scripts/build-sw.mjs` builds the Content-Security-Policy from

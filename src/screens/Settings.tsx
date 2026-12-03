@@ -508,9 +508,9 @@ export function SettingsScreen(): ReactNode {
         is heavy on the assistant can put their own free Groq account behind
         their own requests instead.
 
-        Every control here maps to one of the three endpoints — PUT to save or
+        Every control here maps to one of the three endpoints — POST to save or
         replace, DELETE to remove, GET to show what is set. There is
-        deliberately no "test" button: PUT already tries the key against Groq
+        deliberately no "test" button: POST already tries the key against Groq
         before storing it, so a separate test would be a second control doing
         the same work, and a fourth endpoint that does not exist.
       */}
