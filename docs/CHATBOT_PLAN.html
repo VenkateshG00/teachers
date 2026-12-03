@@ -1,0 +1,248 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LessonWell — plan for an advanced AI assistant</title>
+<style>
+  :root { --ink:#172725; --muted:#5a6b68; --line:#d9e2e0; --accent:#12634f; --warn:#8a4b00; --bad:#9b1c1c; }
+  body { max-width: 54rem; margin: 3rem auto; padding: 0 1.25rem; font: 1rem/1.65 system-ui, sans-serif; color: var(--ink); }
+  h1 { line-height: 1.15; margin-bottom: .25rem; }
+  h2 { line-height: 1.2; margin-top: 2.75rem; border-bottom: 2px solid var(--line); padding-bottom: .3rem; }
+  h3 { margin-top: 1.75rem; line-height: 1.25; }
+  .sub { color: var(--muted); margin-top: 0; }
+  table { border-collapse: collapse; width: 100%; margin: 1rem 0; font-size: .94rem; }
+  th, td { border: 1px solid var(--line); padding: .5rem .6rem; text-align: left; vertical-align: top; }
+  th { background: #f3f7f6; }
+  code { background: #f3f7f6; padding: .1rem .3rem; border-radius: 3px; font-size: .9em; }
+  .box { border-left: 4px solid var(--accent); background: #f6faf9; padding: .85rem 1rem; margin: 1.2rem 0; }
+  .box.warn { border-color: var(--warn); background: #fdf7ef; }
+  .box.bad  { border-color: var(--bad);  background: #fdf1f1; }
+  .box p:first-child { margin-top: 0; } .box p:last-child { margin-bottom: 0; }
+  .verdict { font-weight: 600; }
+  ul { padding-left: 1.2rem; } li { margin-block: .4rem; }
+  .meta { color: var(--muted); font-size: .9rem; }
+</style>
+</head>
+<body>
+<main>
+
+<h1>An advanced AI assistant for LessonWell</h1>
+<p class="sub">Plan · 3 December 2026 · researched against the live accounts, not documentation</p>
+
+<p>The question was whether an advanced chatbot is possible on free Cloudflare and Supabase.
+<strong>Yes — but the constraint is not where it looks.</strong> It is not compute, storage or
+embeddings. It is <strong>8,000 tokens per minute</strong>, shared by the whole school.</p>
+
+<h2>What the numbers actually are</h2>
+
+<p>Measured on 3 December 2026, from our own API key's response headers and our own database —
+not from documentation, which does not publish free-tier figures.</p>
+
+<table>
+  <tr><th>Limit</th><th>Value</th><th>Where it came from</th></tr>
+  <tr><td>Groq tokens / minute</td><td class="verdict">8,000 — organisation-wide</td><td><code>x-ratelimit-limit-tokens</code> on a live call</td></tr>
+  <tr><td>Groq requests / day</td><td>1,000 — organisation-wide</td><td><code>x-ratelimit-limit-requests</code></td></tr>
+  <tr><td>Our model</td><td><code>openai/gpt-oss-120b</code></td><td><code>wrangler.jsonc</code>; supports tools, streaming, strict JSON</td></tr>
+  <tr><td>Supabase database</td><td>15 MB used of 500 MB</td><td><code>pg_database_size</code></td></tr>
+  <tr><td><code>vector</code> (pgvector)</td><td>0.8.2 available</td><td><code>pg_available_extensions</code></td></tr>
+  <tr><td><code>pg_trgm</code></td><td>1.6 available</td><td>same</td></tr>
+  <tr><td>Text-search configs</td><td>only <code>english</code>, <code>simple</code></td><td><code>pg_ts_config</code> — <strong>no Telugu</strong></td></tr>
+  <tr><td>Workers CPU / request</td><td>10 ms</td><td>Cloudflare docs, 25 Nov 2026</td></tr>
+  <tr><td>Workers subrequests</td><td>50 per request (we use ~8)</td><td>same</td></tr>
+  <tr><td>Workers AI</td><td>10,000 neurons/day free; <em>errors</em> rather than bills</td><td>Cloudflare pricing, 18 Nov 2026</td></tr>
+</table>
+
+<div class="box">
+<p><strong>The one number that decides the design.</strong> At 8,000 tokens/minute for the whole
+school, a 4,000-token prompt allows <strong>two questions per minute across all forty teachers</strong>.
+A 1,000-token prompt allows eight.</p>
+<p>So the goal is not to retrieve more. It is to <strong>send less</strong>. Every design choice below
+follows from that, and it is the opposite of the usual advice about AI assistants.</p>
+</div>
+
+<h2>What the assistant knows today: almost nothing</h2>
+
+<p>The chat endpoint sends the model a subject name and a grade — and the subject is in practice
+always the literal string <code>'their subject'</code>, because the client never sends a subject id.
+There is no memory between questions. So it cannot answer "what am I teaching tomorrow?" or
+"which Class 6 Maths topics are left?", which is to say it cannot answer the questions only
+LessonWell is in a position to answer. It is a general-purpose model behind a quota.</p>
+
+<h2>Prior art worth copying</h2>
+
+<p>One project is a close match: <strong>Shiksha Copilot</strong> (Microsoft Research India, MIT
+licence), deployed with <strong>1,043 government-school teachers in Karnataka</strong>, grades 5–10,
+Kannada and English. Its prompt files are MIT-licensed and readable in twenty minutes.
+Four ideas are worth taking:</p>
+
+<ul>
+  <li><strong>Generate into slots, not a blob.</strong> A fixed pedagogical template, each block
+  generated separately and accepted, edited or regenerated on its own. Cheaper per call and far
+  better than "regenerate everything".</li>
+  <li><strong>A role matrix for AI operations</strong> — which role may invoke which AI action.
+  That maps directly onto our owner / office / teacher separation.</li>
+  <li><strong>Scoped chats, not one omniscient chat.</strong> A chat grounded in one lesson, and a
+  general chat, with the scope visible in the interface. That is what makes grounding enforceable
+  rather than aspirational.</li>
+  <li><strong>An explicit, locally-grounded refusal list.</strong> Theirs names caste, religious
+  belief, dietary taboos, NEP 2020 and more. The lesson is not their exact list but that a generic
+  "be helpful and safe" instruction will not keep a school chatbot out of trouble in India.</li>
+</ul>
+
+<p>What to leave: their entire stack. Azure OpenAI, Azure AI Search, Neo4j, and a LoRA fine-tune of
+Sarvam-1 on a GPU. None of it survives a $0 budget.</p>
+
+<div class="box bad">
+<p><strong>The finding that should change what we promise about Telugu.</strong> In that deployment,
+<strong>94.4% of Kannada content blocks required editing</strong> before use — 99.0% for Mathematics.
+The failure modes were specific: non-standard terminology, subtly wrong technical words, and English
+terms stranded inside Indic sentences.</p>
+<p>That was GPT-4o, <em>plus</em> a purpose-built fine-tuned translator, <em>plus</em> eight dedicated
+Kannada-medium reviewers. We have a free model and no reviewers. <strong>We should generate in
+English, let teachers edit, and not ship auto-translated Telugu lesson content as finished.</strong>
+If Telugu output is wanted, the honest deliverable is a review step and a school glossary of
+preferred Telugu terms per subject — which the teachers themselves can build.</p>
+</div>
+
+<h2>Retrieval: no vector database</h2>
+
+<p>pgvector is available and the database has room. We should still not use it yet, for a reason
+that is specific rather than ideological: published benchmarks put vector search and lexical search
+within <strong>0.002 recall</strong> of each other overall, because they fail differently — vector
+search wins natural-language questions (0.896 vs 0.645) and <em>loses</em> exact-term lookup
+(0.490 vs 0.869). Teachers type chapter names, topic names and syllabus jargon. That asymmetry
+points at lexical matching.</p>
+
+<p>Against that, embeddings would add a backfill job, a re-embed-on-edit path, a chunking strategy
+and roughly 9× index size — to buy near-zero recall on a corpus of a few hundred short rows that
+already carry grade and subject metadata to filter on.</p>
+
+<p><strong>Plan: filter in Postgres (<code>grade</code>, <code>subject</code>, <code>status</code>),
+cap the rows, and put them in the prompt with their ids so the model can cite them.</strong>
+Revisit embeddings only if teachers start asking paraphrased questions that lexical filters miss.</p>
+
+<h3>Tenglish</h3>
+<p>Postgres ships no Telugu stemmer here — only <code>english</code> and <code>simple</code>. The
+tempting fix, a transliteration library such as <code>sanscript.js</code>, <strong>solves a different
+problem</strong>: it converts strict schemes (ITRANS, IAST), while real Tenglish is ad-hoc and
+inconsistent (<em>cheppu / ceppu / chepu</em>). Feeding freeform Tenglish to it produces confident
+garbage.</p>
+<p>Instead: <code>to_tsvector('simple', …)</code> first, fall back to <code>pg_trgm</code> trigram
+similarity when that returns nothing — trigrams need no dictionary and absorb spelling variation —
+plus a small hand-written alias table of the ~100 terms our teachers actually type. Boring,
+auditable, works offline, and will beat any model at this.</p>
+
+<h2>The plan, in order</h2>
+
+<table>
+  <tr><th>#</th><th>Item</th><th>Effort</th><th>Risk</th><th>Verdict</th></tr>
+  <tr><td>0</td><td>Fix <code>/api/review</code> leaking the school into the owner's week</td><td>½ day</td><td>Low</td><td class="verdict">DONE 3 Dec</td></tr>
+  <tr><td>1</td><td>Context pack — the assistant sees the teacher's own data</td><td>2–3 days</td><td>Medium-high</td><td class="verdict">Build first</td></tr>
+  <tr><td>2</td><td>Conversation memory, bounded</td><td>1 day</td><td>Medium</td><td>Build</td></tr>
+  <tr><td>3</td><td>Voice input (Telugu)</td><td>1 day</td><td>Medium</td><td>Build — with a disclosure decision</td></tr>
+  <tr><td>4</td><td>Propose-and-confirm actions</td><td>2 days</td><td>Medium</td><td>Build</td></tr>
+  <tr><td>5</td><td>Shared answer cache</td><td>1½ days</td><td>High</td><td class="verdict">Do not build</td></tr>
+  <tr><td>6</td><td>Streaming replies</td><td>3+ days</td><td>High</td><td class="verdict">Do not build</td></tr>
+</table>
+
+<h3>0 · Fix <code>/api/review</code> — already done</h3>
+<p>Found while auditing for this plan. Its four reads were filtered by workspace alone, and
+migration 0028 had just given the owner a read policy on three of those tables — so the owner's
+weekly Review was aggregating <em>every</em> teacher's coverage and averages and showing them as
+their own. Not yet visible only because the second teacher joined the day before and had recorded
+nothing. Fixed, tested across all three roles, and proven by mutation.</p>
+
+<h3>1 · Context pack</h3>
+<p>Before calling the model, load a bounded summary of the teacher's own data: today's and
+tomorrow's periods, uncovered topics for the class in question, and the last few class logs.
+Costs about <strong>ten extra database reads</strong> — we use 8 of 50 subrequests today, and
+waiting on a database does not count against the 10 ms CPU limit.</p>
+<p>Two hard rules:</p>
+<ul>
+  <li><strong>Every pack query carries an explicit <code>owner_id</code> filter.</strong> All four
+  tables it touches are exactly the four that 0028 widened. A pack built without one would put
+  forty teachers' class logs into a prompt sent to a third party. This is item 0's bug, one step
+  worse.</li>
+  <li><strong>Cap by characters, not rows</strong> — about 2,500 characters, ~700 tokens. Teacher-written
+  text goes in fenced, as untrusted data, exactly like the question.</li>
+</ul>
+
+<h3>2 · Conversation memory</h3>
+<p>Today each question stands alone, so "what about Class 7?" fails. Send the last few turns,
+bounded in the schema itself (max 6 turns, 600 characters each) rather than trusting the client.
+Note this supersedes a stated decision in <code>ADR-005</code>; that document needs amending in the
+same change rather than quietly contradicting.</p>
+
+<h3>3 · Voice input</h3>
+<p>Browser-native, free, and genuinely useful when typing Telugu on a phone between periods.
+Two things to know before building:</p>
+<div class="box warn">
+<p>Our <code>permissions-policy</code> header currently sets <code>microphone=()</code>, which blocks
+it — and that header comes from the generated <code>_headers</code> file, not from the Worker. This
+is the exact path that caused yesterday's sign-in outage: changing the Worker's own headers and
+testing locally would appear to work while production stayed blocked.</p>
+<p>Also: Chrome's speech recognition <strong>sends the teacher's audio to Google</strong>. That is a
+new third-party processor, it is not covered by our security documentation, and whether to accept it
+is the school's decision, not an implementation detail.</p>
+</div>
+
+<h3>4 · Propose-and-confirm actions — without giving the model tools</h3>
+<p>The model never gets tools, callbacks or database access. Instead the response schema widens from
+<code>{answer}</code> to <code>{answer, proposal?}</code>; the proposal is validated server-side; the
+interface renders a confirmation card; and on tap <em>the client</em> calls the existing endpoint with
+the teacher's own token. Authorisation never moves — RLS still decides.</p>
+<p>This gets the behaviour ("the model proposes, the teacher confirms") for about a quarter of the
+effort of real tool calling, and retracts no security property.</p>
+<p><strong>First actions:</strong> create a task; mark a topic's progress; carry a topic forward.
+All additive and reversible.
+<strong>Never exposed, even behind confirmation:</strong> anything under <code>/api/admin/*</code>,
+every <code>DELETE</code>, anything that publishes or shares a teacher's material, and the Class Mode
+and answer-key payloads.</p>
+
+<h3>5 · Shared answer cache — do not build</h3>
+<div class="box bad">
+<p>This contradicts item 1. The pack's whole purpose is to make the answer depend on <em>this</em>
+teacher's timetable and logs. A cache key that includes the pack can never hit; a key that excludes it
+serves teacher A's answer, computed from A's class logs, to teacher B — a cross-teacher leak that
+would be invisible, because the answer is plausible prose and nothing says whose Tuesday it was built
+from.</p>
+<p>For headroom instead: <code>AI_REASONING_EFFORT=low</code> roughly doubles throughput for free, with
+no new table. The per-teacher replay cache already in <code>ai_requests</code> covers the real repeat
+case.</p>
+</div>
+
+<h3>6 · Streaming — do not build</h3>
+<p>It breaks seven things: an aborted stream leaves a request row pending and locks that question for
+24 hours; token accounting lands in a final chunk we may never see; output reaches the screen before
+validation; the JSON envelope and the truncation guard both go; provider failover becomes impossible;
+and errors cannot be reported after headers are sent. In exchange, a deliberately short answer arrives
+progressively. It is the only item that weakens a documented boundary for a cosmetic gain.</p>
+
+<h2>Risks to watch</h2>
+<ul>
+  <li><strong>The minute, not the day.</strong> Items 1 and 2 raise input tokens roughly fivefold.
+  The quota banner counts <em>requests per day</em> and will keep saying "20 of 25 left" while the
+  assistant returns "busy". Pair this work with lower reasoning effort, and consider showing the
+  minute budget.</li>
+  <li><strong>A live timeout mismatch.</strong> The client gives up at 20 s; the server allows 45 s.
+  A 25-second answer is shown as a failure for a call that completed and charged a quota unit, and
+  the retry then collides with the in-flight guard. Fix with item 1, which makes calls slower.</li>
+  <li><strong>Groq free-tier terms may tighten.</strong> Llama models have already left it. We are on
+  <code>gpt-oss-120b</code>, which is unaffected, but anything built here must degrade to the offline
+  help mode on a 429 — which it already does.</li>
+</ul>
+
+<h2>Answering the original question</h2>
+<p>Yes, this is buildable at $0, and the advanced version does not need a vector database, a GPU or a
+paid tier. What makes it advanced is not the model — it is that the assistant can finally see the
+teacher's own week, remember the last thing it was asked, be spoken to in Telugu, and propose a change
+the teacher confirms. Roughly <strong>six to seven working days</strong> for items 1 to 4.</p>
+<p class="meta">Sources: Groq rate-limit headers (live, 3 Dec 2026); Cloudflare Workers, Workers AI and
+Vectorize documentation (Nov–Oct 2026); Supabase pricing and pgvector docs; Shiksha Copilot
+(github.com/microsoft/Shiksha-Copilot, arXiv 2507.00456); postgres search benchmarks; AI SDK and
+LangChain human-in-the-loop patterns.</p>
+
+</main>
+</body>
+</html>
