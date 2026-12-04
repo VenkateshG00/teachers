@@ -25,7 +25,7 @@ import { useState } from 'react';
 import type { ReactNode } from 'react';
 import { signInWithPassword, signInWithMagicLink } from '../lib/auth.js';
 import { useAppState } from '../lib/app-state.js';
-import { Button, Callout, Card, Form, TextField } from '../components/ui.js';
+import { Button, Callout, Form, TextField } from '../components/ui.js';
 import type { Door } from '../lib/door.js';
 
 /**
@@ -35,20 +35,30 @@ import type { Door } from '../lib/door.js';
  * heading alone, before typing anything -- that is the whole point of a separate
  * page. Neither wording reveals who holds an account.
  */
-const DOOR_COPY: Record<Door, { heading: string; blurb: string; footer: string }> = {
+const DOOR_COPY = {
   teacher: {
-    heading: 'Sign in to plan your classes.',
-    blurb: '',
-    footer:
-      'LessonWell is invite-only. If you do not have an account yet, ask your school administrator to invite you.',
+    label: 'Teacher workspace',
+    heading: 'Your teaching day, in one place.',
+    description: 'Plan your classes, prepare lessons and open them when it’s time to teach.',
+    formHelp: 'Use the email address on your school invitation.',
+    features: [
+      { icon: '▦', label: 'See your next class' },
+      { icon: '✎', label: 'Plan and save lessons' },
+      { icon: '▶', label: 'Teach with Class Mode' },
+    ],
   },
   office: {
-    heading: 'School office',
-    blurb: 'Staff, the school timetable, cover for absence and school settings.',
-    footer:
-      'This is the administration area. If you are a teacher, your classes are on the main LessonWell page.',
+    label: 'School office',
+    heading: 'Keep the school day running.',
+    description: 'Manage staff, the school timetable and cover for absences.',
+    formHelp: 'Use the email address on your school office invitation.',
+    features: [
+      { icon: '▤', label: 'Staff and invitations' },
+      { icon: '▦', label: 'School timetable' },
+      { icon: '⇄', label: 'Arrange class cover' },
+    ],
   },
-};
+} as const satisfies Record<Door, unknown>;
 
 export function SignInScreen({ door = 'teacher' }: { door?: Door }): ReactNode {
   const { config, refresh } = useAppState();
@@ -58,6 +68,7 @@ export function SignInScreen({ door = 'teacher' }: { door?: Door }): ReactNode {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [sent, setSent] = useState(false);
+  const copy = DOOR_COPY[door];
 
   const submit = async (): Promise<void> => {
     setError(null);
@@ -78,72 +89,100 @@ export function SignInScreen({ door = 'teacher' }: { door?: Door }): ReactNode {
   };
 
   return (
-    <div className="auth-screen">
-      <div className="auth-card stack">
-        <div className="stack-sm">
-          <h1>{config?.appName ?? 'LessonWell'}</h1>
-          {door === 'office' ? (
-            <>
-              <p className="auth-door-label">{DOOR_COPY.office.heading}</p>
-              <p className="text-muted">{DOOR_COPY.office.blurb}</p>
-            </>
-          ) : (
-            <p className="text-muted">{DOOR_COPY.teacher.heading}</p>
-          )}
-        </div>
+    <main className="auth-screen sign-in">
+      <div className="sign-in-layout">
+        <section className="sign-in-intro" aria-labelledby="sign-in-heading">
+          <div className="sign-in-brand app-brand">
+            <span className="app-brand-mark" aria-hidden="true">
+              L
+            </span>
+            <span>{config?.appName ?? 'LessonWell'}</span>
+          </div>
+          <div className="sign-in-message">
+            <p className="sign-in-door">{copy.label}</p>
+            <h1 id="sign-in-heading">{copy.heading}</h1>
+            <p className="sign-in-description">{copy.description}</p>
+          </div>
+          <ul className="sign-in-features">
+            {copy.features.map(({ icon, label }) => (
+              <li key={label}>
+                <span aria-hidden="true">{icon}</span>
+                {label}
+              </li>
+            ))}
+          </ul>
+        </section>
 
-        <Card>
+        <section className="sign-in-panel" aria-labelledby="sign-in-form-heading">
+          <div className="stack-sm">
+            <h2 id="sign-in-form-heading">{sent ? 'Check your email' : 'Sign in'}</h2>
+            {!sent ? <p className="text-muted">{copy.formHelp}</p> : null}
+          </div>
           {sent ? (
             <Callout tone="success">
               If that address has an account, a sign-in link is on its way. The link opens
               LessonWell directly — you can close this tab.
             </Callout>
           ) : (
-            <Form onSubmit={() => void submit()}>
-              <TextField
-                label="Email address"
-                type="email"
-                value={email}
-                onChange={setEmail}
-                required
-                autoComplete="username"
-                placeholder="you@school.example"
-              />
-
-              {mode === 'password' ? (
-                <TextField
-                  label="Password"
-                  type="password"
-                  value={password}
-                  onChange={setPassword}
-                  required
-                  autoComplete="current-password"
-                />
-              ) : null}
-
-              {error ? <Callout tone="danger">{error}</Callout> : null}
-
-              <div className="stack-sm" style={{ marginTop: 'var(--space-4)' }}>
-                <Button type="submit" variant="primary" block loading={busy}>
-                  {mode === 'password' ? 'Sign in' : 'Email me a sign-in link'}
-                </Button>
-                <Button
-                  variant="ghost"
-                  block
-                  onClick={() => {
-                    setMode(mode === 'password' ? 'link' : 'password');
-                    setError(null);
-                  }}
-                >
-                  {mode === 'password' ? 'Use a sign-in link instead' : 'Use a password instead'}
-                </Button>
+            <>
+              <div className="sign-in-methods" role="group" aria-label="Sign-in method">
+                {(['password', 'link'] as const).map((method) => (
+                  <Button
+                    key={method}
+                    variant="ghost"
+                    aria-pressed={mode === method}
+                    disabled={busy}
+                    onClick={() => {
+                      setMode(method);
+                      setError(null);
+                    }}
+                  >
+                    {method === 'password' ? 'Password' : 'Sign-in link'}
+                  </Button>
+                ))}
               </div>
-            </Form>
-          )}
-        </Card>
+              <Form onSubmit={() => void submit()}>
+                <TextField
+                  label="Email address"
+                  type="email"
+                  value={email}
+                  onChange={setEmail}
+                  required
+                  autoComplete="username"
+                  placeholder="you@school.example"
+                />
 
-        <p className="text-sm text-muted">{DOOR_COPY[door].footer}</p>
+                {mode === 'password' ? (
+                  <TextField
+                    label="Password"
+                    type="password"
+                    value={password}
+                    onChange={setPassword}
+                    required
+                    autoComplete="current-password"
+                  />
+                ) : null}
+
+                {error ? <Callout tone="danger">{error}</Callout> : null}
+
+                <div className="sign-in-submit">
+                  <Button type="submit" variant="primary" block loading={busy}>
+                    {mode === 'password' ? 'Sign in' : 'Email me a sign-in link'}
+                  </Button>
+                </div>
+              </Form>
+            </>
+          )}
+          <footer className="sign-in-footer">
+            <p>Access is by invitation. Ask your school administrator if you need an account.</p>
+            {door === 'office' ? (
+              <p>
+                <a href="/">Go to the teacher workspace</a>
+              </p>
+            ) : null}
+          </footer>
+        </section>
       </div>
-    </div>
+    </main>
   );
 }

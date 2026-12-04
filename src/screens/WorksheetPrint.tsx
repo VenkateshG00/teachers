@@ -49,8 +49,8 @@ export function WorksheetPrintScreen({ lessonId }: { lessonId: string }): ReactN
   const explanation = lesson.sections.find((s) => s.kind === 'explanation');
 
   return (
-    <div className="app-main">
-      <div className="no-print row" style={{ marginBottom: 'var(--space-4)' }}>
+    <div className="print-sheet">
+      <div className="no-print row-wrap" style={{ marginBottom: 'var(--space-4)' }}>
         <Button variant="primary" onClick={() => window.print()}>
           Print this worksheet
         </Button>

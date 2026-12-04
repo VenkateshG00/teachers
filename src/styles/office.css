@@ -53,10 +53,10 @@
 
   --c-text: #191b22;
   --c-text-muted: #555a68;
-  --c-text-faint: #7b8191;
+  --c-text-faint: #626b7b;
 
   --c-border: #d7dbe6;
-  --c-border-strong: #b3b9c9;
+  --c-border-strong: #788498;
   /* The focus ring must follow the palette, or it stays green in a blue app. */
   --c-focus: #2c3e6b;
 
@@ -88,16 +88,6 @@
   letter-spacing: 0.04em;
   text-transform: uppercase;
   color: var(--c-text-muted);
-}
-
-/*
- * The office's sign-in page says which door it is, above the fold and before
- * anything is typed — the point of having two pages at all.
- */
-.auth-door-label {
-  margin: 0;
-  font-weight: var(--weight-semibold);
-  color: var(--c-primary);
 }
 
 /*
@@ -162,15 +152,74 @@
  * Owner and to nobody else.
  */
 .office-privacy-note {
-  max-width: var(--layout-max);
-  margin: 0 auto;
-  padding: 0 var(--space-4) calc(var(--tabbar-height) + var(--safe-bottom) + var(--space-4));
+  max-inline-size: 70ch;
+  margin-block-start: var(--space-4);
   color: var(--c-text-muted);
   font-size: var(--text-sm);
 }
 
+.office-sections {
+  padding: var(--space-1);
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius-lg);
+  background: var(--c-surface);
+}
+.office-sections .btn { min-height: 44px; }
+
+.staff-roster-head { display: none; }
+.staff-roster-list { display: grid; gap: var(--space-3); margin: 0; padding: 0; list-style: none; }
+.staff-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-areas: 'name name' 'role status' 'allowance allowance' 'actions actions';
+  gap: var(--space-3);
+  align-items: start;
+  margin: 0;
+  padding: var(--space-3);
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius-md);
+  overflow-wrap: anywhere;
+}
+.staff-name { grid-area: name; }
+.staff-role { grid-area: role; }
+.staff-status { grid-area: status; }
+.staff-allowance { grid-area: allowance; }
+.staff-actions { grid-area: actions; display: flex; flex-wrap: wrap; gap: var(--space-1); }
+.staff-field-label, .staff-meta {
+  display: block;
+  color: var(--c-text-muted);
+  font-size: var(--text-sm);
+}
+.staff-field-label { margin-bottom: var(--space-1); }
+.staff-allowance .btn, .staff-actions .btn { min-height: 44px; }
+.staff-allowance .btn { display: flex; width: fit-content; padding-inline: var(--space-2); }
+.staff-dialog-actions { justify-content: flex-end; }
+.staff-row:not(:has(.staff-actions)) { grid-template-areas: 'name name' 'role status' 'allowance allowance'; }
+
 @media (min-width: 900px) {
-  .office-privacy-note {
-    padding-bottom: var(--space-5);
+  .staff-roster { --staff-columns: minmax(0, 1.5fr) minmax(0, 0.85fr) minmax(0, 0.8fr) minmax(0, 0.9fr) minmax(0, 1.2fr); }
+  .staff-roster-head, .staff-row {
+    display: grid;
+    grid-template-columns: var(--staff-columns);
+    gap: var(--space-3);
+    padding: var(--space-3);
   }
+  .staff-roster-head {
+    border-radius: var(--radius-md);
+    background: var(--c-surface-sunken);
+    color: var(--c-text-muted);
+    font-size: var(--text-sm);
+    font-weight: var(--weight-semibold);
+  }
+  .staff-roster-list { gap: 0; }
+  .staff-row, .staff-row:not(:has(.staff-actions)) {
+    grid-template-areas: 'name role status allowance actions';
+    align-items: center;
+    border: 0;
+    border-bottom: 1px solid var(--c-border);
+    border-radius: 0;
+    font-size: var(--text-sm);
+  }
+  .staff-field-label { display: none; }
+  .staff-allowance .btn, .staff-actions .btn { min-height: 36px; padding-inline: var(--space-1); }
 }

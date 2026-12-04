@@ -110,8 +110,9 @@ export default function OfficeApp(): ReactNode {
       ) : null}
       <div className="app-body">
         <OfficeSidebar />
-        <main className="app-main" id="main">
+        <main className="app-main" id="main" tabIndex={-1}>
           <OfficeRoutes />
+          <OfficeFooterNote path={route.path} />
         </main>
       </div>
       <OfficeTabBar />
@@ -121,7 +122,6 @@ export default function OfficeApp(): ReactNode {
        * those. It would have nothing to say and an administrator has no business
        * asking it about somebody else's class.
        */}
-      <OfficeFooterNote path={route.path} />
     </div>
   );
 }

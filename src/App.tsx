@@ -324,7 +324,6 @@ function SignOutButton(): ReactNode {
 
 function AppHeader(): ReactNode {
   const { me, config } = useAppState();
-  const navigate = useNavigate();
   const appName = config?.appName ?? 'LessonWell';
 
   return (
@@ -333,7 +332,10 @@ function AppHeader(): ReactNode {
         <span className="app-brand-mark" aria-hidden="true">
           L
         </span>
-        <span>{appName}</span>
+        <span>
+          {appName}
+          <span className="app-brand-door">Teaching</span>
+        </span>
       </Link>
       <div className="row">
         {/*
@@ -360,9 +362,9 @@ function AppHeader(): ReactNode {
             School office
           </Link>
         ) : null}
-        <Button size="sm" variant="ghost" onClick={() => navigate('/settings')}>
+        <Link to="/settings" className="btn btn-ghost">
           Settings
-        </Button>
+        </Link>
       </div>
     </header>
   );

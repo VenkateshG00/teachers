@@ -4,10 +4,9 @@ A private, all-subject workspace for school teachers. Plan classes, prepare
 teaching materials, teach from saved lessons, manage school work, and decide what
 to revise.
 
-Built to run on free tiers only, with a strict **$0 operating budget**: Cloudflare
-Workers Free, Supabase Free, and the Gemini free tier. Billing is never enabled
-and there is no paid fallback — when a free limit is reached the affected feature
-degrades and says so, and everything else keeps working.
+Built for Cloudflare Workers Free, Supabase Free, and optional AI on a free tier.
+The operating budget is **$0**. The repository configures Groq for AI. When a
+provider limit is reached, teachers can continue planning and editing manually.
 
 > The product name is configurable. It appears in the interface, the PWA manifest
 > and the eventual Android package name, and is read from `APP_NAME` /
@@ -15,17 +14,33 @@ degrades and says so, and everything else keeps working.
 
 ---
 
+## Workspaces
+
+| Workspace | Who uses it | What they do |
+| --- | --- | --- |
+| Teaching (`/`) | Teachers and the Owner | Plan periods, prepare lessons, teach, and review class work |
+| School office (`/office`) | Administrators and the Owner | Manage staff, the school timetable, cover, and term reporting |
+
+Each workspace has its own sign-in page. The Owner can switch between workspaces
+from the header. On desktop both workspaces fill the available width. On phones
+the primary navigation sits in the bottom tab bar. [Design system and layouts](docs/DESIGN_SYSTEM.md)
+
 ## What it does
 
-- **Today** — the next period, its lesson, the day's timetable, a board-ready
-  quote and due tasks. One tap opens the lesson in a projector-friendly Class Mode.
+- **Today** shows the next period and its lesson, the day's timetable, tomorrow's
+  preparation, and due tasks. Open Class Mode, resume a draft, or start planning
+  from the dashboard.
 - **Planner** — a weekly timetable with recurring periods, holidays, cancellations,
   moved periods and spreadsheet import.
 - **Teaching assistant** — drafts lessons, quizzes and worksheets in English,
   Telugu or both, for any subject, through one short form. Every output is a draft
   the teacher edits and approves.
+- **Assistant chat** floats above the teaching workspace. Drag it by mouse or
+  touch, or focus the button and use the arrow keys. **Home** returns it to the
+  lower-right corner. The browser saves its position locally.
 - **Class Mode** — large type, one question at a time, diagrams, and an answer
-  reveal the teacher controls. Works offline for downloaded lessons.
+  reveal the teacher controls. Teachers can save lesson material to their
+  device. See [offline verification and limits](docs/STATUS.md).
 - **Review** — syllabus coverage, class results and recurring misconceptions, each
   suggestion linked to the record it came from.
 - **Resources** — a searchable library with explicit, reversible sharing.
@@ -37,7 +52,7 @@ ordinary row, so it flows through onboarding, the timetable, planning, AI,
 quizzes, Class Mode, offline downloads, reports and Excel import/export with no
 code change and no deployment.
 
-## Architecture in one paragraph
+## Architecture
 
 A React 19 PWA and a `/api` surface are served by **one Cloudflare Worker from one
 origin**, which removes CORS entirely and gives the eventual Android package a
@@ -68,15 +83,19 @@ npm run verify                     # lint, typecheck, tests, production build
 PostgreSQL in WebAssembly — so you can confirm the project is sound before
 connecting any service.
 
-To run the app locally you need a Supabase project; see
-[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
+For a signed-in local preview, configure a development Supabase project in
+`.dev.vars`, then apply the schema and bootstrap the first Owner.
+[Local setup and deployment](docs/DEPLOYMENT.md)
 
 ```bash
 npm run db:migrate -- --seed       # apply migrations, load seed functions
 npm run bootstrap:admin -- --email you@school.example --school "Your School"
-npm run dev                        # Vite on :5173, proxying /api
-npm run dev:worker                 # wrangler on :8787
 ```
+
+Run `npm run dev:worker` and `npm run dev` in separate terminals. Open
+[`/` for Teaching](http://localhost:5173/) and
+[`/office` for the school office](http://localhost:5173/office).
+To check the built PWA locally, run `npm run build` and then `npm run preview`.
 
 ## Commands
 
@@ -85,6 +104,7 @@ npm run dev:worker                 # wrangler on :8787
 | `npm run dev` | Vite dev server, proxying `/api` to the local Worker |
 | `npm run dev:worker` | `wrangler dev` on port 8787 |
 | `npm run build` | Production build, then a verified service-worker build |
+| `npm run preview` | Serve the built app through the local Worker |
 | `npm run verify` | lint → typecheck → tests → build. Use this before deploying |
 | `npm test` | Vitest, including integration tests against real Postgres |
 | `npm run lint` / `npm run typecheck` | ESLint (zero warnings) / both TypeScript projects |
@@ -164,19 +184,13 @@ Artifacts.
 
 ## Status
 
-Phases 1 to 3 of the brief are implemented, and the application is **deployed and
-working**: https://teachers.lessonwell.workers.dev, backed by a live Supabase
-project, with a real Super Admin sign-in reading real rows through the deployed
-Worker.
+An earlier build was verified at the [LessonWell deployment](https://teachers.lessonwell.workers.dev).
+The dashboard, staff roster, full-width layout, and movable assistant updates
+have been verified locally. `npm run verify` passed 854 tests and the production build.
 
-Still outstanding, because each needs a credential or a device: no live Gemini
-call has been made (so the AI assistant is switched off and the app degrades to
-manual editing, as designed), no invitation email has been sent, no push
-notification delivered, and the Android APK has not been built.
-
-[docs/STATUS.md](docs/STATUS.md) separates *planned*, *implemented*, *verified
-locally*, and *needs the owner* for every feature. Read it before trusting
-anything here to be production-ready.
+Reopening Downloads from a fresh offline launch is a known limitation. A
+classroom trial and verification on a phone with the installed PWA are still
+pending. [Verification and release status](docs/STATUS.md)
 
 ## Licence
 

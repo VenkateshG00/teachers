@@ -15,9 +15,12 @@ import { useCallback, useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { api } from '../lib/api.js';
 import { useAppState } from '../lib/app-state.js';
+import { OFFICE_PREFIX } from '../lib/door.js';
+import { SetTeacherAiLimitSchema } from '../../shared/api.js';
+import { Link } from '../lib/router.js';
 import { HolidayDialog } from '../components/HolidayDialog.js';
 import {
-  Badge, Button, Callout, Card, Dialog, SelectField, SkeletonLines, TextField,
+  Badge, Button, Callout, Card, Dialog, Form, SelectField, SkeletonLines, TextField,
 } from '../components/ui.js';
 import {
   AI_PROVIDER_LABELS,
@@ -43,13 +46,23 @@ interface Teacher {
   id: string;
   user_id: string | null;
   invited_email: string | null;
+  display_name: string | null;
   role: Role;
   status: 'invited' | 'active' | 'suspended';
   invited_at: string;
-  activated_at: string | null;
   suspended_reason: string | null;
   /** Null means this teacher follows the school's daily limit. */
   ai_daily_limit: number | null;
+}
+
+const STAFF_STATUS = {
+  active: { label: 'Active', tone: 'success' },
+  invited: { label: 'Invited', tone: 'warning' },
+  suspended: { label: 'Suspended', tone: 'danger' },
+} as const;
+
+function staffName(teacher: Teacher): string {
+  return teacher.display_name?.trim() || teacher.invited_email || 'Name unavailable';
 }
 
 /** As the server returns it: snake_case, straight from the workspaces row. */
@@ -118,13 +131,22 @@ export function AdminScreen(): ReactNode {
 
   return (
     <div className="stack">
-      {/* Matches the nav label. The screen holds the roster AND school
-          settings, so neither "Teachers" nor "Administration" alone was
-          honest; it previously called itself three different things in the
-          nav, the heading and the 404 fallback. */}
-      <h1>Teachers and school settings</h1>
+      <header className="office-hero">
+        <div>
+          <h1>Teachers and school settings</h1>
+          <p>Invite teachers, manage the school calendar, and set school-wide options.</p>
+        </div>
+        <div className="row-wrap">
+          <Link to={`${OFFICE_PREFIX}/timetable`} className="btn btn-primary">
+            School timetable <span aria-hidden="true">→</span>
+          </Link>
+          <Link to={`${OFFICE_PREFIX}/substitute`} className="btn btn-ghost">
+            Arrange cover
+          </Link>
+        </div>
+      </header>
 
-      <div className="row-wrap" role="tablist" aria-label="Administration sections">
+      <div className="row-wrap office-sections" role="group" aria-label="Administration sections">
         {(['teachers', 'settings', 'terms', 'usage', 'audit'] as const).map((key) => (
           <Button
             key={key}
@@ -174,9 +196,13 @@ function TeachersPanel(): ReactNode {
   const [inviteRole, setInviteRole] = useState<InvitableRole>('teacher');
   const [busy, setBusy] = useState(false);
   const [suspendTarget, setSuspendTarget] = useState<Teacher | null>(null);
+  const [limitTarget, setLimitTarget] = useState<Teacher | null>(null);
+  const [limitInput, setLimitInput] = useState('');
+  const [limitError, setLimitError] = useState<string | null>(null);
   const [viewing, setViewing] = useState<string | null>(null);
   const [viewed, setViewed] = useState<ViewAsResponse | null>(null);
   const [reason, setReason] = useState('');
+  const isOwner = me?.membership.role === 'super_admin';
 
   const load = useCallback(async (): Promise<void> => {
     setLoading(true);
@@ -218,104 +244,60 @@ function TeachersPanel(): ReactNode {
     }
   };
 
-  /**
-
-   * Open a read-only view of one teacher's own screens.
-
-   *
-
-   * No session change: the administrator stays themselves throughout, which is
-
-   * what makes this different from logging in as the teacher. The server
-
-   * records every call, because the person being read cannot see it happening.
-
-   */
-
   const openViewAs = async (teacher: Teacher): Promise<void> => {
-
     if (!teacher.user_id) return;
-
     setViewing(teacher.user_id);
-
     setError(null);
 
     try {
-
       setViewed(await api.get<ViewAsResponse>(`/api/admin/view-as/${teacher.user_id}`));
-
     } catch (caught) {
-
       setError(caught instanceof Error ? caught.message : 'Could not open that account.');
-
     } finally {
-
       setViewing(null);
-
     }
-
   };
 
-
-  /** Give one teacher a different daily allowance, or clear the override. */
-
-
-  const setAiLimit = async (teacher: Teacher, dailyLimit: number | null): Promise<void> => {
-
+  const saveAiLimit = async (): Promise<void> => {
+    if (!limitTarget || busy) return;
+    const value = limitInput.trim();
+    const limit = SetTeacherAiLimitSchema.safeParse({
+      dailyLimit: value === '' ? null : Number(value),
+    });
+    if (!limit.success) {
+      setLimitError('Enter a whole number from 0 to 500, or leave the field blank.');
+      return;
+    }
 
     setBusy(true);
-
-
-    setError(null);
-
-
+    setLimitError(null);
     try {
-
-
-      await api.patch(`/api/admin/teachers/${teacher.id}/ai-limit`, { dailyLimit });
-
-
-      await load();
-
-
-      setNotice(
-
-
-        dailyLimit === null
-
-
-          ? 'That teacher now follows the school limit.'
-
-
-          : `That teacher may now make ${dailyLimit} AI requests a day.`,
-
-
+      const { membership } = await api.patch<{
+        membership: { id: string; ai_daily_limit: number | null };
+      }>(`/api/admin/teachers/${limitTarget.id}/ai-limit`, limit.data);
+      setTeachers((current) =>
+        current.map((teacher) =>
+          teacher.id === membership.id
+            ? { ...teacher, ai_daily_limit: membership.ai_daily_limit }
+            : teacher,
+        ),
       );
-
-
+      setNotice(`AI allowance updated for ${staffName(limitTarget)}.`);
+      setLimitTarget(null);
     } catch (caught) {
-
-
-      setError(caught instanceof Error ? caught.message : 'Could not change that limit.');
-
-
+      setLimitError(caught instanceof Error ? caught.message : 'Could not change that limit.');
     } finally {
-
-
       setBusy(false);
-
-
     }
-
-
   };
-
-
 
   const setStatus = async (teacher: Teacher, status: 'active' | 'suspended'): Promise<void> => {
     setBusy(true);
     try {
-      await api.patch(`/api/admin/teachers/${teacher.id}/status`, { status, reason: reason.trim() });
+      await api.patch(`/api/admin/teachers/${teacher.id}/status`, {
+        status,
+        reason: status === 'suspended' ? reason.trim() : '',
+      });
       setNotice(
         status === 'suspended'
           ? 'Suspended. Their access stops on their very next request, even if they are already signed in.'
@@ -337,157 +319,187 @@ function TeachersPanel(): ReactNode {
       {notice ? <Callout tone="info">{notice}</Callout> : null}
 
       <Card
-        title="Teachers"
+        title="Staff roster"
         action={
-          <Button size="sm" variant="primary" onClick={() => setInviteOpen(true)}>
-            Invite a teacher
+          <Button variant="primary" onClick={() => setInviteOpen(true)}>
+            Invite staff
           </Button>
         }
       >
-          {/* Every school on its first day has no teachers, and the column
-              below would otherwise look broken rather than empty. */}
-          {!loading && teachers.filter((t) => t.role === 'teacher').length === 0 ? (
-            <Callout tone="info">
-              No teachers yet — only your own account. Invite one with the button above, and you
-              will be able to set a separate daily AI limit for them here.
-            </Callout>
-          ) : null}
         {loading ? (
           <SkeletonLines count={3} />
-        ) : (
-          <div className="table-scroll">
-            <table className="table">
-              <thead>
-                <tr>
-                  <th scope="col">Teacher</th>
-                  <th scope="col">Role</th>
-                  <th scope="col">Status</th>
-                  <th scope="col">AI a day</th>
-                  <th scope="col">Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {teachers.map((teacher) => (
-                  <tr key={teacher.id}>
-                    <td>
-                      {teacher.invited_email ?? 'Active account'}
-                      <br />
-                      <span className="text-sm text-muted">
-                        Invited {teacher.invited_at.slice(0, 10)}
+        ) : teachers.length > 0 ? (
+          <div className="staff-roster">
+            <div className="staff-roster-head" aria-hidden="true">
+              <span>Member</span>
+              <span>Role</span>
+              <span>Status</span>
+              <span>AI allowance</span>
+              <span>Actions</span>
+            </div>
+            <ul className="staff-roster-list" role="list" aria-label="Staff members">
+              {teachers.map((teacher) => {
+                const name = staffName(teacher);
+                const status = STAFF_STATUS[teacher.status];
+                const isOwnAccount = teacher.user_id === me?.user.id;
+                // The Worker enforces these checks. The roster only offers actions the signed-in role can use.
+                const canChangeAccess = !isOwnAccount && (isOwner || teacher.role === 'teacher');
+                const canView =
+                  isOwner && !isOwnAccount && teacher.status === 'active' && teacher.user_id;
+                const canSetLimit = isOwner && teacher.status === 'active';
+                const canAct = canView || canChangeAccess;
+
+                return (
+                  <li className="staff-row" key={teacher.id}>
+                    <div className="staff-name">
+                      <strong>{name}</strong>
+                      {isOwnAccount ? <span className="staff-meta">Your account</span> : null}
+                      {teacher.invited_email && teacher.invited_email !== name ? (
+                        <span className="staff-meta">{teacher.invited_email}</span>
+                      ) : null}
+                      <span className="staff-meta">
+                        Invited{' '}
+                        <time dateTime={teacher.invited_at}>{teacher.invited_at.slice(0, 10)}</time>
                       </span>
-                    </td>
-                    {/* Was `role === 'super_admin' ? 'Super Admin' : 'Teacher'`,
-                        which labelled an administrator "Teacher" -- a two-way
-                        check on a three-value enum. Driven off ROLE_LABELS so
-                        a fourth role cannot reintroduce it. */}
-                    <td>{ROLE_LABELS[teacher.role] ?? teacher.role}</td>
-                    <td>
-                      <Badge
-                        tone={
-                          teacher.status === 'active'
-                            ? 'success'
-                            : teacher.status === 'suspended'
-                              ? 'danger'
-                              : 'warning'
-                        }
-                      >
-                        {teacher.status}
-                      </Badge>
+                    </div>
+                    <div className="staff-role">
+                      <span className="staff-field-label" aria-hidden="true">
+                        Role
+                      </span>
+                      {ROLE_LABELS[teacher.role]}
+                    </div>
+                    <div className="staff-status">
+                      <span className="staff-field-label" aria-hidden="true">
+                        Status
+                      </span>
+                      <Badge tone={status.tone}>{status.label}</Badge>
                       {teacher.suspended_reason ? (
-                        <p className="text-sm text-muted">{teacher.suspended_reason}</p>
+                        <p className="staff-meta">{teacher.suspended_reason}</p>
                       ) : null}
-                    </td>
-                    <td>
-                      {/*
-                        Only the owner may set this — it decides what the
-                        school spends. An administrator sees the number but
-                        gets no control, and the server refuses them anyway.
-                      */}
-                      {/*
-                        Any MEMBER, not only a role of 'teacher'. The owner and
-                        administrators generate lessons too, and their usage
-                        counts against the same school total — gating this on
-                        'teacher' meant a school with no teachers yet (which is
-                        every school on its first day) saw a column it could
-                        not use at all.
-                      */}
-                      {me?.membership.role === 'super_admin' && teacher.status === 'active' ? (
-                        <TextField
-                          label=""
-                          type="number"
-                          value={teacher.ai_daily_limit === null ? '' : String(teacher.ai_daily_limit)}
-                          placeholder="school default"
-                          onChange={(value) => {
-                            const trimmed = value.trim();
-                            void setAiLimit(teacher, trimmed === '' ? null : Number(trimmed));
-                          }}
-                          hint={teacher.ai_daily_limit === null ? 'Follows the school' : undefined}
-                        />
-                      ) : (
-                        <span className="text-sm text-muted">
-                          {teacher.ai_daily_limit ?? 'school default'}
-                        </span>
-                      )}
-                    </td>
-                    <td>
-                      {/*
-                        The icon the owner asked for. Only for an ACTIVE
-                        teacher: there is nothing to look at on a pending
-                        invitation, and the route refuses a non-teacher unless
-                        the caller is the owner, so offering it would produce a
-                        403 rather than a view.
-                      */}
-                      {teacher.status === 'active' && teacher.user_id ? (
+                    </div>
+                    <div className="staff-allowance">
+                      <span className="staff-field-label" aria-hidden="true">
+                        AI allowance
+                      </span>
+                      <span>
+                        {teacher.ai_daily_limit === null
+                          ? 'School default'
+                          : `${teacher.ai_daily_limit} per day`}
+                      </span>
+                      {canSetLimit ? (
                         <Button
                           size="sm"
                           variant="ghost"
-                          loading={viewing === teacher.user_id}
-                          onClick={() => void openViewAs(teacher)}
-                          title={`See what ${teacher.invited_email ?? 'this teacher'} sees — read only`}
-                        >
-                          <span aria-hidden="true">◉</span> View as
-                        </Button>
-                      ) : null}
-                      {teacher.status === 'active' ? (
-                        <Button size="sm" variant="ghost" onClick={() => setSuspendTarget(teacher)}>
-                          Suspend
-                        </Button>
-                      ) : teacher.status === 'suspended' ? (
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          loading={busy}
-                          onClick={() => void setStatus(teacher, 'active')}
-                        >
-                          Reactivate
-                        </Button>
-                      ) : (
-                        <Button
-                          size="sm"
-                          variant="ghost"
+                          aria-label={`Edit limit for ${name}`}
                           onClick={() => {
-                            void api
-                              .delete(`/api/admin/invites/${teacher.id}`)
-                              .then(() => load())
-                              .catch(() => setError('Could not revoke that invitation.'));
+                            setLimitTarget(teacher);
+                            setLimitInput(teacher.ai_daily_limit?.toString() ?? '');
+                            setLimitError(null);
                           }}
                         >
-                          Revoke invite
+                          Edit limit
                         </Button>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+                      ) : null}
+                    </div>
+                    {canAct ? (
+                      <div className="staff-actions">
+                        {canView ? (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            loading={viewing === teacher.user_id}
+                            aria-label={`View as ${name}`}
+                            onClick={() => void openViewAs(teacher)}
+                          >
+                            View as
+                          </Button>
+                        ) : null}
+                        {canChangeAccess && teacher.status === 'active' ? (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            aria-label={`Suspend ${name}`}
+                            onClick={() => {
+                              setReason('');
+                              setSuspendTarget(teacher);
+                            }}
+                          >
+                            Suspend
+                          </Button>
+                        ) : null}
+                        {canChangeAccess && teacher.status === 'suspended' ? (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            loading={busy}
+                            aria-label={`Reactivate ${name}`}
+                            onClick={() => void setStatus(teacher, 'active')}
+                          >
+                            Reactivate
+                          </Button>
+                        ) : null}
+                        {canChangeAccess && teacher.status === 'invited' ? (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            aria-label={`Revoke invite for ${name}`}
+                            onClick={() => {
+                              void api
+                                .delete(`/api/admin/invites/${teacher.id}`)
+                                .then(() => load())
+                                .catch(() => setError('Could not revoke that invitation.'));
+                            }}
+                          >
+                            Revoke invite
+                          </Button>
+                        ) : null}
+                      </div>
+                    ) : null}
+                  </li>
+                );
+              })}
+            </ul>
           </div>
-        )}
+        ) : !error ? (
+          <Callout tone="info">Invited and active staff will appear here.</Callout>
+        ) : null}
       </Card>
+
+      <Dialog
+        title={limitTarget ? `AI allowance for ${staffName(limitTarget)}` : 'AI allowance'}
+        open={limitTarget !== null}
+        onClose={() => {
+          if (!busy) setLimitTarget(null);
+        }}
+      >
+        <Form onSubmit={() => void saveAiLimit()}>
+          <TextField
+            label="Daily AI requests"
+            type="number"
+            value={limitInput}
+            onChange={(value) => {
+              setLimitInput(value);
+              setLimitError(null);
+            }}
+            hint="Leave blank to use the school default."
+            error={limitError ?? undefined}
+            disabled={busy}
+          />
+          <div className="row-wrap staff-dialog-actions">
+            <Button variant="ghost" disabled={busy} onClick={() => setLimitTarget(null)}>
+              Cancel
+            </Button>
+            <Button type="submit" variant="primary" loading={busy}>
+              Save limit
+            </Button>
+          </div>
+        </Form>
+      </Dialog>
 
       <ViewAsDialog data={viewed} onClose={() => setViewed(null)} />
 
       <Dialog
-        title="Invite a teacher"
+        title="Invite staff"
         open={inviteOpen}
         onClose={() => setInviteOpen(false)}
         footer={
@@ -534,7 +546,7 @@ function TeachersPanel(): ReactNode {
       </Dialog>
 
       <Dialog
-        title="Suspend this teacher?"
+        title={suspendTarget ? `Suspend ${staffName(suspendTarget)}?` : 'Suspend account?'}
         open={suspendTarget !== null}
         onClose={() => setSuspendTarget(null)}
         footer={
@@ -553,8 +565,8 @@ function TeachersPanel(): ReactNode {
         }
       >
         <p>
-          They lose access immediately, including any session they already have open. Their
-          lessons and notes are kept and return if you reactivate them.
+          They lose access immediately, including any session they already have open. Their lessons
+          and notes are kept and return if you reactivate them.
         </p>
         <TextField label="Reason (recorded in the audit log)" value={reason} onChange={setReason} />
       </Dialog>

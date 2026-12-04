@@ -22,7 +22,7 @@
  * anonymous visitor would be served.
  */
 
-import { precacheAndRoute, cleanupOutdatedCaches } from 'workbox-precaching';
+import { precacheAndRoute, cleanupOutdatedCaches, matchPrecache } from 'workbox-precaching';
 
 declare const self: ServiceWorkerGlobalScope & {
   __WB_MANIFEST: { url: string; revision: string | null }[];
@@ -118,9 +118,8 @@ self.addEventListener('fetch', (event: FetchEvent) => {
       try {
         return await fetch(request);
       } catch {
-        const cache = await caches.open('workbox-precache-v2-' + self.registration.scope);
-        const cached =
-          (await cache.match('/index.html')) ?? (await caches.match('/index.html'));
+        // Workbox stores the shell under a revisioned cache key.
+        const cached = await matchPrecache('/index.html');
         return cached ?? new Response('Offline', { status: 503, statusText: 'Offline' });
       }
     })(),

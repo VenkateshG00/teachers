@@ -37,11 +37,12 @@
   .btn,
   .class-mode-bar { display: none !important; }
 
-  .app-main { padding: 0; }
-  .app-body { max-width: none; }
+  .app-body > .app-main { padding: 0; }
+  .app-body { display: block; }
 
   .card, .section-editor {
     border: 1px solid var(--c-border);
+    box-shadow: none;
     break-inside: avoid;
     page-break-inside: avoid;
   }
@@ -90,9 +91,9 @@
  * with the rest of the text cut off.
  */
 .print-sheet {
-  max-width: 48rem;
-  margin: 0 auto;
-  padding: var(--space-5);
+  width: min(48rem, calc(100% - 2 * var(--page-gutter)));
+  margin-inline: auto;
+  padding-block: var(--page-block-space);
 }
 
 .print-head h1 {
@@ -121,7 +122,7 @@
 
 @media print {
   .print-sheet {
-    max-width: none;
+    width: auto;
     padding: 0;
   }
 

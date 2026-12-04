@@ -46,6 +46,8 @@ if (!existsSync(resolve(OUT_DIR, 'index.html'))) {
 await build({
   configFile: false,
   logLevel: 'warn',
+  // Vite library builds preserve process.env, but Workbox runs in a browser service worker.
+  define: { 'process.env.NODE_ENV': JSON.stringify('production') },
   build: {
     outDir: TEMP_DIR,
     emptyOutDir: true,
@@ -133,6 +135,10 @@ const missing = required.filter((needle) => !generated.includes(needle));
 
 if (generated.includes('__WB_MANIFEST')) {
   console.error('build-sw: the manifest placeholder was not replaced.');
+  process.exit(1);
+}
+if (/\bprocess\.env\b/.test(generated)) {
+  console.error('build-sw: the worker still references Node process.env.');
   process.exit(1);
 }
 if (missing.length > 0) {

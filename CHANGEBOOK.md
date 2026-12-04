@@ -14,6 +14,41 @@ if it were finished; [docs/STATUS.md](docs/STATUS.md) holds the full picture.
 
 ## [Unreleased]
 
+### Changed — movable assistant
+
+The assistant starts in the lower-right corner of the teaching workspace and
+can be moved by mouse, touch, or keyboard. The browser remembers its position.
+The chat panel opens beside the button where space allows.
+
+### Changed — page gutters and workspace width
+
+The teacher and school office workspaces span the viewport, with the desktop
+sidebar at the left edge and main content using the remaining width. Shared
+internal padding scales from 12px to 24px and accounts for device safe areas.
+Planner uses the available space for its day columns. Sign-in, onboarding, forms
+and print previews use narrower content widths for readability.
+
+### Changed — role-aware dashboards and staff roster
+
+The school office roster shows member names, roles and statuses, with a compact
+desktop layout and labelled cards on phones. The Owner edits AI allowances in a
+dialog with an explicit Save action. The roster offers member actions according
+to the signed-in role and identifies the signed-in account. Today links directly
+from its timetable to the current week.
+
+### Changed — resume and plan from Today
+
+Today links directly to the teacher’s most recently updated draft and keeps planning
+and the full lesson library available. A planning link from Today selects the exact
+period in Planner and offers a pre-filled Assistant action next to its details.
+
+### Changed — shared workspace theme
+
+The teacher and school-office sign-in pages now have distinct introductions and a
+shared sign-in form. Both workspaces use the same page-heading scale, card and input
+styles, table headers, and active navigation treatments. The office overview links
+directly to the school timetable and class cover.
+
 ### Changed — Today dashboard
 
 The next period leads with its time, room, lesson title and readiness. The card moves to
@@ -21,6 +56,17 @@ the next class as the day progresses. Teachers can draft a lesson or open My les
 directly. The timetable, tomorrow’s preparation and due tasks get more space on
 desktop and stack in reading order on phones. Changed and cancelled periods stay visible
 even when the day has no active classes. The board quote follows the work for the day.
+
+The visual update gives the next class a separate panel for start and end times, a
+white primary action, and more prominent subject typography. Today also shows
+the day’s scheduled period count and gives each planning shortcut a distinct icon.
+The dashboard uses the teacher palette, the shared content width and the 900px layout
+switch used on Planner and My lessons.
+
+### Fixed — PWA registration and offline links
+
+The production service worker now builds Workbox for the browser and resolves the
+revisioned app shell through Workbox when a deep link opens offline.
 
 ### Added — two doors: a teacher app and a school office
 

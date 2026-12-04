@@ -313,7 +313,7 @@ export function AssistantScreen(): ReactNode {
     : false;
 
   return (
-    <div className="stack">
+    <div className="stack workspace-form">
       <div>
         <h1>Teaching assistant</h1>
         <p className="text-muted">

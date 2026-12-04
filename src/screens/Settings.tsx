@@ -282,7 +282,7 @@ export function SettingsScreen(): ReactNode {
   };
 
   return (
-    <div className="stack">
+    <div className="stack workspace-form">
       <h1>Settings</h1>
 
       {notice ? <Callout tone="success">{notice}</Callout> : null}

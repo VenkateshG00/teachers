@@ -1,6 +1,8 @@
 # Implementation status
 
-**Last updated:** 2026-12-02 · repository revision `921dc45` deployed
+**Last updated:** 2026-12-04. The desktop and mobile workspace updates below
+have been verified locally. Earlier deployment checks record their date and
+revision separately.
 
 This document separates four different things, because conflating them is how a
 project comes to look finished and is not:
@@ -19,6 +21,81 @@ test, the test is named.
 
 ## 1. Verification actually performed
 
+### Movable teaching assistant · 2026-12-04
+
+- **Verified locally.** Chromium checked mouse and keyboard movement, simulated
+  touch drag and cancellation, tap to open, and focus return on close. The
+  button saved its position across reloads, stayed within bounds after resizing
+  or rotating, and cleared the phone tab bar. The panel opened within the
+  available space and kept the conversation across teacher routes.
+- **Verified locally.** The assistant stayed out of the school office, Class
+  Mode, sign-in and print. The built-in help still answered in the panel.
+  `npm run verify` passed all 854 tests and the production build.
+- **Pending.** This update has yet to be deployed or checked in a physically
+  installed mobile PWA.
+
+### Workspace margins and gutters · 2026-12-04
+
+- **Verified locally.** Chromium measured alignment and horizontal overflow on
+  15 teacher routes and six office routes at 320, 900 and 1672 CSS pixels. Both
+  workspace frames were also checked at 390, 768, 1920, 2560 and 3342 CSS pixels.
+  The workspace reached both viewport edges at each width, with 12–24px of
+  internal padding. The desktop sidebar sat flush against the main area.
+- **Verified locally.** Chromium checked Today during and after the teaching day
+  at 320, 1672 and 3342 CSS pixels. The Today and office keyboard checks covered
+  the skip link, visible focus and action order. Sampled text on the two
+  dashboards measured at least 5.30:1.
+- **Verified locally.** Both sign-in layouts, onboarding, the inline assistant
+  panel, Planner's seven-day layout, Class Mode, the lesson print preview and
+  the pupil worksheet were checked with synthetic data. Chromium print emulation
+  hid the controls and used the print-specific page spacing.
+- **Verified locally.** `npm run verify` passed all 854 tests and the production
+  build. The spacing changes were reviewed in the local build.
+- **Pending.** This spacing update has yet to be deployed or checked on an
+  installed PWA on a physical device.
+
+### Role dashboards and populated roster · 2026-12-04
+
+- **Verified locally.** Chromium rendered the Teacher, Administrator and Owner
+  dashboards at 320, 390, 900 and 1672 CSS pixels with synthetic staff and lesson
+  data. The legacy `/admin` address led the Owner to the school office. The office
+  showed names and statuses, and hid actions the signed-in role could not use.
+- **Verified locally.** In the Owner's AI allowance dialog, typing made no write.
+  An invalid value showed an error, saving used a single request, and clearing
+  the value restored the school default. Keyboard checks verified focus enters
+  the assistant panel and returns to the inline launcher on Today. The
+  timetable's week link remained reachable.
+- **Verified locally.** `npm run verify` passed all 854 tests and built the app.
+- **Deployment evidence.** The live site served a different client build during
+  this check. The refreshed dashboards were verified in the local build.
+
+### Resume and plan from Today · 2026-12-04
+
+- **Verified locally.** Chromium checks at 320, 390 and 1440 CSS pixels verified the
+  recent draft shortcut, selected a period from Today, followed keyboard focus into
+  Planner, and opened the Assistant with its subject, class, period and date filled in.
+  The desktop check also opened the draft editor. Synthetic data covered a missing
+  period, an existing attached lesson, an invalid date and a failed draft lookup.
+- **Verified locally.** `npm run verify` passed all 854 tests and the production
+  build. Both sign-in pages and the development API health endpoint responded.
+- **Needs device verification.** These checks used browser emulation and sample
+  accounts. A classroom walkthrough on a physical device remains outstanding.
+
+### Shared workspace theme · 2026-12-04
+
+- **Verified locally.** The teacher and office sign-in pages use role-specific
+  introductions and the same form. Chromium checked their layouts and password
+  and link modes at 320 and 1440 CSS pixels. Simulated sign-in link requests
+  produced the generic confirmation for both pages.
+- **Verified locally.** Chromium rendered 15 teacher routes and six office routes with
+  synthetic data at 320, 390 and 1440 CSS pixels. Both workspaces kept the shared content
+  width. The checks also covered keyboard focus on Today, the office skip link,
+  and the 320px office header for an Administrator.
+- **Verified locally.** `npm run verify` passed all 854 tests and the production build.
+  The service worker build precached 10 files.
+- **Needs further verification.** These route checks used sample data and focused on layout.
+  Live sign-in, a physical PWA install and a screen-reader walkthrough were outside this check.
+
 ### Today dashboard · 2026-12-04
 
 - **Verified locally.** `npm run verify` exited 0. ESLint, both TypeScript projects,
@@ -30,10 +107,34 @@ test, the test is named.
   destinations, lesson status changes during the day, bilingual quote text, a holiday with
   cancelled periods, refresh failure, and teacher, owner and suspended views. The lowest
   computed text contrast in the populated dashboard was 5.30:1.
+- **Verified after the visual update.** `npm run verify` again passed all 854 tests and
+  built the app. Chromium repeated the five viewport checks, opened Class Mode with
+  the keyboard, and checked that long lesson and room names fit at 320 and 1200 CSS
+  pixels. The new forest card’s mint text measured at least 5.20:1 against the
+  brightest gradient and curve combination.
 - **Needs device or live verification.** A deployed session, a physical Android device,
   screen-reader use and the offline Downloads handoff were outside this local check.
-  Today opens Planner at the right week for a period without a lesson. Selecting that
-  period in Planner remains an extra step.
+
+### Two-door dashboard and PWA cross-check · 2026-12-04
+
+- **Verified locally.** Today and Planner have the same content width. Chromium verified the
+  shared teacher green, the slate-blue office and their browser theme colours. The dashboard
+  checks covered five viewport sizes, with the earliest desktop layout at 900px. The lowest
+  computed text contrast was 5.30:1 in the populated screen and 5.15:1 for the soft primary
+  text against the brightest point of the lead card’s decorative pattern.
+- **Verified locally.** In a fresh Chromium session on the HTTPS preview, the built
+  standalone manifest loaded and the service worker activated. With the network disabled,
+  both `/` and `/downloads` loaded the cached app shell and showed the connection error
+  for a signed-out session. The API health request failed offline as expected. The office
+  bundle was absent from Cache Storage.
+- **Verified locally.** `npm run verify` passed all 854 tests. The 30 door and bundle tests
+  also passed when rerun against the final build.
+- **Known limitation, reproduced locally.** A signed-in teacher with a saved
+  lesson in IndexedDB could see it in Downloads while connected. Reopening
+  `/downloads` offline loaded the cached shell, then stopped at the startup
+  error because `/api/config` was unreachable. The lesson remained on the device.
+- **Needs device verification.** A physical-device install and reopening a saved lesson in
+  airplane mode remain unverified.
 
 ### Earlier verification · 2026-12-02
 

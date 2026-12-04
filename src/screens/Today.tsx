@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { api, ApiClientError } from '../lib/api.js';
 import { useAppState } from '../lib/app-state.js';
+import { assistantPathForPeriod } from '../lib/period-links.js';
 import { Link } from '../lib/router.js';
 import { Badge, Callout, Card, ErrorState, SkeletonLines } from '../components/ui.js';
 import { formatTimeLabel, formatDateLabel, relativeMinutes } from '../../shared/time.js';
@@ -18,6 +19,11 @@ interface TodayResponse {
   toPrepare: string[];
 }
 
+interface RecentDraft {
+  id: string;
+  title: string;
+}
+
 function plannerPath(period: ResolvedPeriod): string {
   return `/planner?date=${period.date}&period=${encodeURIComponent(period.key)}`;
 }
@@ -26,6 +32,7 @@ export function TodayScreen(): ReactNode {
   const { online, language } = useAppState();
   const [data, setData] = useState<TodayResponse | null>(null);
   const [subjects, setSubjects] = useState<Record<string, string>>({});
+  const [recentDrafts, setRecentDrafts] = useState<RecentDraft[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [, setTick] = useState(0);
@@ -58,6 +65,23 @@ export function TodayScreen(): ReactNode {
   }, [load]);
 
   useEffect(() => {
+    if (!data) return;
+    const controller = new AbortController();
+    // The timetable should render even when the lesson library is slow or unavailable.
+    void api
+      .get<{ lessons: RecentDraft[] }>('/api/lessons?scope=mine&status=draft&limit=2', {
+        signal: controller.signal,
+      })
+      .then(({ lessons }) => {
+        if (!controller.signal.aborted) setRecentDrafts(lessons);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setRecentDrafts([]);
+      });
+    return () => controller.abort();
+  }, [data]);
+
+  useEffect(() => {
     const timer = setInterval(() => setTick((tick) => tick + 1), 60_000);
     return () => clearInterval(timer);
   }, []);
@@ -67,6 +91,7 @@ export function TodayScreen(): ReactNode {
   const tomorrow = data?.tomorrow;
   // Use the clock on each tick so the lead card advances with the timetable.
   const current = day ? findCurrentPeriod(day, now) : null;
+  const recentDraft = recentDrafts.find((draft) => draft.id !== current?.period.plan?.lessonId);
   const toPrepare =
     data && tomorrow
       ? tomorrow.periods.filter((period) => data.toPrepare.includes(period.key))
@@ -162,21 +187,56 @@ export function TodayScreen(): ReactNode {
 
             <Card title="Plan & resume" className="today-shortcuts">
               <div className="today-shortcut-list">
+                {recentDraft ? (
+                  <Link
+                    to={`/lessons/${recentDraft.id}`}
+                    className="today-shortcut today-shortcut-resume"
+                  >
+                    <span className="today-shortcut-icon" aria-hidden="true">
+                      ✎
+                    </span>
+                    <span>
+                      Resume draft
+                      <span className="today-row-detail text-sm text-muted">
+                        {recentDraft.title}
+                      </span>
+                    </span>
+                    <span className="today-arrow" aria-hidden="true">
+                      →
+                    </span>
+                  </Link>
+                ) : null}
                 <Link to="/assistant" className="today-shortcut">
-                  <span className="today-shortcut-icon" aria-hidden="true">+</span>
+                  <span className="today-shortcut-icon" aria-hidden="true">
+                    +
+                  </span>
                   Draft a lesson
-                  <span className="today-arrow" aria-hidden="true">↗</span>
+                  <span className="today-arrow" aria-hidden="true">
+                    →
+                  </span>
                 </Link>
                 <Link to="/lessons" className="today-shortcut">
-                  <span className="today-shortcut-icon today-shortcut-library" aria-hidden="true">▤</span>
+                  <span className="today-shortcut-icon today-shortcut-library" aria-hidden="true">
+                    ▤
+                  </span>
                   My lessons
-                  <span className="today-arrow" aria-hidden="true">↗</span>
+                  <span className="today-arrow" aria-hidden="true">
+                    →
+                  </span>
                 </Link>
               </div>
             </Card>
 
             {day && (day.periods.length > 0 || day.cancelled.length > 0) ? (
-              <Card title="Today’s timetable" className="today-timetable">
+              <Card
+                title="Today’s timetable"
+                className="today-timetable"
+                action={
+                  <Link to={`/planner?date=${data.date}`} className="btn btn-ghost">
+                    View week
+                  </Link>
+                }
+              >
                 <div className="period-list today-period-list">
                   {day.periods.map((period) => (
                     <PeriodRow
@@ -222,7 +282,7 @@ export function TodayScreen(): ReactNode {
                         <Link
                           key={period.key}
                           className="period-row today-prep-row"
-                          to={`/assistant?subject=${period.subjectId}&class=${period.classId}&period=${encodeURIComponent(period.key)}&date=${period.date}`}
+                          to={assistantPathForPeriod(period)}
                         >
                           <time className="period-time" dateTime={period.startTime}>
                             {formatTimeLabel(period.startTime)}
@@ -321,26 +381,36 @@ function NextPeriodCard({
 
   return (
     <section className="today-lead today-lead-period" aria-labelledby="today-period-title">
-      <div className="today-phase">
-        <span className="today-phase-label">{label}</span>
-        {!inProgress ? (
-          <span>{relativeMinutes(minutesUntil(period, now, timezone))}</span>
-        ) : null}
+      <div className="today-period-header">
+        <div className="today-period-context">
+          <div className="today-phase">
+            <span className="today-phase-label">{label}</span>
+            {!inProgress ? (
+              <span>{relativeMinutes(minutesUntil(period, now, timezone))}</span>
+            ) : null}
+          </div>
+          <h2 id="today-period-title">{subjectName}</h2>
+          {period.periodLabel || period.room ? (
+            <p className="today-period-meta">
+              {[period.periodLabel, period.room].filter(Boolean).join(' · ')}
+            </p>
+          ) : null}
+        </div>
+        <dl className="today-period-clock">
+          <div>
+            <dt>{inProgress ? 'Started' : 'Starts'}</dt>
+            <dd>
+              <time dateTime={period.startTime}>{formatTimeLabel(period.startTime)}</time>
+            </dd>
+          </div>
+          <div>
+            <dt>Ends</dt>
+            <dd>
+              <time dateTime={period.endTime}>{formatTimeLabel(period.endTime)}</time>
+            </dd>
+          </div>
+        </dl>
       </div>
-      <h2 id="today-period-title">{subjectName}</h2>
-      {period.periodLabel || period.room ? (
-        <p className="today-period-meta">{[period.periodLabel, period.room].filter(Boolean).join(' · ')}</p>
-      ) : null}
-      <dl className="today-period-clock">
-        <div>
-          <dt>{inProgress ? 'Started' : 'Starts'}</dt>
-          <dd><time dateTime={period.startTime}>{formatTimeLabel(period.startTime)}</time></dd>
-        </div>
-        <div>
-          <dt>Ends</dt>
-          <dd><time dateTime={period.endTime}>{formatTimeLabel(period.endTime)}</time></dd>
-        </div>
-      </dl>
       {period.changed ? (
         <p className="today-period-meta">
           {period.changed.kind === 'moved'

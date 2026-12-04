@@ -6,16 +6,17 @@
  * resolved TeachingDay structures the server builds.
  */
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { ApiClientError, api, downloadBlob } from '../lib/api.js';
 import { useAppState } from '../lib/app-state.js';
+import { assistantPathForPeriod } from '../lib/period-links.js';
 import { HolidayDialog } from '../components/HolidayDialog.js';
-import { useNavigate, useRoute } from '../lib/router.js';
+import { Link, useNavigate, useRoute } from '../lib/router.js';
 import {
   Badge, Button, Callout, Card, Dialog, EmptyState, SelectField, SkeletonLines, TextField,
 } from '../components/ui.js';
-import { addDays, startOfWeek, todayInZone, formatTimeLabel, formatDateLabel, weekDates } from '../../shared/time.js';
+import { addDays, startOfWeek, todayInZone, formatTimeLabel, formatDateLabel, isIsoDate, weekDates } from '../../shared/time.js';
 import { WEEKDAYS, WEEKDAY_LABELS } from '../../shared/constants.js';
 import type { ResolvedPeriod, TeachingDay } from '../../shared/day.js';
 
@@ -40,11 +41,16 @@ export function PlannerScreen(): ReactNode {
   const route = useRoute();
   const timezone = config?.timezone ?? 'Asia/Kolkata';
 
-  const [anchor, setAnchor] = useState(() => route.search.get('date') ?? todayInZone(timezone));
+  const requestedDate = route.search.get('date');
+  const requestedPeriod = route.search.get('period');
+  const [anchor, setAnchor] = useState(() =>
+    isIsoDate(requestedDate) ? requestedDate : todayInZone(timezone),
+  );
   const [days, setDays] = useState<TeachingDay[]>([]);
   const [subjects, setSubjects] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const selectedHeading = useRef<HTMLHeadingElement>(null);
 
   /* ---------------------------------------------------- editing the timetable */
   const [classes, setClasses] = useState<{ id: string; label: string }[]>([]);
@@ -68,6 +74,19 @@ export function PlannerScreen(): ReactNode {
   const week = weekDates(anchor);
   const from = week[0]!;
   const to = week[6]!;
+  const inRequestedWeek = isIsoDate(requestedDate) && requestedDate >= from && requestedDate <= to;
+  const showSelection = Boolean(requestedPeriod && inRequestedWeek && !loading && !error);
+  const selectedPeriod = showSelection
+    ? days
+        .find((day) => day.date === requestedDate)
+        ?.periods.find((period) => period.key === requestedPeriod)
+    : undefined;
+
+  useEffect(() => {
+    if (selectedPeriod && document.activeElement === document.body) {
+      selectedHeading.current?.focus({ preventScroll: true });
+    }
+  }, [selectedPeriod]);
 
   /*
    * Which date the toolbar's one-off period starts on: today when the week on
@@ -213,6 +232,41 @@ export function PlannerScreen(): ReactNode {
           </Button>
         </div>
       </div>
+
+      {selectedPeriod ? (
+        <section className="card planner-selection" aria-labelledby="selected-period-heading">
+          <div className="stack-sm">
+            <div className="text-sm text-muted">Selected period</div>
+            <h2 id="selected-period-heading" tabIndex={-1} ref={selectedHeading}>
+              {subjects[selectedPeriod.subjectId] ?? 'Lesson'}
+            </h2>
+            <p className="text-sm text-muted">
+              {[
+                formatDateLabel(selectedPeriod.date, timezone),
+                `${formatTimeLabel(selectedPeriod.startTime)}–${formatTimeLabel(selectedPeriod.endTime)}`,
+                selectedPeriod.periodLabel,
+                selectedPeriod.room,
+              ]
+                .filter(Boolean)
+                .join(' · ')}
+            </p>
+          </div>
+          <Link
+            className="btn btn-primary"
+            to={
+              selectedPeriod.plan
+                ? `/lessons/${selectedPeriod.plan.lessonId}`
+                : assistantPathForPeriod(selectedPeriod)
+            }
+          >
+            {selectedPeriod.plan ? 'Open lesson' : 'Draft this lesson'}
+          </Link>
+        </section>
+      ) : showSelection ? (
+        <Callout tone="info">
+          This period is no longer scheduled at that time. Check the week below for changes.
+        </Callout>
+      ) : null}
 
       <div className="row-wrap no-print">
         <Button size="sm" variant="primary" onClick={() => setAddOpen(true)}>
@@ -376,14 +430,11 @@ export function PlannerScreen(): ReactNode {
                   <div key={period.key} className="stack-sm">
                   <button
                     type="button"
-                    className="period-row"
+                    className={selectedPeriod === period ? 'period-row planner-period-selected' : 'period-row'}
                     style={{ gridTemplateColumns: '1fr' }}
                     onClick={() => {
                       if (period.plan) navigate(`/lessons/${period.plan.lessonId}`);
-                      else
-                        navigate(
-                          `/assistant?subject=${period.subjectId}&class=${period.classId}&period=${encodeURIComponent(period.key)}&date=${period.date}`,
-                        );
+                      else navigate(assistantPathForPeriod(period));
                     }}
                   >
                     <span className="period-time">

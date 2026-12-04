@@ -194,8 +194,9 @@ prepare". [src/screens/Today.tsx](../src/screens/Today.tsx), served by `GET /api
 **User flow.** Open the app → Today loads today and tomorrow as resolved teaching days → the
 next-period card appears at the top → tap `Open Class Mode` for an approved lesson,
 `Review draft` for a draft, or `Plan this lesson` if there is no lesson attached. Teachers
-can open the Assistant or My lessons alongside the lead card. The dashboard also shows the
-full timetable, cancelled periods, tomorrow’s unprepared periods, tasks and the board quote.
+can resume their most recently updated draft outside the lead card, start in the Assistant,
+or open My lessons. The dashboard also shows the full timetable, cancelled periods,
+tomorrow’s unprepared periods, tasks and the board quote.
 
 **Inputs.** Nothing the teacher types. The server reads recurring `schedule_slots`,
 `period_exceptions`, `calendar_days`, `extra_periods` and attached lessons, and collapses them
@@ -214,8 +215,8 @@ up to five due tasks.
 - The relative label stays current without a reload: a 60-second interval re-renders the
   screen.
 - A timetable row with a lesson opens `/lessons/:id`. A row without a lesson opens Planner
-  for the period’s week. From Planner or Today’s tomorrow list, the Assistant opens with
-  `subject`, `class`, `period` and `date` pre-filled in the query string.
+  with the period selected and a direct draft action. From that action or Today’s tomorrow list,
+  the Assistant opens with `subject`, `class`, `period` and `date` pre-filled in the query string.
 - Cancelled periods are listed separately, struck through, with the exception kind as a badge,
   and are excluded from `periods`.
 - A whole-day holiday or non-teaching day shows the calendar label and the statement that no

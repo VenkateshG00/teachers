@@ -2,13 +2,14 @@
 
 This document records the design system as implemented. Every value below is taken from
 [src/styles/tokens.css](../src/styles/tokens.css), [src/styles/base.css](../src/styles/base.css),
-[src/styles/app.css](../src/styles/app.css) and [src/styles/print.css](../src/styles/print.css), and
+[src/styles/app.css](../src/styles/app.css), [src/styles/office.css](../src/styles/office.css) and
+[src/styles/print.css](../src/styles/print.css), and
 every component behaviour from [src/components/ui.tsx](../src/components/ui.tsx) and
 [src/components/Diagram.tsx](../src/components/Diagram.tsx). Where something is defined but not
 yet used, it says so.
 
-The four stylesheets are imported in order by [src/main.tsx](../src/main.tsx): tokens, then base,
-then app, then print.
+[src/main.tsx](../src/main.tsx) imports tokens, base styles, app styles, office overrides,
+and print styles in that order.
 
 ---
 
@@ -32,7 +33,7 @@ The principles the code actually enforces:
    way forward cannot be built by forgetting it.
 4. **Legibility before decoration.** A warm paper background rather than pure white, because a
    classroom is brightly lit and a pure white phone surface is tiring across a school day.
-   Shadows are faint. The Today next-period card uses a solid forest surface to
+   Shadows are faint. The Today next-period card uses the shared primary green to
    make the classroom action easy to locate.
 5. **The classroom is a different device.** Class Mode is not the phone layout scaled up; it
    redefines the type scale and the colours for a projector at the back of a room.
@@ -46,11 +47,16 @@ The principles the code actually enforces:
 
 ## 2. Brand
 
+The theme takes its cues from classroom materials. Warm paper and white cards support
+reading and editing, and ruled panels identify entry points and the office overview.
+Teacher green denotes teaching work. Slate blue denotes school administration. Both
+workspaces share the same page width, typography, spacing and component styles.
+
 - **Name.** Configurable. `VITE_APP_NAME` is baked into the PWA manifest at build time
   ([vite.config.ts](../vite.config.ts)), `APP_NAME` is a Worker var
   ([wrangler.jsonc](../wrangler.jsonc)), and the header and sign-in screen read the name from the
   public config with `LessonWell` as the fallback.
-- **Mark.** A 26×26px rounded square (`--radius-sm`) in `--c-primary` with the letter `L` in
+- **Mark.** A 32×32px rounded square (`--radius-md`) in `--c-primary` with the letter `L` in
   white at `--text-sm`, centred with `display: grid; place-items: center`. It is `aria-hidden`;
   the accessible name comes from the link's `aria-label` ("<app name> home"). There is no logo
   asset.
@@ -74,8 +80,7 @@ The principles the code actually enforces:
 ## 3. Colour palette
 
 Every value is a custom property on `:root` in
-[src/styles/tokens.css](../src/styles/tokens.css). The contrast figures are the ones recorded in
-the token comments.
+[src/styles/tokens.css](../src/styles/tokens.css). Contrast figures below use the listed colours against the surfaces where they appear.
 
 ### Surfaces
 
@@ -95,65 +100,83 @@ the token comments.
 | `--c-primary-soft` | `#e7f0ec` | Active sidebar item background, pressed mode button, the in-progress timetable row, diagram fills |
 | `--c-primary-contrast` | `#ffffff` | Text on primary |
 | `--c-accent` | `#b4541f` | Defined; used as a token only — no component references it directly |
-| `--c-accent-soft` | `#fbeee6` | The quote card background |
+| `--c-accent-soft` | `#fbeee6` | Defined for warm accent surfaces |
 
-### Text — with the measured ratios from the comments
+### Text
 
 | Token | Value | Noted contrast | Permitted use |
 |---|---|---|---|
-| `--c-text` | `#1c1a17` | **14.8:1 on `--c-bg`** | All body text |
-| `--c-text-muted` | `#5c574f` | **6.9:1 on `--c-bg` — passes AA for body text** | Secondary text, hints, table headers, captions |
-| `--c-text-faint` | `#847d72` | **4.6:1 on `--c-bg` — large text and icons only** | Column labels, sidebar group labels; not body text |
+| `--c-text` | `#1c1a17` | **16.50:1 on `--c-bg`** | All body text |
+| `--c-text-muted` | `#5c574f` | **6.81:1 on `--c-bg`** | Secondary text, hints, table headers, captions |
+| `--c-text-faint` | `#6d675c` | **5.33:1 on `--c-bg`** | Column labels and sidebar group labels |
 | `--c-text-inverse` | `#ffffff` | — | Text on primary, danger and toast surfaces |
-
-The 4.6:1 token is explicitly restricted by its own comment, and the two places it is used —
-`.bilingual-column-label` and `.sidebar-group-label` — are both uppercase letter-spaced labels
-rather than prose.
 
 ### Lines and focus
 
 | Token | Value | Use |
 |---|---|---|
 | `--c-border` | `#ddd8d0` | Card, row, table and header borders |
-| `--c-border-strong` | `#bdb6ab` | Input borders, secondary button border, dashed empty-state border, spinner track |
+| `--c-border-strong` | `#8b8478` | Input and secondary action borders (3.70:1 on white), dashed empty-state border, spinner track |
 | `--c-focus` | `#1f5f4f` | The focus ring colour |
+| `--c-scrim` | `rgb(28 26 23 / 0.45)` | Modal dialog backdrop |
 
 ### Status
 
 | Role | Solid | Soft | Used by |
 |---|---|---|---|
 | Success | `--c-success` `#246b45` | `--c-success-soft` `#e4f2ea` | `Badge success`, `Callout success`, `SaveStatus saved`, the answer reveal panel, `.toast-success` |
-| Warning | `--c-warning` `#8a5a00` | `--c-warning-soft` `#fdf1da` | `Badge warning`, `Callout warning`, `SaveStatus unsaved`, the offline banner (with a hard-coded `#f0dfc0` border), the amber quota fill |
-| Danger | `--c-danger` `#a32b1c` | `--c-danger-soft` `#fbe9e6` | `Badge danger`, `Callout danger`, `.btn-danger` (hover is a hard-coded `#8c2417`), field errors, invalid input borders, the empty quota fill |
+| Warning | `--c-warning` `#8a5a00` | `--c-warning-soft` `#fdf1da` | `Badge warning`, `Callout warning`, `SaveStatus unsaved`, the offline banner, the amber quota fill |
+| Danger | `--c-danger` `#a32b1c` | `--c-danger-soft` `#fbe9e6` | `Badge danger`, `Callout danger`, `.btn-danger`, field errors, invalid input borders, the empty quota fill |
 | Info | `--c-info` `#1f4f7a` | `--c-info-soft` `#e6eff7` | `Badge info`, `Callout info` |
 
 Soft/solid pairs are used together — soft as the background, solid as the text and the left
 border — in every badge and callout, so each status has one appearance throughout the app.
 
-**Screen-specific colours.** Today defines its forest and mint tones alongside its layout.
-The offline banner border `#f0dfc0`, danger button hover `#8c2417`, and shimmer mid-stop
-`#eceae5` are also defined outside the shared token file.
+### Sign-in and workspace layouts
 
-**One theme.** `<meta name="color-scheme" content="light">`. There is no dark palette; the only
-redefinitions of these tokens are the `.class-mode` block (§12) and the `@media print` block
-(§13).
+Both private entry pages share a sign-in layout with role-specific copy. The introduction
+and the form sit side by side from 900px. Below that, a compact introduction sits above
+the form. The password and sign-in-link buttons communicate the selected method with
+`aria-pressed`. The invitation notice follows the form.
 
----
+Page headings inherit `--text-page` in both workspaces. The school-office overview uses
+the slate-blue hero to make the timetable and cover routes immediately visible. The
+teacher sidebar and the office sidebar use the same active marker. On phones, the
+active tab also gets a tinted icon background. Projector and print surfaces have their
+own typography and presentation rules.
 
+The staff roster aligns identity, role, status, allowance and actions in columns on
+desktop. Below 900px, each member is a card with visible field labels. A member's
+display name is the first line. The Owner edits an AI allowance in a labelled dialog
+with an explicit Save action. Roster controls reflect the same roles as the office API.
 
 ### The Today dashboard
 
-The dashboard uses warm paper `#faf9f7` and white cards. The next-period card uses forest
-`#173f35` with white headings and mint details `#d2e9df`. Planning shortcuts use the shared
-green `#1f5f4f` on pale green `#e7f0ec`, with amber and green reserved for labelled draft and
-ready states. The soft clay board quote comes last in reading order.
+Today uses the teacher palette from [tokens.css](../src/styles/tokens.css). The page and cards
+use the shared background and surface tokens. The next-period card uses `--c-primary`,
+with an inset time panel in `--c-primary-hover`. The primary action uses the white surface
+with green text. The board quote uses the sunken surface, and the lesson status badges
+retain their shared ready and draft colours.
 
-The system sans and bundled Telugu face keep the dashboard consistent with the editor.
-The 36px page title, 28px subject title and tabular times give the date and class a clear
-hierarchy. Cards use 16px spacing on phones and 24px between sections on desktop. At 900px,
-the next period and timetable sit beside planning shortcuts and upcoming work. Phones stack
-the cards in keyboard order. Current navigation uses the existing page label and
-`aria-current` plus an inset green marker.
+The system sans and bundled Telugu face keep Today consistent with the editor. The page title
+scales from 30px to 42px, and the subject title scales from 28px to 36px. The header shows the
+teaching date and scheduled period count. The lead separates start and end times from the
+class and room details. Today fills the shared workspace. At the 900px navigation
+breakpoint, the timetable and lead grow with the available space, while planning and
+task cards share a column between 16rem and 32rem wide.
+On narrower screens, the cards stack in keyboard order and action rows wrap as needed.
+The next-period card puts its time panel beside the class details when its content fits
+in two columns, and stacks them on narrower cards.
+The shortcut card gives the recent draft a soft primary background. Planner uses
+the same colour to mark the period selected from Today and places its next action
+at the top of the week.
+The assistant floats over the teaching workspace. Its 56px button starts in
+the lower-right corner above the mobile tab bar. Teachers can drag the button or
+move it with the arrow keys while it has focus. Home restores its starting
+position. The browser remembers the position and scales it with the viewport.
+The panel opens beside the button within the usable screen area and uses a
+sheet on short screens. Opening it moves keyboard focus into the panel, and
+closing it returns focus to the button.
 
 ### The school office's palette
 
@@ -170,6 +193,8 @@ actually used:
 | `--c-text-muted` | `#555a68` | `#f7f8fb` | 6.5:1 |
 | `--c-accent` | `#8a4b16` | white surface | 6.8:1 |
 | `--c-info` | `#2a6f9e` | `#f7f8fb` | 5.9:1 |
+| `--c-text-faint` | `#626b7b` | `#f7f8fb` | 5.06:1 |
+| `--c-border-strong` | `#788498` | White fields | 3.78:1 |
 
 `--c-info` is re-pointed rather than inherited: the teacher app's `#1f4f7a` sits a few degrees
 from the office primary, so an info callout became indistinguishable from a primary action in
@@ -179,12 +204,6 @@ the one interface whose premise is that colour tells you where you are.
 its sign-in page, because about one man in twelve has a colour vision deficiency and green
 versus slate blue is the axis most affected.
 
-**A correction to the table above.** `--c-text-faint` is recorded as 4.6:1 in
-[src/styles/tokens.css](../src/styles/tokens.css); measured, it is 3.9:1 in the teacher palette
-(`#847d72` on `#faf9f7`) and 3.7:1 in the office. Both of its uses — `.sidebar-group-label` and
-`.bilingual-column-label` — are 12px uppercase, which is not "large text" under any definition,
-so neither palette's faint token meets even the 3:1 large-text bar as used. Recorded here rather
-than quietly carried forward.
 ## 4. Typography
 
 ### Stacks
@@ -244,7 +263,9 @@ Telugu face the device has.
 | `--text-lg` | 1.125rem | `h3`, card titles, empty-state titles, quote text, the large button size |
 | `--text-xl` | 1.375rem | `h2` |
 | `--text-2xl` | 1.75rem | `h1`, the next-period title, the Class Mode heading |
-| `--text-3xl` | 2.25rem | Defined; no screen uses it outside Class Mode's override |
+| `--text-3xl` | 2.25rem | Large display and next-period titles |
+| `--text-page` | 1.875rem–2.625rem | Workspace page and onboarding titles |
+| `--text-hero` | 1.875rem–3.5rem | Sign-in hero titles |
 
 ### Leading and weight
 
@@ -293,10 +314,13 @@ An eight-step scale, in rem:
 `.grow` (`flex: 1 1 auto; min-width: 0`, so long text truncates instead of forcing overflow).
 Nearly every screen's root element is `.stack`.
 
-**Layout tokens:** `--layout-max: 1180px` (the body's maximum width, centred),
-`--sidebar-width: 228px`, `--header-height: 56px`, `--tabbar-height: 60px`, and
-`--safe-bottom: env(safe-area-inset-bottom, 0px)` — "phones with a home indicator; keeps the
-bottom bar reachable and clear".
+**Layout tokens.** The workspace fills the viewport. On desktop the 14rem sidebar
+starts at the left edge, and main fills the remaining width. The header, sidebar links
+and main content use `--page-gutter` as internal padding. It scales from 12px to 24px
+at the default font size and grows when a device safe area needs more room.
+`--workspace-gap`, `--page-block-space` and `--card-padding` scale space between and
+inside cards. Form-focused routes cap their content at 56rem. The header has a 56px
+minimum height and the tab bar reserves 60px plus `--safe-bottom` for the home indicator.
 
 **Stacking order:** `--z-sticky: 10`, `--z-header: 20` (header and tab bar), `--z-overlay: 40`
 (Class Mode), `--z-dialog: 50`, `--z-toast: 60` (also used by the skip link, so it lands above
@@ -308,10 +332,11 @@ everything).
 
 | Token | Value | Use |
 |---|---|---|
-| `--radius-sm` | 4px | The brand mark, skeleton bars, the focus ring's own radius |
-| `--radius-md` | 8px | Buttons, inputs, callouts, timetable rows, week day cells, skip link, toasts, sidebar items, mode buttons |
-| `--radius-lg` | 12px | Cards, empty states, section editors, the quote card, the answer reveal panel |
-| `--radius-xl` | 16px | The Today next-period card, the dialog |
+| `--radius-sm` | 4px | Skeleton bars and other small details |
+| `--radius-md` | 10px | Brand mark, buttons, inputs, callouts, timetable rows, week day cells, skip link, toasts, sidebar items, mode buttons |
+| `--radius-lg` | 16px | Cards, empty states, section editors and the answer reveal panel |
+| `--radius-xl` | 20px | Dashboard hero cards and dialogs |
+| `--radius-2xl` | 24px | Sign-in panels |
 | `--radius-pill` | 999px | Badges, the quota meter and its fill, the onboarding step dots |
 
 The progression is deliberate: the larger the surface, the larger the radius, so the dialog and
@@ -327,13 +352,9 @@ the hero card read as distinct layers rather than as bigger cards.
 --shadow-lg: 0 8px 24px rgba(28, 26, 23, 0.12);
 ```
 
-All three tint from `#1c1a17` (the text colour) rather than pure black, which keeps the shadow
-warm against the paper background. Usage is sparse: `--shadow-sm` on `.card-raised`,
-`--shadow-lg` on the dialog and on toasts. `--shadow-md` is defined but unused. Depth is
-otherwise carried by borders, which is why `--c-border` and `--c-border-strong` both exist.
-
-`.card-raised` is defined but no component applies it; `Card` accepts a `className`, so it is
-available without being the default.
+The shadows use warm ink. Cards use `--shadow-sm`; the optional raised card uses
+`--shadow-md`. Sign-in, dialogs and toasts use `--shadow-lg`. Print cards use borders
+for separation.
 
 ---
 
@@ -373,14 +394,14 @@ means a variant can add a border without the button changing size.
 | `primary` | `--c-primary` | `--c-primary-contrast` | transparent | `--c-primary-hover` |
 | `secondary` (default) | `--c-surface` | `--c-text` | `--c-border-strong` | `--c-surface-sunken` |
 | `ghost` | transparent | `--c-primary` | transparent | `--c-primary-soft` |
-| `danger` | `--c-danger` | `--c-text-inverse` | transparent | `#8c2417` |
+| `danger` | `--c-danger` | `--c-text-inverse` | transparent | A mix of danger and ink |
 
 Hover rules are all `:hover:not(:disabled)`, so a disabled control does not react to the
 pointer. `secondary` is the component's default variant, which keeps primary emphasis scarce:
 most screens have exactly one primary action.
 
-The Today next-period card pairs a white primary button with forest text. Its secondary
-edit link has a mint outline and both links use a white keyboard focus ring.
+The Today next-period card pairs a white primary button with green text. Its secondary
+edit link uses the soft primary colour for its outline. Both links use a white keyboard focus ring.
 
 ### Sizes
 
@@ -507,10 +528,10 @@ Specialised card-like surfaces, all in `app.css`:
 
 | Class | What it is |
 |---|---|
-| `.today-lead-period` | Today’s next-period card. Solid forest, a 16px radius and 24px padding, with white and mint text and a white primary action |
+| `.today-lead-period` | Today’s next-period card. Shared primary green and a 20px radius, with an inset time panel and a white primary action |
 | `.period-row` | A tappable `<button>` as a three-column grid `76px 1fr auto` (time, title, badge). `.period-row-now` adds a 4px primary left border and a tinted background; `.period-row-cancelled` drops to 0.65 opacity and strikes the title through |
 | `.week-day` | A planner day cell; `.week-day-holiday` sits on the sunken surface |
-| `.quote-card` | `--c-accent-soft` with a `#f0d9c7` border |
+| `.today-quote` | The shared sunken surface with a card border |
 | `.section-editor` | A bordered, `overflow: hidden` block whose header sits on the sunken surface and whose body sits on the surface — the only two-tone container in the app |
 | `.empty-state` | A **dashed** `--c-border-strong` border, which distinguishes "nothing here yet" from "content" at a glance. Left-aligned, `--space-6` vertical padding, body capped at `52ch` |
 | `.answer-reveal` | The Class Mode reveal: `--c-success-soft` with a 2px `--c-success` border |
@@ -546,7 +567,7 @@ is never trapped behind the bar.
 ### Desktop — a sidebar
 
 `.app-sidebar` is `display: none` by default and appears at `min-width: 900px` as a
-`flex: 0 0 228px` column with a right border, at which point the tab bar is hidden. It holds the
+13rem grid column with a right border, at which point the tab bar is hidden. It holds the
 same five primary items, then a `Your work` group (Tasks, Downloads). The `School` group that
 used to follow it — four administration links, Super Admin only — is gone: because the sidebar
 only renders at 900px and up, those links left the administration area **unreachable on a
@@ -559,23 +580,23 @@ primary text. `.sidebar-group-label` is uppercase `--text-xs` with `0.04em` lett
 
 ### The breakpoint
 
-**900px**, chosen once and used for every layout switch: tab bar out, sidebar in, `.app-main`
-padding up from `--space-4` to `--space-5`, the planner week becomes six columns, and the toast
-region moves off the tab bar.
+**900px** switches the workspace from the tab bar to the desktop sidebar. Planner starts
+using as many day columns as fit at a readable width, and the toast region moves off the tab bar.
 
 ### The header
 
-`.app-header` is sticky at `top: 0`, `--z-header`, `--header-height` 56px, on `--c-surface` with
-a bottom border, holding the brand link on the left and small ghost buttons on the right —
-`Admin` (Super Admin only) and `Settings`. These two are the only route to Settings and
-Administration on a phone, because the tab bar's five slots are fixed. **Fixed** by the
-two-door split: the office is its own interface with its own tab bar, so none of its five
-destinations depends on a sidebar a phone never shows.
+The sticky header uses the shared surface and a minimum height of 56px. It identifies
+the current workspace next to the LessonWell mark and groups switching and account
+actions on the right. The Owner sees the switch between teaching and the school
+office. On desktops, the header links align with the shared content width.
 
 ### Body layout
 
-`.app-body` is a flex row capped at `--layout-max` (1180px) and centred; `.app-main` is
-`flex: 1 1 auto; min-width: 0` so long content shrinks rather than pushing the sidebar.
+The teacher app and office share one centred grid. The header and body use the
+same outer edges, with a single gutter between the sidebar and content on desktop.
+Phones use one content column and reserve space for the bottom tabs. Screen print
+previews use a narrower reading measure while paper margins come from the print
+stylesheet. Class Mode uses the page gutter and keeps its own reading measure.
 
 ### Full-screen routes
 
@@ -648,24 +669,23 @@ a phone and on a projector without a second code path". `.diagram svg` is
 
 ## 14. Responsive design
 
-Two breakpoints, both `min-width`, mobile-first throughout.
+The navigation switches at 900px. Bilingual text columns have their own 760px breakpoint.
 
 ### 900px — the layout switch
 
 ```css
 @media (min-width: 900px) {
   .tabbar { display: none; }
-  .app-main { padding: var(--space-5); padding-bottom: var(--space-7); }
-  .app-sidebar { display: block; flex: 0 0 var(--sidebar-width); … }
-  .week-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .app-body { grid-template-columns: var(--sidebar-width) minmax(0, 1fr); … }
+  .app-sidebar { display: block; … }
+  .week-grid { grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr)); }
   .toast-region { bottom: var(--space-5); }
 }
 ```
 
-Below it: tab bar, stacked planner days, `--space-4` main padding with room reserved for the
-bar. Above it: sidebar, the whole week as six columns ("Desktop gets the whole week at once,
-which is what the space is for"), more generous padding, and the toast region no longer
-offset for a tab bar.
+Phones show a single column of planner days and reserve room for the tab bar. The desktop
+grid uses the available width for as many day columns as will fit, with all seven in one row
+on wider screens.
 
 ### 760px — bilingual pairs
 
@@ -677,7 +697,7 @@ offset for a tab bar.
 
 Below it the English and Telugu editors stack; above it they sit side by side with `English`
 and `తెలుగు` column labels. The lower breakpoint is correct here: two text columns need less
-width than a sidebar plus six day columns, and the pairing is the point of bilingual output, so
+width than a sidebar plus several day columns, and the pairing is the point of bilingual output, so
 it should appear as early as it fits.
 
 ### Intrinsic responsiveness everywhere else
@@ -770,9 +790,9 @@ as the blanket rule, so any component reading a token also respects the preferen
 
 ### Contrast
 
-Measured and recorded in the token comments: body text 14.8:1, muted text 6.9:1 (noted as
-passing AA for body text), and the faint token 4.6:1 with its use restricted by comment to
-large text and icons. Status colours are always used as a solid foreground on their own soft
+On teacher paper, body text measures 16.50:1, muted text 6.81:1 and label text 5.33:1.
+The ruled sign-in panels use shared tokens. At the brightest point of the rules, their soft
+labels measure 5.41:1 in the teacher workspace and 7.21:1 in the office. Status colours are always used as a solid foreground on their own soft
 background. Class Mode goes further — pure black on pure white — because a projector at the back
 of a room loses contrast. In print, text becomes `#000000` and borders `#999999`.
 
@@ -930,8 +950,7 @@ no screen has to remember), the toast layer, the Class Mode control bar, and any
 explicitly marks `.no-print` — which the planner toolbar, the review toolbar, the editor action
 row, the Class Mode bar and the worksheet's own print button all do.
 
-`.app-main` loses its padding (the `@page` margin replaces it) and `.app-body` loses its
-1180px cap.
+`.app-main` loses its padding and the `@page` margin supplies the print spacing.
 
 ### Breaking
 
@@ -1014,11 +1033,11 @@ Recorded so they are not mistaken for intentional minimalism:
 2. **The toast system is styled but unbuilt.** `.toast-region`, `.toast`, `.toast-error`,
    `.toast-success` and `--z-toast` all exist; no component renders them.
 3. **`.online-only` is unused.** Screens disable the control and set a `title` instead.
-4. **`.card-raised` is unused**, so `--shadow-md` and `--shadow-sm` are nearly unexercised.
+4. **`.card-raised` is unused.** Standard cards use a subtle shadow.
 5. **`.sr-only` is unused**, although it is correctly implemented.
 6. **`.page-break` is unused**, so the separate printed answer key the worksheet screen refers
    to has styling but no screen.
 7. **`--c-accent` and `--space-8` are defined but unreferenced**, and `--text-3xl` is reached
    only through the Class Mode override.
-8. **Five hard-coded colours** sit outside the token set (§3).
+8. Some specialised screens still define local colour values.
 9. **No dark theme**, by declaration rather than omission: `color-scheme: light`.

@@ -34,10 +34,16 @@ lands on a teacher path is sent to the office, because by decision the office do
 teacher who opens `/office` gets one sentence and a button to their classes; the Owner, who does
 both jobs, crosses by a link in either header. `/admin/*` still redirects to `/office/*`.
 
-The ready teacher shell contains, in order: a skip link (`Skip to content`, targeting `#main`),
-the header (brand, a `School office` link for the Owner only, a `Settings` button), an offline
-banner when the device is offline, the desktop sidebar, `<main id="main">`, and the phone tab
-bar. The office shell has the same frame with its own navigation and its own palette.
+The ready teacher shell starts with `Skip to content`, which targets `#main`.
+The header shows the brand, `Settings`, and a `School office` link for the Owner.
+Both workspaces fill the viewport. A desktop sidebar sits at the left edge, and
+the primary links move to the bottom tab bar on phones.
+
+**Assistant chat.** The launcher starts in the lower-right corner of Teaching,
+above the phone tab bar. Drag it with a mouse or by touch, move it with the
+arrow keys while it has focus, or press Home to restore the corner. The browser
+keeps the position across routes and reloads. When the panel opens, focus moves
+into it. Escape or Close returns focus to the launcher.
 
 **Offline banner.** `role="status"`, amber, reading: "You are offline. Downloaded lessons and
 quizzes still open; anything that needs the internet is marked." It appears and disappears from
@@ -92,7 +98,7 @@ app renders the `unconfigured` screen naming `SUPABASE_URL` and `SUPABASE_ANON_K
 4. **Loaded.** A scrollable table: teacher (invited email, or "Active account", plus the invited
    date), role (`Super Admin` / `Teacher`), status as a badge (`active` green, `suspended` red,
    `invited` amber), and an action.
-5. `Invite a teacher` opens a dialog with an email field, a name field, and an informational
+5. `Invite staff` opens a dialog with an email field, a name field, and an informational
    callout: "A membership is created either way. If email delivery is not available on this
    project, LessonWell will tell you so and you can send the sign-in link yourself." The
    `Send invitation` button is disabled until both fields are non-empty.
@@ -114,14 +120,13 @@ area; nothing here is cached.
 
 [src/screens/SignIn.tsx](../src/screens/SignIn.tsx).
 
-1. The screen shows the configured app name, "Sign in to plan your classes.", a card, and the
-   standing note: "LessonWell is invite-only. If you do not have an account yet, ask your school
-   administrator to invite you."
-2. **Password mode (default).** Email and password fields with `autoComplete="username"` and
-   `current-password`, inside a real `<form>` so Enter submits. `Sign in` is a block primary
-   button.
-3. `Use a sign-in link instead` switches to link mode, which hides the password field and
-   changes the button to `Email me a sign-in link`. The toggle clears any error.
+1. The private landing screen names the teacher workspace or school office alongside
+   the configured app name. The sign-in form sits beside the introduction on desktop
+   and below it on mobile. The invitation notice appears below the form.
+2. **Password mode (default).** Email and password fields use `username` and
+   `current-password` autocomplete inside a real form. Enter submits it.
+3. **Sign-in link.** The method selector hides the password field, keeps the email
+   address, clears any error, and changes the submit button to `Email me a sign-in link`.
 4. **Submitting.** The button shows `loading`, which also disables it.
 5. **Success, password.** `refresh()` re-reads the session and profile; the shell moves to
    `needs_onboarding` or `ready`.
@@ -189,18 +194,21 @@ Today's empty state (journey 3).
 
 ### Success
 
-1. The heading, the date in the school timezone and a `Refresh` button.
-2. **The next period.** The forest card shows the phase and countdown, subject, time,
-   period label, room and any schedule change. An attached lesson shows its title and status.
+1. The heading, the date in the school timezone, the number of scheduled periods and a
+   `Refresh` button.
+2. **The next period.** The forest card shows the phase and countdown, subject, period label,
+   room and any schedule change. A separate panel shows the start and end times. An attached lesson shows its title and status.
    - `Ready` offers `Open Class Mode` and the secondary `Edit lesson` link.
    - `Draft` offers `Review draft`. An archived lesson links to its editor.
-   - `No lesson` offers `Plan this lesson`, which opens the Planner at the period’s date.
-3. **Plan & resume.** `Draft a lesson` opens the Assistant and `My lessons` opens the
-   teacher's saved lessons, including drafts that have no timetable slot.
+   - `No lesson` offers `Plan this lesson`, which opens Planner with the exact date and period
+     selected. `Draft this lesson` opens the Assistant with the context filled in.
+3. **Plan & resume.** `Resume draft` uses the teacher’s most recently updated draft that
+   is different from any lesson already featured in the lead card. `Draft a lesson` opens
+   the Assistant, and `My lessons` opens the full library.
 4. **Today’s timetable.** Times align in a narrow column and readiness is labelled on every
    row. The active row has an `In progress` label and a green marker. A row with a lesson
-   opens its editor. A row without a lesson opens Planner on that week, where selecting
-   the period opens the pre-filled Assistant. Changed or cancelled periods appear below
+   opens its editor. A row without a lesson opens the corresponding period in Planner.
+   If a timetable change removed it, Planner shows a notice alongside the week. Changed or cancelled periods appear below
    the active schedule with their notes when available.
 5. **To prepare for tomorrow.** Each unprepared period links to the Assistant with its
    subject, class, period key and date.

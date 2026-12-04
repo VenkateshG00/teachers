@@ -15,8 +15,8 @@ not exist.
 
 ## 1. Inviting a teacher
 
-1. Sign in as Super Admin and open the **Admin** area.
-2. Choose **Invite a teacher**.
+1. Sign in at `/office` as an Administrator or Owner and open **Teachers**.
+2. Choose **Invite staff**.
 3. Enter the teacher's email address and the name they should be shown as, and
    submit. The address is trimmed and lower-cased before anything else happens.
 4. Read the message the screen shows you afterwards. **It is not decoration — it
@@ -25,8 +25,8 @@ not exist.
 
 What happens on the server, in order:
 
-1. The caller must be a Super Admin, and administrative actions are rate limited to
-   30 per minute.
+1. An Administrator or Owner can invite a teacher. Only the Owner can invite an
+   Administrator. Administrative actions are rate limited to 30 per minute.
 2. If a membership for that address already exists in this workspace, the request is
    refused with `already_exists` (HTTP 409) and nothing is created. Revoke or
    reactivate the existing one instead.
@@ -164,7 +164,8 @@ check both spellings before changing the statement.
 
 ## 5. What the teacher sees
 
-1. **The sign-in screen.** Two options: a password, or *Email me a sign-in link*.
+1. **The Teaching sign-in screen at `/`.** Sign in with a password or choose
+   *Email me a sign-in link*.
    Whichever they choose, the screen says the same thing about whether an address has
    an account, so it cannot be used to work out who teaches at the school.
 2. **The onboarding wizard**, shown once, on first sign-in, until it is completed.
@@ -178,9 +179,10 @@ check both spellings before changing the statement.
 3. The wizard asks for the minimum needed to make the **Today** screen useful. A full
    week's timetable can be built or imported later from the Planner; requiring it
    up front would make a poor first five minutes.
-4. After that they land on **Today**, and the rest of the application is available:
-   planning, the lesson editor, Class Mode, quizzes, tasks, resources and — if you
-   have configured it — AI drafting.
+4. After onboarding, **Today** shows the next period, the timetable, preparation
+   and due tasks. Use **Plan & resume** to pick up a draft or start a lesson.
+   Drag the floating assistant if it covers a control. The browser remembers
+   its position.
 5. Reminders are off until the teacher switches them on themselves in Settings and
    the browser grants notification permission. They also require the three VAPID
    values to be configured (`docs/DEPLOYMENT.md` section 6).

@@ -32,7 +32,7 @@
  */
 
 import { useEffect, useRef, useState } from 'react';
-import type { ReactNode } from 'react';
+import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, PointerEvent, ReactNode } from 'react';
 import { api, newIdempotencyKey } from '../lib/api.js';
 import { useAppState } from '../lib/app-state.js';
 import { CHAT_STYLES, CHAT_STYLE_LABELS } from '../../shared/constants.js';
@@ -49,6 +49,62 @@ type Mode = 'teaching' | 'help';
  */
 const HISTORY_TURNS = 4;
 const HISTORY_CHARS = 500;
+
+interface ChatPosition {
+  x: number;
+  y: number;
+}
+
+const DEFAULT_CHAT_POSITION: ChatPosition = { x: 1, y: 1 };
+const CHAT_POSITION_KEY = 'lessonwell.chatPosition';
+const DRAG_THRESHOLD = 6;
+const CHAT_MOVE_KEYS: Readonly<Record<string, ChatPosition | undefined>> = {
+  ArrowUp: { x: 0, y: -1 },
+  ArrowDown: { x: 0, y: 1 },
+  ArrowLeft: { x: -1, y: 0 },
+  ArrowRight: { x: 1, y: 0 },
+};
+
+interface ChatDrag {
+  id: number;
+  origin: ChatPosition;
+  startX: number;
+  startY: number;
+  travel: ChatPosition;
+  moved: boolean;
+}
+
+function clampPosition({ x, y }: ChatPosition): ChatPosition {
+  return { x: Math.max(0, Math.min(1, x)), y: Math.max(0, Math.min(1, y)) };
+}
+
+function loadChatPosition(): ChatPosition {
+  try {
+    const saved = JSON.parse(localStorage.getItem(CHAT_POSITION_KEY) ?? 'null') as Partial<ChatPosition> | null;
+    if (saved && typeof saved.x === 'number' && typeof saved.y === 'number' &&
+        Number.isFinite(saved.x) && Number.isFinite(saved.y)) {
+      return clampPosition({ x: saved.x, y: saved.y });
+    }
+  } catch {
+    // Positioning still works for the current session when storage is unavailable.
+  }
+  return DEFAULT_CHAT_POSITION;
+}
+
+function getChatTravel(button: HTMLButtonElement): ChatPosition {
+  const layer = button.parentElement!;
+  return {
+    x: Math.max(1, layer.clientWidth - button.offsetWidth),
+    y: Math.max(1, layer.clientHeight - button.offsetHeight),
+  };
+}
+
+function getDragPosition(drag: ChatDrag, event: PointerEvent<HTMLButtonElement>): ChatPosition {
+  return clampPosition({
+    x: drag.origin.x + (event.clientX - drag.startX) / drag.travel.x,
+    y: drag.origin.y + (event.clientY - drag.startY) / drag.travel.y,
+  });
+}
 
 interface Turn {
   readonly id: number;
@@ -174,6 +230,10 @@ function findHelp(question: string): string | null {
 export function Chatbot(): ReactNode {
   const { phase, language, online } = useAppState();
   const [open, setOpen] = useState(false);
+  // A fraction of the usable space follows the screen through resize and rotation.
+  const [position, setPosition] = useState(loadChatPosition);
+  const dragRef = useRef<ChatDrag | null>(null);
+  const suppressClick = useRef(false);
   /*
    * Defaults to help when the AI cannot be reached, so an offline teacher's
    * first question is answered instead of failing. Previously the default was
@@ -185,6 +245,7 @@ export function Chatbot(): ReactNode {
   const [turns, setTurns] = useState<Turn[]>([]);
   const [busy, setBusy] = useState(false);
   const bubbleRef = useRef<HTMLButtonElement | null>(null);
+  const panelRef = useRef<HTMLElement | null>(null);
   const endRef = useRef<HTMLDivElement | null>(null);
   const nextId = useRef(1);
   /*
@@ -217,6 +278,10 @@ export function Chatbot(): ReactNode {
   useEffect(() => {
     if (open) endRef.current?.scrollIntoView({ block: 'end' });
   }, [turns, open]);
+
+  useEffect(() => {
+    if (open) panelRef.current?.focus({ preventScroll: true });
+  }, [open]);
 
   /*
    * Escape closes, and focus returns to the bubble.
@@ -333,24 +398,103 @@ export function Chatbot(): ReactNode {
     }
   };
 
+  const savePosition = (next: ChatPosition): void => {
+    setPosition(next);
+    try {
+      localStorage.setItem(CHAT_POSITION_KEY, JSON.stringify(next));
+    } catch {
+      // The position is already updated in this tab.
+    }
+  };
+
+  const startDrag = (event: PointerEvent<HTMLButtonElement>): void => {
+    if (!event.isPrimary || event.button !== 0) return;
+    suppressClick.current = false;
+    dragRef.current = {
+      id: event.pointerId,
+      origin: position,
+      startX: event.clientX,
+      startY: event.clientY,
+      travel: getChatTravel(event.currentTarget),
+      moved: false,
+    };
+    event.currentTarget.setPointerCapture(event.pointerId);
+  };
+
+  const moveDrag = (event: PointerEvent<HTMLButtonElement>): void => {
+    const drag = dragRef.current;
+    if (!drag || drag.id !== event.pointerId) return;
+    if (!drag.moved && Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) < DRAG_THRESHOLD) return;
+    drag.moved = true;
+    setPosition(getDragPosition(drag, event));
+  };
+
+  const finishDrag = (event: PointerEvent<HTMLButtonElement>): void => {
+    const drag = dragRef.current;
+    if (!drag || drag.id !== event.pointerId) return;
+    dragRef.current = null;
+    if (!drag.moved) return;
+    suppressClick.current = true;
+    if (event.type === 'pointerup') savePosition(getDragPosition(drag, event));
+    else setPosition(drag.origin);
+  };
+
+  const moveWithKeys = (event: ReactKeyboardEvent<HTMLButtonElement>): void => {
+    if (event.key === 'Home') {
+      event.preventDefault();
+      savePosition(DEFAULT_CHAT_POSITION);
+      return;
+    }
+    const direction = CHAT_MOVE_KEYS[event.key];
+    if (!direction) return;
+    event.preventDefault();
+    const travel = getChatTravel(event.currentTarget);
+    const step = event.shiftKey ? 72 : 24;
+    savePosition(clampPosition({
+      x: position.x + direction.x * step / travel.x,
+      y: position.y + direction.y * step / travel.y,
+    }));
+  };
+
   return (
-    <>
+    <div
+      className="chat-layer no-print"
+      data-chat-side={position.y >= 0.5 ? 'above' : 'below'}
+      style={{ '--chat-x': position.x, '--chat-y': position.y } as CSSProperties}
+    >
       <button
         ref={bubbleRef}
         type="button"
-        className="chat-bubble no-print"
+        className="chat-bubble"
         aria-expanded={open}
-        /* No `aria-controls`: the panel is unmounted when closed, and pointing
-           at an id that does not exist is invalid ARIA. */
-        onClick={() => setOpen((v) => !v)}
+        aria-controls={open ? 'chat-panel' : undefined}
+        aria-label={open ? 'Close the assistant' : 'Ask the assistant'}
+        aria-describedby="chat-move-instructions"
+        title="Assistant · Drag to move"
+        onPointerDown={startDrag}
+        onPointerMove={moveDrag}
+        onPointerUp={finishDrag}
+        onPointerCancel={finishDrag}
+        onLostPointerCapture={finishDrag}
+        onKeyDown={moveWithKeys}
+        onClick={(event) => {
+          if (!suppressClick.current || event.detail === 0) setOpen((value) => !value);
+          suppressClick.current = false;
+        }}
       >
         <span aria-hidden="true">{open ? '✕' : '✦'}</span>
-        {/* The accessible name lives here only, so it is not announced twice. */}
-        <span className="sr-only">{open ? 'Close the assistant' : 'Ask the assistant'}</span>
       </button>
-
+      <span id="chat-move-instructions" className="sr-only">
+        Drag or use the arrow keys to move. Press Home to return to the lower corner.
+      </span>
       {open ? (
-        <section id="chat-panel" className="chat-panel no-print" aria-label="Assistant">
+        <section
+          ref={panelRef}
+          id="chat-panel"
+          className="chat-panel"
+          aria-label="Assistant"
+          tabIndex={-1}
+        >
           <header className="chat-head">
             <div>
               <p className="chat-title">Assistant</p>
@@ -477,6 +621,6 @@ export function Chatbot(): ReactNode {
           </form>
         </section>
       ) : null}
-    </>
+    </div>
   );
 }

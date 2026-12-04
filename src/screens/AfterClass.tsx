@@ -248,7 +248,7 @@ export function AfterClassScreen(): ReactNode {
 
   if (loading) {
     return (
-      <div className="stack">
+      <div className="stack workspace-form">
         <h1>After class</h1>
         <Card><SkeletonLines count={5} /></Card>
       </div>
@@ -257,7 +257,7 @@ export function AfterClassScreen(): ReactNode {
 
   if (classes.length === 0) {
     return (
-      <div className="stack">
+      <div className="stack workspace-form">
         <h1>After class</h1>
         <Callout tone="info">
           Add a class first. Once you have one, this is where you record what you taught and how
@@ -271,7 +271,7 @@ export function AfterClassScreen(): ReactNode {
   }
 
   return (
-    <div className="stack">
+    <div className="stack workspace-form">
       <div>
         <h1>After class</h1>
         <p className="text-muted">
