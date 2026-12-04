@@ -137,7 +137,19 @@ export function SignInScreen({ door = 'teacher' }: { door?: Door }): ReactNode {
                       setError(null);
                     }}
                   >
-                    {method === 'password' ? 'Password' : 'Sign-in link'}
+                    {/*
+                      The link door is a RECOVERY route, not a taste in
+                      sign-in methods. Offered as the neutral alternative
+                      "Sign-in link", a teacher with no password -- which,
+                      until onboarding offered one, was every invited teacher
+                      -- had nothing on this screen telling them which button
+                      was the way in, and nothing anywhere said the word
+                      "forgotten". Naming it changes no security property: the
+                      question is about the person, never about the address, and
+                      what comes back still says "if that address has an
+                      account" (see the file header).
+                    */}
+                    {method === 'password' ? 'Password' : 'Forgotten your password?'}
                   </Button>
                 ))}
               </div>

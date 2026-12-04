@@ -15,11 +15,22 @@
  * data as if it were real. There was no skip, and `onboarded` is only set at the
  * end, so there was no way out either. This was found while splitting the
  * interfaces and would have met the school's first Administrator on day one.
+ *
+ * WHY A PASSWORD FIELD IS HERE AND NOT ONLY IN SETTINGS. Nothing on the path
+ * from invitation to a usable account ever asked for one, and Settings is a
+ * screen a newly invited teacher has no reason to open. So every sign-in was a
+ * magic-link email round trip -- on a free Supabase project, over a slow
+ * connection, before the first bell. This is the one moment the app has a
+ * teacher's attention and an authenticated session at the same time, so it is
+ * the right place to offer a password. It stays OPTIONAL: a teacher who ignores
+ * it finishes setup exactly as before, and a password that cannot be saved is a
+ * warning rather than a wall, because the account still works by emailed link.
  */
 
 import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { api } from '../lib/api.js';
+import { setPassword } from '../lib/auth.js';
 import { useAppState } from '../lib/app-state.js';
 import { Button, Callout, Card, SelectField, TextField } from '../components/ui.js';
 import { LANGUAGES, LANGUAGE_LABELS, WEEKDAYS, WEEKDAY_LABELS } from '../../shared/constants.js';
@@ -35,6 +46,15 @@ interface Subject {
 const TEACHER_STEPS = ['You', 'Subjects', 'A class', 'Timetable'] as const;
 /** The office's whole setup: who you are, and in which language. */
 const OFFICE_STEPS = ['You'] as const;
+
+/*
+ * Checked here so a short password produces a sentence instead of a provider
+ * error. Supabase's own floor is six characters; the app has asked for eight
+ * since the first build (`friendlyAuthMessage`, and the Settings field), so
+ * eight is what this validates -- the stricter of the two, and the one the rest
+ * of the app already tells teachers.
+ */
+const MIN_PASSWORD_LENGTH = 8;
 
 export function OnboardingScreen(): ReactNode {
   const { me, refresh } = useAppState();
@@ -54,6 +74,11 @@ export function OnboardingScreen(): ReactNode {
   const [displayName, setDisplayName] = useState(me?.user.displayName ?? '');
   const [language, setLanguage] = useState<Language>(me?.user.preferredLanguage ?? 'en');
 
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  /** Separate from `error`: the profile saved, only the password did not. */
+  const [passwordWarning, setPasswordWarning] = useState<string | null>(null);
+
   const [subjects, setSubjects] = useState<Subject[]>([]);
   const [customSubject, setCustomSubject] = useState('');
 
@@ -65,6 +90,16 @@ export function OnboardingScreen(): ReactNode {
   const [weekday, setWeekday] = useState<Weekday>('monday');
   const [startTime, setStartTime] = useState('09:30');
   const [endTime, setEndTime] = useState('10:10');
+
+  /*
+   * Empty is the valid "no password" case, so these only speak once something
+   * has been typed. `passwordUsable` is what the Continue button tests: it is
+   * true for an empty field, which is how skipping stays possible.
+   */
+  const passwordTooShort = newPassword !== '' && newPassword.length < MIN_PASSWORD_LENGTH;
+  const passwordMismatch = confirmPassword !== '' && confirmPassword !== newPassword;
+  const passwordUsable =
+    newPassword === '' || (!passwordTooShort && confirmPassword === newPassword);
 
   useEffect(() => {
     void api
@@ -103,8 +138,38 @@ export function OnboardingScreen(): ReactNode {
   const saveProfile = async (): Promise<void> => {
     setBusy(true);
     setError(null);
+    setPasswordWarning(null);
     try {
       await api.patch('/api/me', { displayName: displayName.trim(), preferredLanguage: language });
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'Could not save your details.');
+      setBusy(false);
+      return;
+    }
+
+    /*
+     * A second, independent attempt, and deliberately not inside the try above:
+     * this one goes to Supabase Auth rather than to our own API, so it fails for
+     * its own reasons and must not undo a saved profile or hold the teacher at
+     * step 0. On failure the fields are cleared, so pressing Continue again
+     * carries on without a password -- the account is still reachable by emailed
+     * link, and Settings can set one later.
+     */
+    if (newPassword) {
+      try {
+        await setPassword(newPassword);
+      } catch (caught) {
+        setNewPassword('');
+        setConfirmPassword('');
+        setPasswordWarning(
+          `${caught instanceof Error ? caught.message : 'That password could not be saved.'} Your name and language are saved. Continue, and sign in by emailed link until you set a password in Settings.`,
+        );
+        setBusy(false);
+        return;
+      }
+    }
+
+    try {
       // The office has nothing after this step. Finishing here is what makes
       // their account usable at all; see the note in the file header.
       if (officeOnly) {
@@ -212,11 +277,31 @@ export function OnboardingScreen(): ReactNode {
                 : 'You can choose a different language for any individual lesson.'
             }
           />
+          <TextField
+            label="Set a password (optional)"
+            type="password"
+            value={newPassword}
+            onChange={setNewPassword}
+            autoComplete="new-password"
+            hint="Set one now and you can sign in tomorrow without waiting for an email. You can always add or change it later in Settings."
+            error={passwordTooShort ? `Use at least ${MIN_PASSWORD_LENGTH} characters.` : undefined}
+          />
+          {newPassword ? (
+            <TextField
+              label="Type it again"
+              type="password"
+              value={confirmPassword}
+              onChange={setConfirmPassword}
+              autoComplete="new-password"
+              error={passwordMismatch ? 'These do not match.' : undefined}
+            />
+          ) : null}
+          {passwordWarning ? <Callout tone="warning">{passwordWarning}</Callout> : null}
           <Button
             variant="primary"
             onClick={() => void saveProfile()}
             loading={busy}
-            disabled={!displayName.trim()}
+            disabled={!displayName.trim() || !passwordUsable}
           >
             {officeOnly ? 'Open the school office' : 'Continue'}
           </Button>

@@ -14,6 +14,87 @@ if it were finished; [docs/STATUS.md](docs/STATUS.md) holds the full picture.
 
 ## [Unreleased]
 
+### Added — the teacher-facing backlog, cleared
+
+Nine fixes, built in parallel and verified together. Every one of them was a
+teacher doing extra work, or a control that could not work.
+
+**A new teacher gets a password.** Nothing in the invitation → onboarding path
+ever asked for one; `setPassword` was reachable only from Settings, which a new
+teacher has no reason to open. So the school's two non-owner teachers had no
+password at all and every sign-in was a magic-link email round trip, on a slow
+connection, before the first bell. Onboarding's first step now offers an
+optional password, validated client-side at eight characters — the number the
+app has told teachers since the first build — and a failure to set it never
+blocks onboarding: the profile is already saved and the account still works by
+emailed link. Sign-in's toggle now reads "Forgotten your password?" rather than
+offering the recovery path as a preference. The property at the top of
+`SignIn.tsx` is untouched: neither door says anything about an address before a
+successful sign-in.
+
+**Tomorrow's lessons say whether they are on the phone.**
+`PeriodPlan.offlineReady` was designed for this and never connected — the server
+sets it `false` with a comment reading "the client overlays it from IndexedDB",
+and no client ever did, so the field was always false and nothing read it.
+Offline teaching was therefore opt-in-if-you-remember, and the teachers who
+forgot found out in a classroom with no signal. Today now names the prepared
+lessons that are missing from the device, with a link to each. Deliberately a
+notice and not a bulk download: each offline bundle costs three or four
+requests, and firing a dozen of those from the Today screen on a slow connection
+is not a kindness.
+
+**In quiz mode, "Write it myself" writes a quiz.** It called
+`startBlankLesson()`, so a teacher who needed a quiz in the evening with the
+day's allowance spent pressed the only live control on the screen and got a
+lesson. It now creates a quiz, attached to the same lesson an AI-generated one
+would be.
+
+**And there is a way back from it.** `?lesson=` was read into
+`lessonIdForQuiz` and used only in the POST, so after saving there was no route
+to the lesson and no sign the attachment had worked — the teacher found out in
+front of a class. There is now a "Back to the lesson" link, a notice that says
+*attached* rather than merely saved, and a **Quiz attached** badge on the lesson
+itself.
+
+**Class Mode stopped failing silently.** "Reveal answer" offline with no cached
+answer returned early and did nothing — a button pressed at the board that does
+not respond. The not-downloaded dead end offered only "Back to Today", which
+also needs the network, instead of Downloads, which reads IndexedDB and works
+offline. And `loadQuiz()`'s empty catch made a failed fetch indistinguishable
+from "this lesson has no quiz". All three now say what happened and what to do.
+
+**The update prompt no longer interrupts a lesson.** A bare `window.confirm`
+could fire while a lesson was projected, and accepting it reloaded out of the
+lesson in front of thirty children. It is held while the path is under `/class/`
+and offered once the teacher leaves, and the wording now says to reload between
+classes.
+
+**"Mark a holiday" is only offered to the people who may use it.** `POST
+/api/calendar` has been `requireAdmin` since migration 0014; the button was
+rendered for every teacher, so two of the three could only ever receive a
+refusal. Both it and "Not a holiday" are gated, the holiday badge still shows to
+everyone, and a teacher is told who to ask — the office now has its own route to
+it. A comment claiming the endpoint used `requireSuperAdmin` was corrected.
+
+**The lesson editor has a heading, and says what happened to your session.** The
+screen a teacher spends longest in had no heading at any level: a flat list of
+textareas with nothing to navigate by. And a session that expired mid-edit
+reported "Your session has expired. Please sign in again." — true, useless, and
+quietly wrong, because signing in there reloads the app and discards the text.
+It now says the changes are still on screen and to sign in in another tab.
+
+### Fixed — a helper the schema could never accept
+
+`emptyQuizBody()` returns `questions: []` while `QuizBodySchema` requires
+`.min(1)`, so the function named "empty quiz body" produces a body the API
+refuses. Harmless as a starting point for code that fills questions in; a loaded
+gun for anything that POSTs it — and two callers discovered that separately.
+There is now `startingQuizBody()` for creating a quiz, and `blankQuizQuestion()`
+as the single definition of a blank question, replacing three copies. That
+numbering is not cosmetic: `quiz_question_results` stores question ids, so a
+reused id re-attributes a pupil's recorded result to a different question. Three
+tests pin all of it.
+
 ### Fixed — four things that cost a teacher work, and one endpoint that was never connected
 
 **An unsaved lesson could be lost by pressing "Make a quiz".** The editor guarded

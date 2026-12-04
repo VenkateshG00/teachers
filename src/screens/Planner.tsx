@@ -9,7 +9,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { ApiClientError, api, downloadBlob } from '../lib/api.js';
-import { useAppState } from '../lib/app-state.js';
+import { useAppState, useMe } from '../lib/app-state.js';
 import { assistantPathForPeriod } from '../lib/period-links.js';
 import { HolidayDialog } from '../components/HolidayDialog.js';
 import { Link, useNavigate, useRoute } from '../lib/router.js';
@@ -17,7 +17,7 @@ import {
   Badge, Button, Callout, Card, Dialog, EmptyState, SelectField, SkeletonLines, TextField,
 } from '../components/ui.js';
 import { addDays, startOfWeek, todayInZone, formatTimeLabel, formatDateLabel, isIsoDate, weekDates } from '../../shared/time.js';
-import { WEEKDAYS, WEEKDAY_LABELS } from '../../shared/constants.js';
+import { WEEKDAYS, WEEKDAY_LABELS, canAdminister } from '../../shared/constants.js';
 import type { ResolvedPeriod, TeachingDay } from '../../shared/day.js';
 
 interface PreviewRow {
@@ -37,9 +37,17 @@ interface PreviewResponse {
 
 export function PlannerScreen(): ReactNode {
   const { config } = useAppState();
+  const me = useMe();
   const navigate = useNavigate();
   const route = useRoute();
   const timezone = config?.timezone ?? 'Asia/Kolkata';
+  /*
+   * The planner is every teacher's screen, but the two holiday controls on it
+   * are not: both calendar routes are behind `requireAdmin`. `canAdminister`
+   * rather than a role comparison, because this school has three roles and the
+   * two-way check was wrong in every place it was written out by hand.
+   */
+  const isAdmin = canAdminister(me.membership.role);
 
   const requestedDate = route.search.get('date');
   const requestedPeriod = route.search.get('period');
@@ -330,6 +338,7 @@ export function PlannerScreen(): ReactNode {
           }
         />
       ) : (
+        <>
         <div className="week-grid">
           {/* All seven days: Sunday is selectable as a teaching day in
               Admin, and slicing to six silently discarded its periods. */}
@@ -342,26 +351,34 @@ export function PlannerScreen(): ReactNode {
                   <Badge tone="neutral">{day.calendarDay.label}</Badge>
                   {/* Without this, a holiday on the wrong date was
                       unrecoverable: it removes the day's periods from the week
-                      and from Today, and nothing could put them back. */}
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    className="no-print"
-                    loading={busy}
-                    onClick={() =>
-                      void edit(() => api.delete(`/api/calendar/${day.date}`))
-                    }
-                  >
-                    Not a holiday
-                  </Button>
+                      and from Today, and nothing could put them back. Behind
+                      the same guard as marking one (`DELETE /api/calendar/:date`
+                      is `requireAdmin` too), so the two stay consistent: a
+                      teacher who cannot set a holiday cannot unset one either,
+                      and is not offered the chance. */}
+                  {isAdmin ? (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="no-print"
+                      loading={busy}
+                      onClick={() =>
+                        void edit(() => api.delete(`/api/calendar/${day.date}`))
+                      }
+                    >
+                      Not a holiday
+                    </Button>
+                  ) : null}
                 </div>
-              ) : (
-                /* Marking a holiday is an ADMINISTRATOR action server-side
-                   (`POST /api/calendar` calls requireAdmin -- this comment said
-                   requireSuperAdmin, which has not been true since 0014), so a
-                   teacher pressing it gets a clear refusal rather than a silent
-                   no-op. The office has its own route to it now: the School
-                   calendar panel in the school office. */
+              ) : isAdmin ? (
+                /* `POST /api/calendar` is `requireAdmin` — it has been since
+                   migration 0014, whatever an earlier version of this comment
+                   claimed about requireSuperAdmin. Offering this button to all
+                   three teachers made a control that could only ever produce a
+                   403: two of them pressed it, filled in the dialog, and were
+                   refused. The office reaches the same thing from the School
+                   calendar panel at /office; a teacher is told so once, below
+                   the week, rather than on every ordinary day. */
                 <Button
                   size="sm"
                   variant="ghost"
@@ -373,7 +390,7 @@ export function PlannerScreen(): ReactNode {
                 >
                   Mark a holiday
                 </Button>
-              )}
+              ) : null}
 
               {day.periods.length === 0 && day.isTeachingDay ? (
                 <p className="text-sm text-muted">No periods</p>
@@ -545,6 +562,19 @@ export function PlannerScreen(): ReactNode {
             </div>
           ))}
         </div>
+        {/*
+          Hiding the holiday button from a teacher would otherwise leave her
+          with no answer at all when Diwali is missing from the week — the
+          commonest reason she wanted it. One quiet line under the week, once,
+          names who can do it; putting it in each day's cell would repeat it
+          seven times on a screen a teacher opens several times a day.
+        */}
+        {!isAdmin ? (
+          <p className="text-sm text-muted no-print">
+            Holidays are set by the school office. Ask them to add it and your week will update.
+          </p>
+        ) : null}
+        </>
       )}
 
       {/* ------------------------------------------------- add a period */}

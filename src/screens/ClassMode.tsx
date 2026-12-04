@@ -67,7 +67,15 @@ export function ClassModeScreen({ lessonId }: { lessonId: string }): ReactNode {
         setLoading(false);
         return;
       }
-      setError('This lesson is not saved on this device, and there is no connection.');
+      /*
+       * Say what the teacher can DO. The old copy was accurate and a dead end:
+       * the only action offered was "Back to Today", which itself needs the
+       * network, so a teacher standing in front of a class had nowhere to go.
+       * /downloads reads IndexedDB only, so it works with no signal at all.
+       */
+      setError(
+        'This lesson is not saved on this phone, and there is no signal. See what is downloaded on this device — anything listed there opens without a connection.',
+      );
       setLoading(false);
       return;
     }
@@ -168,6 +176,7 @@ export function ClassModeScreen({ lessonId }: { lessonId: string }): ReactNode {
      * did nothing, and online it silently fetched the wrong quiz. The manifest
      * entry for the lesson carries the quiz id, so resolve through that.
      */
+    setQuizNotice(null);
     const cached = await getOfflineQuizForLesson(me.user.id, lessonId);
     if (cached) {
       setQuiz(cached);
@@ -206,7 +215,14 @@ export function ClassModeScreen({ lessonId }: { lessonId: string }): ReactNode {
       setQuiz({ id: linked.id, title: response.title, presentation: response.presentation });
       setStage({ kind: 'question', index: 0 });
     } catch {
-      /* The lesson is still usable without the quiz. */
+      /*
+       * The lesson is still usable without the quiz, so this does not become a
+       * fatal error -- but it must not look like "no quiz" either. A failed
+       * fetch and a lesson with no quiz attached were indistinguishable:
+       * both showed nothing, and a teacher with a perfectly good quiz was
+       * told, in effect, that she had never made one.
+       */
+      setQuizNotice('Could not load the quiz just now. Press "Add quiz" again.');
     }
   };
 
@@ -218,6 +234,10 @@ export function ClassModeScreen({ lessonId }: { lessonId: string }): ReactNode {
     if (!quiz) return;
     if (question.id in revealed) return;
 
+    // Clear any previous notice, so a message about the last question is never
+    // left on the projector next to a fresh one.
+    setQuizNotice(null);
+
     const offlineAnswers = await getOfflineAnswers(me.user.id, quiz.id);
     if (offlineAnswers) {
       const match = offlineAnswers.find((a) => a.id === question.id);
@@ -226,8 +246,18 @@ export function ClassModeScreen({ lessonId }: { lessonId: string }): ReactNode {
     }
 
     if (!online) {
-      // Deliberately NOT recorded as revealed: storing a null here would make
-      // the failure permanent, and the teacher could not retry on reconnecting.
+      /*
+       * Deliberately NOT recorded as revealed: storing a null here would make
+       * the failure permanent, and the teacher could not retry on reconnecting.
+       *
+       * But silence is worse than the state. A teacher at the board pressed
+       * "Reveal answer" and the projector did nothing at all -- no answer, no
+       * reason -- so she pressed it again in front of thirty children. Say it
+       * once, calmly and briefly: it is on a projector.
+       */
+      setQuizNotice(
+        'The answer for this question is not saved on this phone. It will show as soon as there is signal.',
+      );
       return;
     }
 
@@ -238,7 +268,10 @@ export function ClassModeScreen({ lessonId }: { lessonId: string }): ReactNode {
       const match = response.answers.find((a) => a.id === question.id);
       setRevealed((current) => ({ ...current, [question.id]: match?.answer ?? null }));
     } catch {
-      // Leave the question unrevealed so the teacher can try again.
+      // Leave the question unrevealed so the teacher can try again -- but say
+      // so, for the same reason as the offline branch above: a button that
+      // does nothing reads as a broken app in front of a class.
+      setQuizNotice('Could not fetch the answer just now. Press "Reveal answer" again.');
     }
   };
 
@@ -258,9 +291,25 @@ export function ClassModeScreen({ lessonId }: { lessonId: string }): ReactNode {
         <div className="class-mode-stage">
           <div className="class-mode-content stack">
             <Callout tone="danger">{error ?? 'Lesson unavailable.'}</Callout>
-            <Button variant="primary" onClick={() => navigate('/')}>
-              Back to Today
-            </Button>
+            {/*
+              Downloads is the only destination that is guaranteed to render
+              with no signal -- it reads IndexedDB and makes no request -- so
+              offline it leads, and "Back to Today" (which needs the network)
+              follows. Previously Today was the sole action, which meant the
+              one error a teacher hits mid-class offered only a button that
+              could not work.
+            */}
+            <div className="row-wrap">
+              <Button
+                variant={online ? 'ghost' : 'primary'}
+                onClick={() => navigate('/downloads')}
+              >
+                See what is downloaded
+              </Button>
+              <Button variant={online ? 'primary' : 'ghost'} onClick={() => navigate('/')}>
+                Back to Today
+              </Button>
+            </div>
           </div>
         </div>
       </div>

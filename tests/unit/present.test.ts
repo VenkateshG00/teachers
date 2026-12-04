@@ -13,7 +13,7 @@ import {
 } from '../../shared/present.js';
 import { emptyLessonBody, SECTION_KINDS } from '../../shared/lesson.js';
 import type { LessonBody } from '../../shared/lesson.js';
-import { QuizBodySchema } from '../../shared/quiz.js';
+import { QuizBodySchema, emptyQuizBody, startingQuizBody, blankQuizQuestion } from '../../shared/quiz.js';
 
 function filledLesson(): LessonBody {
   const body = emptyLessonBody('both');
@@ -176,5 +176,42 @@ describe('the runtime guard', () => {
     const circular: Record<string, unknown> = { name: 'fine' };
     circular.self = circular;
     expect(() => assertNoTeacherContent(circular)).not.toThrow();
+  });
+});
+
+describe('a quiz body a teacher can be handed', () => {
+  /*
+   * `emptyQuizBody()` returns `questions: []` and `QuizBodySchema` requires
+   * `.min(1)` -- so the function named "empty quiz body" produces a body the
+   * API refuses with `validation_failed`. It is a fine starting point for code
+   * that then fills questions in, and a loaded gun for anything that POSTs it.
+   *
+   * Two separate callers discovered that the hard way: "Write the quiz myself"
+   * in the Assistant, which creates a quiz from nothing, and the quiz editor's
+   * "Add question". Both now use the shared helpers, and these tests exist so
+   * the next person reads a failing assertion instead of a 400.
+   */
+  it('startingQuizBody is accepted by the schema; emptyQuizBody is not', () => {
+    expect(QuizBodySchema.safeParse(startingQuizBody('en')).success).toBe(true);
+    expect(QuizBodySchema.safeParse(emptyQuizBody('en')).success).toBe(false);
+  });
+
+  it('numbers a blank question so it cannot collide with an existing one', () => {
+    /*
+     * Not cosmetic: `quiz_question_results` stores question ids, so a reused id
+     * re-attributes a pupil's recorded result to a different question.
+     */
+    const first = blankQuizQuestion();
+    expect(first.id).toBe('q1');
+    expect(blankQuizQuestion([first]).id).toBe('q2');
+    // A gap, as happens after a deletion: the new id must avoid what is in use.
+    expect(blankQuizQuestion([{ ...first, id: 'q2' }]).id).not.toBe('q2');
+  });
+
+  it('starts on the question type the editor shows, so the form is familiar', () => {
+    const question = blankQuizQuestion();
+    expect(question.type).toBe('multiple_choice');
+    expect(question.choices).toHaveLength(2);
+    expect(question.points).toBe(1);
   });
 });

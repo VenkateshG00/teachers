@@ -92,6 +92,47 @@ export function emptyQuizBody(language: QuizBody['language'] = 'en'): QuizBody {
   };
 }
 
+/**
+ * A blank question, numbered so it does not collide with an existing one.
+ *
+ * ONE definition, because there were three. `QuizEditor`'s private
+ * `newQuestion`, a copy in `Assistant` written when "Write the quiz myself" was
+ * fixed, and the shape implied by the schema -- and `quiz_question_results`
+ * stores question ids, so the numbering rule is not cosmetic: an id that is
+ * reused or renumbered re-attributes a pupil's result to a different question.
+ */
+export function blankQuizQuestion(existing: readonly QuizQuestion[] = []): QuizQuestion {
+  const used = new Set(existing.map((q) => q.id));
+  let n = existing.length + 1;
+  while (used.has(`q${n}`)) n += 1;
+  return {
+    id: `q${n}`,
+    type: 'multiple_choice',
+    prompt: { en: '', te: '' },
+    choices: [
+      { id: 'a', text: { en: '', te: '' } },
+      { id: 'b', text: { en: '', te: '' } },
+    ],
+    diagrams: [],
+    points: 1,
+    answer: { choiceId: null, expected: null, rationale: null, criteria: [] },
+  };
+}
+
+/**
+ * A quiz body a teacher can actually be handed, and that the API will accept.
+ *
+ * THE TRAP THIS CLOSES. `emptyQuizBody()` returns `questions: []`, but
+ * `QuizBodySchema` requires `.min(1)` -- so the function named "empty quiz
+ * body" produces a body the server refuses with `validation_failed`. It is fine
+ * as a starting point for code that then fills questions in, and a loaded gun
+ * for anything that POSTs it. Two callers have now had to discover that
+ * separately; this is the one to reach for when creating a quiz.
+ */
+export function startingQuizBody(language: QuizBody['language'] = 'en'): QuizBody {
+  return { ...emptyQuizBody(language), questions: [blankQuizQuestion()] };
+}
+
 export function totalPoints(body: QuizBody): number {
   return body.questions.reduce((sum, q) => sum + q.points, 0);
 }

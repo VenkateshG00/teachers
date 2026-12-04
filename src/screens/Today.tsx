@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 import { api, ApiClientError } from '../lib/api.js';
 import { useAppState } from '../lib/app-state.js';
+import { isDownloaded } from '../lib/offline.js';
 import { assistantPathForPeriod } from '../lib/period-links.js';
 import { Link } from '../lib/router.js';
 import { Badge, Callout, Card, ErrorState, SkeletonLines } from '../components/ui.js';
@@ -29,7 +30,7 @@ function plannerPath(period: ResolvedPeriod): string {
 }
 
 export function TodayScreen(): ReactNode {
-  const { online, language } = useAppState();
+  const { online, language, me } = useAppState();
   const [data, setData] = useState<TodayResponse | null>(null);
   const [subjects, setSubjects] = useState<Record<string, string>>({});
   const [recentDrafts, setRecentDrafts] = useState<RecentDraft[]>([]);
@@ -96,6 +97,61 @@ export function TodayScreen(): ReactNode {
     data && tomorrow
       ? tomorrow.periods.filter((period) => data.toPrepare.includes(period.key))
       : [];
+  /*
+   * Tomorrow's prepared lessons that are NOT on this phone.
+   *
+   * `PeriodPlan.offlineReady` was designed for this and never connected: the
+   * server sets it to `false` with a comment saying "the client overlays it
+   * from IndexedDB", and no client ever did, so the field has always been false
+   * and nothing read it. The feature it was for was therefore opt-in-if-you-
+   * remember -- a teacher had to think, the evening before, to open each lesson
+   * and press "Save for offline". The ones who forgot found out in a classroom
+   * with no signal.
+   *
+   * This is deliberately a NOTICE and not a bulk download. Building each offline
+   * bundle takes three or four requests (presentation, linked quiz, its
+   * presentation, its answers), and firing a dozen of those from the Today
+   * screen on a slow connection is not a kindness. Telling the teacher which
+   * lessons are missing, with a link to each, is the honest half -- and it costs
+   * nothing but an IndexedDB read per lesson.
+   */
+  const tomorrowReady = useMemo(
+    () =>
+      tomorrow ? tomorrow.periods.filter((period) => period.plan?.status === 'approved') : [],
+    [tomorrow],
+  );
+  const [savedLessonIds, setSavedLessonIds] = useState<ReadonlySet<string>>(new Set());
+
+  useEffect(() => {
+    const userId = me?.user.id;
+    if (!userId || tomorrowReady.length === 0) return;
+    let cancelled = false;
+    void (async () => {
+      const found = new Set<string>();
+      for (const period of tomorrowReady) {
+        const lessonId = period.plan!.lessonId;
+        try {
+          if (await isDownloaded(userId, lessonId)) found.add(lessonId);
+        } catch {
+          /* A device without IndexedDB simply shows nothing, as before. */
+        }
+      }
+      if (!cancelled) setSavedLessonIds(found);
+    })();
+    return () => {
+      cancelled = true;
+    };
+    /*
+     * `tomorrowReady` is memoised on `tomorrow`, which only changes when the
+     * day's data reloads -- NOT on the minute tick that advances the lead card.
+     * Without the memo this ran an IndexedDB sweep every sixty seconds.
+     */
+  }, [me?.user.id, tomorrowReady]);
+
+  const notSavedForTomorrow = tomorrowReady.filter(
+    (period) => !savedLessonIds.has(period.plan!.lessonId),
+  );
+
   const firstTomorrow = tomorrow?.periods[0];
   const periodCount = day?.periods.length ?? 0;
   const subjectName = (period: ResolvedPeriod): string => subjects[period.subjectId] ?? 'Lesson';
@@ -273,8 +329,43 @@ export function TodayScreen(): ReactNode {
               </Card>
             ) : null}
 
-            {toPrepare.length > 0 || data.dueTasks.length > 0 ? (
+            {toPrepare.length > 0 || data.dueTasks.length > 0 || notSavedForTomorrow.length > 0 ? (
               <div className="today-work">
+                {/*
+                  Quiet, and only when there is something to say. A teacher who
+                  saves her lessons sees nothing here; one who has not sees
+                  exactly which lessons would not open in a classroom with no
+                  signal, and a link to each.
+                */}
+                {notSavedForTomorrow.length > 0 ? (
+                  <Card title="Not saved on this phone">
+                    <p className="text-sm text-muted">
+                      {notSavedForTomorrow.length === 1
+                        ? 'One of tomorrow\u2019s lessons is not on this device, so it will not open without a signal.'
+                        : `${notSavedForTomorrow.length} of tomorrow\u2019s lessons are not on this device, so they will not open without a signal.`}
+                    </p>
+                    <div className="period-list">
+                      {notSavedForTomorrow.map((period) => (
+                        <Link
+                          key={period.key}
+                          className="period-row today-prep-row"
+                          to={`/lessons/${period.plan!.lessonId}`}
+                        >
+                          <time className="period-time" dateTime={period.startTime}>
+                            {formatTimeLabel(period.startTime)}
+                          </time>
+                          <span>
+                            <span className="period-row-title">{period.plan!.lessonTitle}</span>
+                            <span className="today-row-detail">
+                              Open it and choose Save for offline <span aria-hidden="true">→</span>
+                            </span>
+                          </span>
+                        </Link>
+                      ))}
+                    </div>
+                  </Card>
+                ) : null}
+
                 {toPrepare.length > 0 ? (
                   <Card title="To prepare for tomorrow">
                     <div className="period-list">

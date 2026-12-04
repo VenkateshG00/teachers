@@ -25,7 +25,7 @@ import type { AssistantMode, Language } from '../../shared/constants.js';
 import { SECTION_ORDER, SECTION_LABELS } from '../../shared/lesson.js';
 import type { LessonBody } from '../../shared/lesson.js';
 import type { QuizBody } from '../../shared/quiz.js';
-import { QUESTION_TYPE_LABELS } from '../../shared/quiz.js';
+import { QUESTION_TYPE_LABELS, startingQuizBody } from '../../shared/quiz.js';
 import { DiagramView } from '../components/Diagram.js';
 import { pickText } from '../lib/format.js';
 
@@ -231,10 +231,19 @@ export function AssistantScreen(): ReactNode {
 
       setSaved(created.quiz.id);
       setQuizDraft(null);
+      /*
+       * The attachment is named here because it is otherwise invisible: the
+       * teacher found out whether `lessonId` took effect by standing in front
+       * of a class pressing "Add quiz" in Class Mode.
+       */
       setNotice(
         approved
-          ? 'Quiz saved and approved. You can use it in class and record results after.'
-          : 'Quiz saved as a draft. It could not be approved automatically — open it and check every question has an answer.',
+          ? lessonIdForQuiz
+            ? 'Quiz saved and approved, and attached to your lesson. You can project it in Class Mode and record the results after.'
+            : 'Quiz saved and approved. You can project it in Class Mode and record the results after.'
+          : lessonIdForQuiz
+            ? 'Quiz saved as a draft and attached to your lesson. It could not be approved automatically — open it and check every question has an answer.'
+            : 'Quiz saved as a draft. It could not be approved automatically — open it and check every question has an answer.',
       );
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'Could not save the quiz.');
@@ -277,6 +286,48 @@ export function AssistantScreen(): ReactNode {
       navigate(`/lessons/${created.lesson.id}`);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'Could not create the lesson.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  /**
+   * The quiz-mode sibling of `startBlankLesson()`.
+   *
+   * In quiz mode the "write it myself" button used to call
+   * `startBlankLesson()`, so the teacher who needed a quiz in the evening with
+   * the day's allowance spent pressed the only live control on the screen and
+   * got a lesson, in the lesson editor — the wrong artefact entirely.
+   *
+   * `lessonId` is carried through exactly as `saveQuizDraft()` does. A quiz
+   * written by hand has to attach to the lesson the same way an AI-drafted one
+   * does, or Class Mode's "Add quiz" cannot find it.
+   */
+  const startBlankQuiz = async (): Promise<void> => {
+    if (!subjectId) {
+      setError('Choose a subject first.');
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      const created = await api.post<{ quiz: { id: string } }>('/api/quizzes', {
+        title: topic.trim() || 'Untitled quiz',
+        subjectId,
+        classId: classId || null,
+        topicId: topicId || null,
+        termId: null,
+        lessonId: lessonIdForQuiz,
+        // `QuizBodySchema` requires at least one question, so an untouched
+        // `emptyQuizBody()` is rejected by the API. One blank question is
+        // also where the teacher would start typing.
+        // `startingQuizBody` rather than `emptyQuizBody`: the latter returns no
+        // questions and QuizBodySchema requires at least one. See shared/quiz.ts.
+        body: startingQuizBody(language),
+      });
+      navigate(`/quizzes/${created.quiz.id}`);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'Could not create the quiz.');
     } finally {
       setBusy(false);
     }
@@ -464,9 +515,9 @@ export function AssistantScreen(): ReactNode {
                 size="lg"
                 loading={busy}
                 disabled={!subjectId}
-                onClick={() => void startBlankLesson()}
+                onClick={() => void (mode === 'quiz' ? startBlankQuiz() : startBlankLesson())}
               >
-                Write it myself
+                {mode === 'quiz' ? 'Write the quiz myself' : 'Write it myself'}
               </Button>
             ) : null}
         </div>
@@ -634,7 +685,30 @@ export function AssistantScreen(): ReactNode {
         </Card>
       ) : null}
 
-      {notice ? <Callout tone="success">{notice}</Callout> : null}
+      {notice ? (
+        <Callout tone="success">
+          {notice}
+          {/*
+            The way back. Saving a quiz left the teacher on this screen with no
+            route to the lesson she came from, so she navigated by hand through
+            Planner or My lessons to get back to it.
+          */}
+          {lessonIdForQuiz || saved ? (
+            <div className="row" style={{ marginTop: 'var(--space-4)' }}>
+              {lessonIdForQuiz ? (
+                <Button variant="primary" onClick={() => navigate(`/lessons/${lessonIdForQuiz}`)}>
+                  Back to the lesson
+                </Button>
+              ) : null}
+              {saved ? (
+                <Button variant="ghost" onClick={() => navigate(`/quizzes/${saved}`)}>
+                  Open the quiz
+                </Button>
+              ) : null}
+            </div>
+          ) : null}
+        </Callout>
+      ) : null}
 
       {!draft && !quizDraft && !answer && !busy && !error ? (
         <EmptyState
@@ -644,7 +718,12 @@ export function AssistantScreen(): ReactNode {
         />
       ) : null}
 
-      {saved ? <Callout tone="success">Saved. Opening the editor…</Callout> : null}
+      {/*
+        Only the lesson path navigates away, so only it can promise the editor.
+        A saved quiz stays on this screen; its own notice above says what
+        happened and offers somewhere to go.
+      */}
+      {saved && !notice ? <Callout tone="success">Saved. Opening the editor…</Callout> : null}
     </div>
   );
 }
@@ -675,6 +754,7 @@ function QuotaBar({
     </div>
   );
 }
+
 
 /** Turns an API error code into advice the teacher can act on. */
 function describeAiError(caught: unknown): string {

@@ -32,7 +32,8 @@ import {
 import type { SaveState } from '../components/ui.js';
 import { DiagramView } from '../components/Diagram.js';
 import {
-  QUESTION_TYPES, QUESTION_TYPE_LABELS, QuizBodySchema, totalPoints, validateQuizForApproval,
+  QUESTION_TYPES, QUESTION_TYPE_LABELS, QuizBodySchema, blankQuizQuestion,
+  totalPoints, validateQuizForApproval,
 } from '../../shared/quiz.js';
 import type { QuestionType, QuizAnswer, QuizBody, QuizQuestion } from '../../shared/quiz.js';
 import { LANGUAGES, LANGUAGE_LABELS, LIMITS } from '../../shared/constants.js';
@@ -962,23 +963,10 @@ function nextChoiceId(used: readonly string[]): string {
  * Ids are never reused or renumbered: `quiz_question_results.question_id`
  * stores them, so recycling an id would attach an old result to a new question.
  */
-function newQuestion(existing: readonly QuizQuestion[]): QuizQuestion {
-  const used = new Set(existing.map((q) => q.id));
-  let n = existing.length + 1;
-  while (used.has(`q${n}`)) n += 1;
-  return {
-    id: `q${n}`,
-    type: 'multiple_choice',
-    prompt: { en: '', te: '' },
-    choices: [
-      { id: 'a', text: { en: '', te: '' } },
-      { id: 'b', text: { en: '', te: '' } },
-    ],
-    diagrams: [],
-    points: 1,
-    answer: { ...EMPTY_ANSWER },
-  };
-}
+// The blank-question shape lives in shared/quiz.ts, because this was one of
+// three copies of it and the id numbering decides which question a pupil's
+// stored result belongs to.
+const newQuestion = blankQuizQuestion;
 
 /** The schema allows 1 to 20, so the field cannot offer anything else. */
 function clampPoints(raw: string): number {

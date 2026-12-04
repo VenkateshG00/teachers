@@ -18,7 +18,7 @@ import type { ReactNode } from 'react';
 import { api, ApiClientError, newIdempotencyKey } from '../lib/api.js';
 import { Attachments } from '../components/Attachments.js';
 import { useAppState, useMe } from '../lib/app-state.js';
-import { useNavigate } from '../lib/router.js';
+import { useNavigate, Link } from '../lib/router.js';
 import {
   Badge, Button, Callout, Card, Dialog, SaveStatus, SelectField, SkeletonLines, TextArea, TextField,
 } from '../components/ui.js';
@@ -79,6 +79,15 @@ export function LessonEditorScreen({ lessonId }: { lessonId: string }): ReactNod
   const [translating, setTranslating] = useState<SectionKind | null>(null);
   const [translateKey, setTranslateKey] = useState(newIdempotencyKey);
   const [downloaded, setDownloaded] = useState(false);
+  /**
+   * The quiz attached to this lesson, if any.
+   *
+   * Until now the editor gave NO sign that "Make a quiz" had worked. The only
+   * confirmation was pressing "Add quiz" in Class Mode and seeing whether
+   * anything appeared -- in front of a class. `GET /api/quizzes` has filtered
+   * on `lessonId` all along (worker/routes/quizzes.ts:51).
+   */
+  const [linkedQuiz, setLinkedQuiz] = useState<{ id: string; title: string } | null>(null);
   /*
    * True when this lesson belongs to a colleague and was reached through the
    * library. The Worker returns a SANITISED body in that case (teacher-only
@@ -118,6 +127,15 @@ export function LessonEditorScreen({ lessonId }: { lessonId: string }): ReactNod
         setLoadError('This lesson could not be read fully. Its sections may need rewriting.');
       }
       setDownloaded(await isDownloaded(me.user.id, lessonId));
+      try {
+        const linked = await api.get<{ quizzes: { id: string; title: string }[] }>(
+          `/api/quizzes?scope=mine&lessonId=${lessonId}&limit=1`,
+        );
+        setLinkedQuiz(linked.quizzes[0] ?? null);
+      } catch {
+        // Not knowing is the state we were in before; it must not block the
+        // lesson from opening.
+      }
     } catch (caught) {
       setLoadError(caught instanceof Error ? caught.message : 'Could not open the lesson.');
     } finally {
@@ -275,6 +293,20 @@ export function LessonEditorScreen({ lessonId }: { lessonId: string }): ReactNod
           setSaveError('This lesson changed elsewhere. Reload to see the newer version.');
         } else if (caught instanceof ApiClientError && caught.code === 'offline') {
           setSaveError('You are offline. Your changes are still here; save again when you reconnect.');
+        } else if (
+          caught instanceof ApiClientError &&
+          (caught.code === 'session_expired' || caught.code === 'unauthenticated')
+        ) {
+          /*
+           * The old message was the generic one from the server -- "Your
+           * session has expired. Please sign in again." True, and useless: it
+           * does not tell a teacher that her unsaved body is still on the
+           * screen, and signing in HERE would reload the app and discard it.
+           * Another tab keeps this one's text intact.
+           */
+          setSaveError(
+            'You have been signed out. Your changes are still on this screen — sign in again in another tab, then press Save.',
+          );
         } else {
           setSaveError(caught instanceof Error ? caught.message : 'Could not save.');
         }
@@ -474,6 +506,14 @@ export function LessonEditorScreen({ lessonId }: { lessonId: string }): ReactNod
 
   return (
     <div className="stack">
+      {/*
+        A heading, because this screen had none at ALL -- not an h1, not an h2.
+        A teacher using a screen reader arrived on the screen she spends longest
+        in and met a flat list of textareas with no landmark to navigate by, and
+        no announcement of which lesson she had opened. It mirrors the title
+        field rather than duplicating its label, so the two cannot disagree.
+      */}
+      <h1 className="sr-only">{title.trim() || 'Untitled lesson'}</h1>
       <div className="row-between">
         <div className="grow">
           <TextField
@@ -503,6 +543,14 @@ export function LessonEditorScreen({ lessonId }: { lessonId: string }): ReactNod
           </Badge>
           {isShared ? <Badge tone="info">Shared with you</Badge> : null}
           {downloaded ? <Badge tone="info">Ready offline</Badge> : null}
+          {linkedQuiz ? (
+            <Link
+              to={`/quizzes/${linkedQuiz.id}`}
+              aria-label={`Open the attached quiz: ${linkedQuiz.title}`}
+            >
+              <Badge tone="info">Quiz attached</Badge>
+            </Link>
+          ) : null}
           {!isShared ? <SaveStatus state={saveState} error={saveError} /> : null}
         </div>
         <div className="row-wrap no-print">
