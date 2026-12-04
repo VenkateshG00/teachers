@@ -47,8 +47,22 @@ jobs:
       - name: Test
         run: npm test
 
+      # The build REFUSES to write `_headers` without a Supabase origin, because
+      # a Content-Security-Policy of `connect-src 'self'` blocks every call to
+      # Supabase and nobody can sign in. That guard exists because exactly that
+      # shipped once, and CI was red until this env block because the guard was
+      # doing its job: there is no `.env.local` here.
+      #
+      # A repository VARIABLE, not a secret. The project URL is already in the
+      # client bundle and in the CSP header of every response, so there is
+      # nothing to hide. The fallback keeps CI self-contained and still
+      # exercises the guard and the header checks below; set the real
+      # `SUPABASE_URL` variable on the repository and CI checks the real origin
+      # instead of a stand-in.
       - name: Build
         run: npm run build
+        env:
+          SUPABASE_URL: ${{ vars.SUPABASE_URL || 'https://ci-placeholder.supabase.co' }}
 
       # Guards the defect that shipped once already: a service worker whose
       # precache manifest was missing the app shell, which the build only warned
@@ -72,7 +86,11 @@ jobs:
           grep -q 'content-security-policy' dist/client/_headers
           grep -q 'x-frame-options: DENY' dist/client/_headers
           grep -q 'x-content-type-options: nosniff' dist/client/_headers
-          echo "Security headers are present in the build output."
+          # The specific property that broke: a CSP naming no Supabase origin is
+          # syntactically valid, passes every check above, and silently blocks
+          # every sign-in. Checking that the headers EXIST was not enough.
+          grep -qE "connect-src [^;]*https://" dist/client/_headers
+          echo "Security headers are present, and connect-src names an origin."
 
       # Nothing secret may reach the browser bundle. This looks for the shape of
       # a Supabase service-role key and for stray private VAPID material.
