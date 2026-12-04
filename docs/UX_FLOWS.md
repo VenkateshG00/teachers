@@ -189,44 +189,41 @@ Today's empty state (journey 3).
 
 ### Success
 
-1. The heading, the date formatted in the school timezone, and a ghost `Refresh` button.
-2. **The next-period card** — the one thing the screen is for. A deep-green gradient panel
-   showing the phase label (`Now`, `Starting soon` or `Next period`), the subject as its title,
-   then `start–end · period label · room · in N min` (the relative part is dropped while the
-   period is in progress). A moved period adds "Moved from <original date>" and the note.
-   - With a lesson attached: a large primary `Open Class Mode` plus a ghost `Edit lesson`.
-   - With no lesson: a large primary `Plan this lesson`, which goes to the Planner at that date
-     and period.
-3. **Today's timetable.** One row per period: start and end stacked, subject and period label
-   with the room, and a badge — `Ready` (green) for an approved lesson, `Draft` (amber) for a
-   draft, `No lesson` (neutral) otherwise. The in-progress row is highlighted with a left border
-   and a tinted background. Tapping a row opens the lesson, or the assistant pre-filled with
-   that period's subject, class, period key and date.
-4. **Changed or cancelled.** A separate group, struck through at reduced opacity, with the
-   exception note and kind.
-5. **To prepare for tomorrow.** "N periods have no lesson attached yet" and a row per period
-   with a primary `Draft a lesson` badge, linking to the assistant with everything pre-filled.
-6. **Quote for the board.** An accent-tinted card; English, Telugu or both according to the
-   teacher's language, with attribution. The same quote all day — selection is derived from the
-   date.
-7. **Due now.** Up to five incomplete tasks due on or before tomorrow, with an `All tasks` link.
+1. The heading, the date in the school timezone and a `Refresh` button.
+2. **The next period.** The forest card shows the phase and countdown, subject, time,
+   period label, room and any schedule change. An attached lesson shows its title and status.
+   - `Ready` offers `Open Class Mode` and the secondary `Edit lesson` link.
+   - `Draft` offers `Review draft`. An archived lesson links to its editor.
+   - `No lesson` offers `Plan this lesson`, which opens the Planner at the period’s date.
+3. **Plan & resume.** `Draft a lesson` opens the Assistant and `My lessons` opens the
+   teacher's saved lessons, including drafts that have no timetable slot.
+4. **Today’s timetable.** Times align in a narrow column and readiness is labelled on every
+   row. The active row has an `In progress` label and a green marker. A row with a lesson
+   opens its editor. A row without a lesson opens Planner on that week, where selecting
+   the period opens the pre-filled Assistant. Changed or cancelled periods appear below
+   the active schedule with their notes when available.
+5. **To prepare for tomorrow.** Each unprepared period links to the Assistant with its
+   subject, class, period key and date.
+6. **Due now.** Up to five incomplete tasks due on or before tomorrow, with an `All tasks` link.
+7. **Quote for the board.** The daily quote appears at the end in English, Telugu or both,
+   according to the teacher's preference.
 
-The relative time stays accurate without a reload: a 60-second interval re-renders the screen.
+On desktop the lead card and timetable sit beside the planning shortcuts and upcoming
+work. On mobile the sections stack in the same order as the keyboard tab sequence.
+Every 60 seconds, Today recalculates which period to feature and updates its relative time.
 
 ### Empty states
 
-- *No periods scheduled today, ever*: `EmptyState` — "No periods scheduled today" / "Add your
-  timetable and Today will show your next period, its lesson, and a warm-up quiz." with a
-  primary `Set up your timetable` link to the Planner.
-- *Every period finished*: a plain card — "That is every period for today." plus tomorrow's
-  first start time, or "Nothing is scheduled tomorrow."
-- *A whole-day holiday or non-teaching day*: an info callout with the calendar label and "no
-  classes are scheduled today".
-- *No active quotes*: the quote card is absent. *No due tasks*: the card is absent.
+- *No periods scheduled today*: the schedule card offers the Planner and shows tomorrow’s
+  first start time when available. A holiday or non-teaching day includes its calendar label.
+- *Every period finished*: the card marks the teaching day complete and shows what starts
+  tomorrow, if anything is scheduled.
+- *No active quotes or no due tasks*: the corresponding card is absent.
 
 ### Error and offline
 
 - **Error with no data.** The heading plus `ErrorState` with the message and `Try again`.
+- **Refresh fails.** The dashboard retains the last loaded timetable and shows the failure.
 - **Offline.** The request fails before it is sent with code `offline`, so the message becomes
   "You are offline. Open Downloads to see lessons saved on this device." and a primary
   `Open downloaded lessons` link is added below the error. The shell's offline banner is also

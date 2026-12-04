@@ -17,6 +17,7 @@
 
 import { describe, it, expect } from 'vitest';
 import {
+  quotaFromReserve,
   groqKeyChain,
   resolveProvider,
   worthFailingOverFor,
@@ -276,6 +277,46 @@ describe('groqKeyChain', () => {
     for (const blank of ['', '   ']) {
       const chain = groqKeyChain(env({ GROQ_API_KEY: 'gsk_primary' }), blank);
       expect(chain.map((c) => c.ref), JSON.stringify(blank)).toEqual(['primary']);
+    }
+  });
+});
+
+describe('quotaFromReserve', () => {
+  const real = { teacherUsed: 7, teacherLimit: 500, workspaceUsed: 7, workspaceLimit: 1000 };
+  const zeros = { teacherUsed: 0, teacherLimit: 0, workspaceUsed: 0, workspaceLimit: 0 };
+
+  it('withholds the quota on a replay, because a replay reserved nothing', () => {
+    /*
+     * The defect: `app_ai_reserve` returns 0,0,0,0 on its replay branch, and
+     * Assistant.tsx computes `teacherUsed >= teacherLimit`, which `0 >= 0`
+     * satisfies. A refreshed tab therefore told the teacher "0 of 0 AI requests
+     * left today" and disabled the assistant until a reload, while their real
+     * allowance was untouched.
+     */
+    expect(quotaFromReserve('replay', zeros)).toBeNull();
+  });
+
+  it('passes a real reservation straight through', () => {
+    expect(quotaFromReserve('allowed', real)).toEqual(real);
+  });
+
+  it('still reports a genuinely exhausted allowance', () => {
+    /*
+     * The case a cruder fix would have broken. "Suppress any quota whose limit
+     * is zero" looks equivalent and is not: a workspace may legitimately set
+     * the daily limit to 0 to switch AI off, and that verdict arrives on a
+     * NON-replay decision with real numbers. It must still reach the screen, or
+     * the assistant would offer a button that cannot work.
+     */
+    const denied = { teacherUsed: 500, teacherLimit: 500, workspaceUsed: 12, workspaceLimit: 1000 };
+    expect(quotaFromReserve('denied_teacher', denied)).toEqual(denied);
+    const off = { teacherUsed: 0, teacherLimit: 0, workspaceUsed: 0, workspaceLimit: 0 };
+    expect(quotaFromReserve('denied_teacher', off)).toEqual(off);
+  });
+
+  it('reports for every decision except a replay', () => {
+    for (const decision of ['allowed', 'denied_teacher', 'denied_workspace', 'key_reused']) {
+      expect(quotaFromReserve(decision, real), decision).toEqual(real);
     }
   });
 });

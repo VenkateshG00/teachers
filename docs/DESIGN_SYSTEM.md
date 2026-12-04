@@ -32,8 +32,8 @@ The principles the code actually enforces:
    way forward cannot be built by forgetting it.
 4. **Legibility before decoration.** A warm paper background rather than pure white, because a
    classroom is brightly lit and a pure white phone surface is tiring across a school day.
-   Shadows are faint; the only gradients are the Today next-period card and the shimmer
-   animation.
+   Shadows are faint. The Today next-period card uses a solid forest surface to
+   make the classroom action easy to locate.
 5. **The classroom is a different device.** Class Mode is not the phone layout scaled up; it
    redefines the type scale and the colours for a projector at the back of a room.
 6. **Print is a product surface.** Two outputs matter — a lesson the teacher teaches from, and
@@ -95,7 +95,7 @@ the token comments.
 | `--c-primary-soft` | `#e7f0ec` | Active sidebar item background, pressed mode button, the in-progress timetable row, diagram fills |
 | `--c-primary-contrast` | `#ffffff` | Text on primary |
 | `--c-accent` | `#b4541f` | Defined; used as a token only — no component references it directly |
-| `--c-accent-soft` | `#fbeee6` | The quote card background (with a hard-coded `#f0d9c7` border) |
+| `--c-accent-soft` | `#fbeee6` | The quote card background |
 
 ### Text — with the measured ratios from the comments
 
@@ -130,9 +130,9 @@ rather than prose.
 Soft/solid pairs are used together — soft as the background, solid as the text and the left
 border — in every badge and callout, so each status has one appearance throughout the app.
 
-**Hard-coded colours.** Five exist outside the token set and are worth knowing about: the
-next-period gradient end stop `#17493c`, the quote card border `#f0d9c7`, the offline banner
-border `#f0dfc0`, the danger button hover `#8c2417`, and the shimmer mid-stop `#eceae5`.
+**Screen-specific colours.** Today defines its forest and mint tones alongside its layout.
+The offline banner border `#f0dfc0`, danger button hover `#8c2417`, and shimmer mid-stop
+`#eceae5` are also defined outside the shared token file.
 
 **One theme.** `<meta name="color-scheme" content="light">`. There is no dark palette; the only
 redefinitions of these tokens are the `.class-mode` block (§12) and the `@media print` block
@@ -140,6 +140,20 @@ redefinitions of these tokens are the `.class-mode` block (§12) and the `@media
 
 ---
 
+
+### The Today dashboard
+
+The dashboard uses warm paper `#faf9f7` and white cards. The next-period card uses forest
+`#173f35` with white headings and mint details `#d2e9df`. Planning shortcuts use the shared
+green `#1f5f4f` on pale green `#e7f0ec`, with amber and green reserved for labelled draft and
+ready states. The soft clay board quote comes last in reading order.
+
+The system sans and bundled Telugu face keep the dashboard consistent with the editor.
+The 36px page title, 28px subject title and tabular times give the date and class a clear
+hierarchy. Cards use 16px spacing on phones and 24px between sections on desktop. At 900px,
+the next period and timetable sit beside planning shortcuts and upcoming work. Phones stack
+the cards in keyboard order. Current navigation uses the existing page label and
+`aria-current` plus an inset green marker.
 
 ### The school office's palette
 
@@ -365,8 +379,8 @@ Hover rules are all `:hover:not(:disabled)`, so a disabled control does not reac
 pointer. `secondary` is the component's default variant, which keeps primary emphasis scarce:
 most screens have exactly one primary action.
 
-The Today next-period card inverts the primary button inside itself — white background, green
-text — so the hero action stays readable on the green gradient.
+The Today next-period card pairs a white primary button with forest text. Its secondary
+edit link has a mint outline and both links use a white keyboard focus ring.
 
 ### Sizes
 
@@ -493,7 +507,7 @@ Specialised card-like surfaces, all in `app.css`:
 
 | Class | What it is |
 |---|---|
-| `.next-period` | Today's hero. `linear-gradient(135deg, var(--c-primary), #17493c)`, white text, `--radius-xl`, `--space-5` padding, with an inverted primary button inside |
+| `.today-lead-period` | Today’s next-period card. Solid forest, a 16px radius and 24px padding, with white and mint text and a white primary action |
 | `.period-row` | A tappable `<button>` as a three-column grid `76px 1fr auto` (time, title, badge). `.period-row-now` adds a 4px primary left border and a tinted background; `.period-row-cancelled` drops to 0.65 opacity and strikes the title through |
 | `.week-day` | A planner day cell; `.week-day-holiday` sits on the sunken surface |
 | `.quote-card` | `--c-accent-soft` with a `#f0d9c7` border |

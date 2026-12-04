@@ -14,6 +14,14 @@ if it were finished; [docs/STATUS.md](docs/STATUS.md) holds the full picture.
 
 ## [Unreleased]
 
+### Changed — Today dashboard
+
+The next period leads with its time, room, lesson title and readiness. The card moves to
+the next class as the day progresses. Teachers can draft a lesson or open My lessons
+directly. The timetable, tomorrow’s preparation and due tasks get more space on
+desktop and stack in reading order on phones. Changed and cancelled periods stay visible
+even when the day has no active classes. The board quote follows the work for the day.
+
 ### Added — two doors: a teacher app and a school office
 
 One sign-in page and one interface have become two, on one origin. `/` is the

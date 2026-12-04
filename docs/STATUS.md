@@ -19,6 +19,24 @@ test, the test is named.
 
 ## 1. Verification actually performed
 
+### Today dashboard · 2026-12-04
+
+- **Verified locally.** `npm run verify` exited 0. ESLint, both TypeScript projects,
+  854 tests across 31 files and the production build passed. The service worker
+  precached 10 files. Vite reported its existing large-chunk and deprecated-option warnings.
+- **Verified with synthetic browser data.** Headless Chromium loaded the built client at
+  1440, 900, 667 (landscape), 390 and 320 CSS pixels. The checks covered layout overflow, the
+  active navigation item, the skip link, visible focus, forward and reverse tabbing, action
+  destinations, lesson status changes during the day, bilingual quote text, a holiday with
+  cancelled periods, refresh failure, and teacher, owner and suspended views. The lowest
+  computed text contrast in the populated dashboard was 5.30:1.
+- **Needs device or live verification.** A deployed session, a physical Android device,
+  screen-reader use and the offline Downloads handoff were outside this local check.
+  Today opens Planner at the right week for a period without a lesson. Selecting that
+  period in Planner remains an extra step.
+
+### Earlier verification · 2026-12-02
+
 Run on this machine on 2026-12-02, against the current working tree:
 
 ```

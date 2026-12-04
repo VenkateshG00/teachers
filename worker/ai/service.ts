@@ -280,7 +280,44 @@ export interface QuotaSnapshot {
 export interface AiRunResult {
   readonly data: unknown;
   readonly replayed: boolean;
-  readonly quota: QuotaSnapshot;
+  /**
+   * Null when the request reserved nothing, i.e. a replay. See
+   * `quotaFromReserve` for why that is not the same as a quota of zero.
+   */
+  readonly quota: QuotaSnapshot | null;
+}
+
+/**
+ * What a caller may believe about their allowance, given what the reservation
+ * actually did.
+ *
+ * THE BUG THIS FIXES, which was visible on a real screen. `app_ai_reserve`
+ * hardcodes `0, 0, 0, 0` on its `replay` branch (migration 0005, repeated in
+ * 0018) because a replay reserves nothing -- there is no new count to report.
+ * Those zeros were passed to the client as a quota, and
+ * `src/screens/Assistant.tsx` computes `teacherUsed >= teacherLimit`, which
+ * `0 >= 0` satisfies. So after any replayed answer -- a refreshed tab, a
+ * double-submitted form, a retried request -- the teacher was told "0 of 0 AI
+ * requests left today" and the Assistant was disabled until they reloaded the
+ * page. Their real allowance was untouched.
+ *
+ * `null`, not the real numbers. Returning the truth would mean a second query
+ * on every replay, and "I am not telling you" is both cheaper and more
+ * accurate: the client keeps the figure it already had, which is still correct
+ * because a replay spent nothing. Every client site already guards on the
+ * field being present.
+ *
+ * Not fixed in SQL, deliberately. `app_ai_reserve` runs inside a per-workspace
+ * advisory lock and is the one function standing between two concurrent
+ * requests and a double-spent free quota; replacing 150 lines of it to change
+ * four literals is the wrong risk. The zeros are honest at that layer -- it
+ * reserved nothing -- and this is the boundary where they stopped being honest.
+ */
+export function quotaFromReserve(
+  decision: string,
+  snapshot: QuotaSnapshot,
+): QuotaSnapshot | null {
+  return decision === 'replay' ? null : snapshot;
 }
 
 export interface RunOptions {
@@ -344,7 +381,9 @@ export async function runAiRequest(options: RunOptions): Promise<AiRunResult> {
     case 'replay':
       // The same submission, answered before. Costs nothing and returns the
       // identical draft, so a refreshed tab does not produce a second lesson.
-      return { data: row.response, replayed: true, quota };
+      // The quota is withheld rather than reported as zero; see
+      // `quotaFromReserve`.
+      return { data: row.response, replayed: true, quota: quotaFromReserve(row.decision, quota) };
 
     case 'in_flight':
       throw new ApiError('conflict', { detail: 'the same request is already running' });
