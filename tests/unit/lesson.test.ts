@@ -10,7 +10,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   LessonBodySchema, SECTION_KINDS, SECTION_ORDER, SECTION_SPECS,
-  emptyLessonBody, emptySection, replaceSection, markEdited, sectionHasContent,
+  emptyLessonBody, emptySection, replaceSection, markEdited, sectionHasContent, fillableSide,
   sectionSchemas,
 } from '../../shared/lesson.js';
 import type { LessonSection } from '../../shared/lesson.js';
@@ -169,5 +169,59 @@ describe('section ordering and specs', () => {
   it('marks exactly the two teacher-only sections', () => {
     const teacherOnly = SECTION_KINDS.filter((k) => SECTION_SPECS[k].teacherOnly);
     expect(teacherOnly).toEqual(['assessment', 'teacher_notes']);
+  });
+});
+
+describe('which side can be filled in from the other', () => {
+  /*
+   * The safety rule behind the editor's "Fill in Telugu" / "Fill in English"
+   * control. `POST /api/ai/translate` had been built, rate-limited and
+   * quota-counted since the first version with no caller at all, so the
+   * bilingual work this product exists to halve was doubling instead. Wiring it
+   * up is only safe while this function is right: a machine translation must
+   * never land on top of words a teacher wrote herself.
+   */
+  const side = (en: string, te: string): LessonSection => ({
+    kind: 'explanation',
+    body: { en, te },
+    items: [],
+    diagrams: [],
+    origin: 'teacher',
+    revision: 1,
+    generatedAt: null,
+  });
+
+  it('offers Telugu when only the English is written', () => {
+    expect(fillableSide(side('Multiplication is repeated addition.', ''))).toBe('te');
+  });
+
+  it('offers English when only the Telugu is written', () => {
+    expect(fillableSide(side('', 'గుణకారం అంటే పునరావృత కూడిక.'))).toBe('en');
+  });
+
+  it('offers NOTHING when both sides are written', () => {
+    /*
+     * The assertion the whole feature rests on. If this returned a side, the
+     * control would appear on a finished bilingual section and one press would
+     * replace a teacher's own Telugu with a translation of her English. That is
+     * worse than the problem it set out to solve, and silent.
+     */
+    expect(fillableSide(side('Multiplication is repeated addition.', 'గుణకారం.'))).toBeNull();
+  });
+
+  it('offers nothing when neither side is written', () => {
+    // Nothing to translate from. The control would be a button that cannot work.
+    expect(fillableSide(side('', ''))).toBeNull();
+  });
+
+  it('treats whitespace as unwritten, in either direction', () => {
+    /*
+     * A stray newline in the Telugu box would otherwise count as "written" and
+     * hide the control for the rest of that lesson's life -- the kind of
+     * failure a teacher cannot diagnose and would not report.
+     */
+    expect(fillableSide(side('Some English.', '   \n  '))).toBe('te');
+    expect(fillableSide(side('\t\n', 'కొంత తెలుగు.'))).toBe('en');
+    expect(fillableSide(side('  ', '\n'))).toBeNull();
   });
 });

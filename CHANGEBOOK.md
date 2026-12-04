@@ -14,6 +14,56 @@ if it were finished; [docs/STATUS.md](docs/STATUS.md) holds the full picture.
 
 ## [Unreleased]
 
+### Fixed — four things that cost a teacher work, and one endpoint that was never connected
+
+**An unsaved lesson could be lost by pressing "Make a quiz".** The editor guarded
+unsaved work with a `beforeunload` listener, which the browser fires for a tab
+close and never for a client-side navigation — and `src/lib/router.tsx` navigates
+with `history.pushState`. So every exit in the editor's action row (Make a quiz,
+Print, Print worksheet, Class Mode) discarded typed edits in silence, on the
+commonest buttons there, and what it discarded was usually a rewritten Telugu
+explanation. They now save first and only leave if the save succeeded; if it
+failed, the editor stays put with the error on screen, because leaving would
+lose the very thing being protected. `dirtyRef` was maintained correctly all
+along and read by nothing.
+
+**A lesson could be logged against the wrong class.** Class Mode's "Record how it
+went" navigated to `/after-class` with no query string, while After class reads
+`?class=` and `?topic=` — and then defaulted the class to `classes[0]`. Ten
+seconds after leaving the room a teacher was re-picking the class and topic from
+scratch, with the wrong one already selected, which made "class 7's lesson filed
+against class 3" the likeliest data-entry error in the product. Class Mode now
+passes the lesson, After class resolves its class, topic and date from the lesson
+row, and **there is no default** — an unset select with Save disabled is the
+honest state. The presentation payload could not have answered this:
+`shared/present.ts` strips the ids deliberately, and widening a security boundary
+to save one request would be the wrong trade.
+
+**A class log could never name its lesson.** `lessonId` was hardcoded `null`
+although `CreateClassLogSchema` has always accepted it — so the log and the
+lesson it describes could not be connected, which is exactly what Class history
+is for when the same topic comes round next year.
+
+**Bilingual work stopped doubling.** `POST /api/ai/translate` has existed since
+the first version — rate-limited, quota-counted, with its own prompt, JSON schema
+and validation — and **nothing had ever called it**; `translate` is even filtered
+out of the Assistant's mode picker. So the PRD's own problem statement
+("bilingual material doubles the work") was answered on the server and never
+connected to a button. A teacher who wrote the English herself could only get
+Telugu by retyping it or by pressing Rewrite, which regenerates the whole section
+and throws her English away.
+
+There is now a **Fill in Telugu / Fill in English** control in each section
+header, and the safety rule behind it is a tested function rather than an inline
+condition: `fillableSide` in `shared/lesson.ts` answers only for the one state
+where nothing can be destroyed — exactly one side written, the other empty. With
+both written it returns null and Rewrite remains the honest control. Five tests
+pin that, including the one that matters: both sides written offers nothing.
+Mutation-tested — dropping the both-written guard fails two of them. A section
+longer than the schema's 4,000-character cap is refused with a sentence rather
+than by a 400, and a failed attempt keeps its idempotency key so a retry replays
+instead of spending a second unit of the allowance.
+
 ### Changed — movable assistant
 
 The assistant starts in the lower-right corner of the teaching workspace and

@@ -263,6 +263,30 @@ export function replaceSection(
   };
 }
 
+/**
+ * Which language of a section could be filled in from the other, or null.
+ *
+ * This is the safety rule behind the editor's "Fill in Telugu" / "Fill in
+ * English" control, and it is a named function rather than an inline condition
+ * because the whole value of the feature rests on it: a machine translation
+ * must never land on top of words a teacher wrote herself.
+ *
+ * So it answers only for the ONE state where that cannot happen -- exactly one
+ * side written, the other empty. With both sides written there is something to
+ * destroy and `Rewrite` is the honest control; with neither there is nothing to
+ * translate from.
+ *
+ * Whitespace does not count as written, or a stray newline in the Telugu box
+ * would hide the control for the rest of the lesson's life.
+ */
+export function fillableSide(section: LessonSection): 'en' | 'te' | null {
+  const hasEnglish = section.body.en.trim().length > 0;
+  const hasTelugu = section.body.te.trim().length > 0;
+  if (hasEnglish && !hasTelugu) return 'te';
+  if (hasTelugu && !hasEnglish) return 'en';
+  return null;
+}
+
 /** Marks an AI-drafted section as teacher-edited once its text actually changes. */
 export function markEdited(section: LessonSection): LessonSection {
   if (section.origin === 'ai') return { ...section, origin: 'ai_edited' };

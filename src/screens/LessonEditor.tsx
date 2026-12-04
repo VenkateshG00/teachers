@@ -28,7 +28,8 @@ import {
   SECTION_ORDER, SECTION_LABELS, SECTION_SPECS, LessonBodySchema, emptyLessonBody, markEdited,
 } from '../../shared/lesson.js';
 import type { LessonBody, LessonSection, SectionKind } from '../../shared/lesson.js';
-import { LANGUAGES, LANGUAGE_LABELS } from '../../shared/constants.js';
+import { LANGUAGES, LANGUAGE_LABELS, LIMITS } from '../../shared/constants.js';
+import { fillableSide } from '../../shared/lesson.js';
 import type { Language } from '../../shared/constants.js';
 import { saveForOffline, isDownloaded, removeDownload } from '../lib/offline.js';
 import type { PresentationLesson } from '../../shared/present.js';
@@ -74,6 +75,9 @@ export function LessonEditorScreen({ lessonId }: { lessonId: string }): ReactNod
    * unit of a daily allowance that may be as small as 20.
    */
   const [regenerateKey, setRegenerateKey] = useState(newIdempotencyKey);
+  /** Which section is being translated, so only that one shows a spinner. */
+  const [translating, setTranslating] = useState<SectionKind | null>(null);
+  const [translateKey, setTranslateKey] = useState(newIdempotencyKey);
   const [downloaded, setDownloaded] = useState(false);
   /*
    * True when this lesson belongs to a colleague and was reached through the
@@ -128,6 +132,9 @@ export function LessonEditorScreen({ lessonId }: { lessonId: string }): ReactNod
   /** Warns before leaving with unsaved work. */
   useEffect(() => {
     const onBeforeUnload = (event: BeforeUnloadEvent): void => {
+      // Still useful for a REAL unload -- a tab close, a reload, a typed URL.
+      // In-app navigation is handled by `leaveTo`, which saves instead of
+      // warning, because the browser will not fire this for a pushState.
       if (!dirtyRef.current) return;
       event.preventDefault();
     };
@@ -155,6 +162,96 @@ export function LessonEditorScreen({ lessonId }: { lessonId: string }): ReactNod
       markDirty();
     },
     [markDirty],
+  );
+
+  /**
+   * Fill the empty half of a bilingual section from the half that is written.
+   *
+   * WHY THIS EXISTS. `POST /api/ai/translate` has been built since the first
+   * version -- rate-limited, quota-counted, with its own prompt, its own JSON
+   * schema and its own validation -- and NOTHING in the client has ever called
+   * it. `translate` is even filtered out of the Assistant's mode picker. So the
+   * PRD's own problem statement ("bilingual material doubles the work") was
+   * answered on the server and never connected to a button.
+   *
+   * What a teacher had instead: write the English herself, then either type the
+   * Telugu by hand or press Rewrite, which regenerates the WHOLE section and
+   * discards the English she just wrote. This fills the empty side and leaves
+   * the written side untouched.
+   *
+   * It writes only into the empty half, by construction -- the control is not
+   * offered unless one side has text and the other is blank, and the update
+   * below sets a single key. A teacher's own words are never overwritten by a
+   * machine translation of themselves.
+   *
+   * The 4,000-character cap is the SCHEMA's (`AiTranslateSchema` uses
+   * `LIMITS.aiContextChars`) while a section body allows 20,000, so an
+   * over-long section is refused here with a sentence rather than by a 400
+   * from the server.
+   */
+  const translateSection = useCallback(
+    async (kind: SectionKind, to: Language): Promise<void> => {
+      const section = body.sections[kind];
+      if (!section) return;
+      const from: Language = to === 'te' ? 'en' : 'te';
+      const source = from === 'en' ? section.body.en : section.body.te;
+      const text = source.trim();
+      if (!text) return;
+
+      if (text.length > LIMITS.aiContextChars) {
+        setNotice(
+          `This section is too long to translate in one go (${text.length} characters; the limit is ${LIMITS.aiContextChars}). Split it, or translate it in parts.`,
+        );
+        return;
+      }
+
+      setTranslating(kind);
+      setNotice(null);
+      try {
+        const response = await api.post<{ translated: string; notes: string[] }>(
+          '/api/ai/translate',
+          { text, from, to, idempotencyKey: translateKey },
+          { timeoutMs: 60_000 },
+        );
+
+        setBody((current) => {
+          const target = current.sections[kind];
+          if (!target) return current;
+          return {
+            ...current,
+            sections: {
+              ...current.sections,
+              [kind]: {
+                ...target,
+                body: { ...target.body, [to]: response.translated },
+              },
+            },
+          };
+        });
+        markDirty();
+        // Only a SUCCESSFUL translation starts a new logical request, so a
+        // retry after a failure replays rather than spending a second unit.
+        setTranslateKey(newIdempotencyKey());
+        setNotice(
+          to === 'te'
+            ? `Telugu filled in from your English in ${SECTION_LABELS[kind]}. Read it before you approve \u2014 it is a draft like any other.${response.notes.length > 0 ? ` Note: ${response.notes.join('; ')}` : ''}`
+            : `English filled in from your Telugu in ${SECTION_LABELS[kind]}. Read it before you approve \u2014 it is a draft like any other.${response.notes.length > 0 ? ` Note: ${response.notes.join('; ')}` : ''}`,
+        );
+      } catch (caught) {
+        setNotice(
+          caught instanceof ApiClientError && caught.code === 'ai_quota_exhausted'
+            ? "Today's AI allowance is used up. You can still type this side yourself."
+            : caught instanceof ApiClientError && caught.code === 'offline'
+              ? 'Translating needs an internet connection. Your text is unchanged.'
+              : caught instanceof Error
+                ? caught.message
+                : 'Could not translate that section.',
+        );
+      } finally {
+        setTranslating(null);
+      }
+    },
+    [body.sections, markDirty, translateKey],
   );
 
   const save = useCallback(
@@ -185,6 +282,39 @@ export function LessonEditorScreen({ lessonId }: { lessonId: string }): ReactNod
     },
     [lessonId, title, body, version],
   );
+
+  /**
+   * Leave the editor WITHOUT losing what has been typed.
+   *
+   * THE BUG THIS FIXES. The editor's only guard was a `beforeunload`
+   * listener -- which the browser fires for a tab close or a reload, and NEVER
+   * for a client-side navigation. `src/lib/router.tsx` navigates with
+   * `history.pushState`, so every button in this action row ("Make a quiz",
+   * "Print", "Print worksheet", "Class Mode") discarded unsaved edits in
+   * silence. `dirtyRef` was maintained correctly and read by nothing.
+   *
+   * It is the worst possible place for that bug: "Make a quiz" is one of the
+   * commonest buttons here, and what it threw away was typically a rewritten
+   * Telugu explanation -- the slowest thing a teacher types in this product.
+   *
+   * SAVE, do not ask. A confirm dialog would make the teacher choose between
+   * her work and her errand, and the honest answer is always "keep both".
+   * `save()` clears `dirtyRef` only when the PATCH succeeded, so if it is still
+   * set afterwards the save failed -- and then we stay put, because leaving
+   * would lose exactly what we were trying to protect. The failure is already
+   * on screen in the save slot.
+   */
+  const leaveTo = useCallback(
+    async (to: string): Promise<void> => {
+      if (dirtyRef.current) {
+        await save();
+        if (dirtyRef.current) return;
+      }
+      navigate(to);
+    },
+    [save, navigate],
+  );
+
 
   /**
    * Regenerate one section.
@@ -399,7 +529,7 @@ export function LessonEditorScreen({ lessonId }: { lessonId: string }): ReactNod
                 size="sm"
                 variant="ghost"
                 disabled={status !== 'approved'}
-                onClick={() => navigate(`/print/worksheet/${lessonId}`)}
+                onClick={() => void leaveTo(`/print/worksheet/${lessonId}`)}
               >
                 Print worksheet
               </Button>
@@ -432,7 +562,7 @@ export function LessonEditorScreen({ lessonId }: { lessonId: string }): ReactNod
           <Button
             size="sm"
             disabled={status !== 'approved'}
-            onClick={() => navigate(`/class/${lessonId}`)}
+            onClick={() => void leaveTo(`/class/${lessonId}`)}
           >
             Class Mode
           </Button>
@@ -453,7 +583,7 @@ export function LessonEditorScreen({ lessonId }: { lessonId: string }): ReactNod
               size="sm"
               variant="ghost"
               onClick={() =>
-                navigate(
+                void leaveTo(
                   `/assistant?mode=quiz&lesson=${lessonId}` +
                     (lesson?.subject_id ? `&subject=${lesson.subject_id}` : '') +
                     (lesson?.class_id ? `&class=${lesson.class_id}` : ''),
@@ -471,7 +601,7 @@ export function LessonEditorScreen({ lessonId }: { lessonId: string }): ReactNod
             <Button
               size="sm"
               variant="ghost"
-              onClick={() => navigate(`/print/lesson/${lessonId}`)}
+              onClick={() => void leaveTo(`/print/lesson/${lessonId}`)}
             >
             Print
           </Button>
@@ -568,6 +698,8 @@ export function LessonEditorScreen({ lessonId }: { lessonId: string }): ReactNod
             readOnly={isShared}
             onChange={(update) => updateSection(kind, update)}
             onRegenerate={() => setRegenerateTarget(kind)}
+            translating={translating === kind}
+            onTranslate={(to) => void translateSection(kind, to)}
           />
         );
       })}
@@ -617,6 +749,8 @@ function SectionEditor({
   readOnly = false,
   onChange,
   onRegenerate,
+  translating = false,
+  onTranslate,
 }: {
   kind: SectionKind;
   section: LessonSection;
@@ -627,10 +761,16 @@ function SectionEditor({
   readOnly?: boolean;
   onChange: (update: (section: LessonSection) => LessonSection) => void;
   onRegenerate: () => void;
+  translating?: boolean;
+  /** Fills the empty side from the written one. Absent for a shared lesson. */
+  onTranslate?: (to: Language) => void;
 }): ReactNode {
   const spec = SECTION_SPECS[kind];
   const showEnglish = viewLanguage === 'en' || viewLanguage === 'both';
   const showTelugu = viewLanguage === 'te' || viewLanguage === 'both';
+
+  // The safety rule lives in shared/lesson.ts, where it is tested.
+  const missingSide = fillableSide(section);
 
   return (
     <section className="section-editor">
@@ -641,18 +781,40 @@ function SectionEditor({
           {section.origin === 'ai' ? <Badge tone="info">AI written</Badge> : null}
           {section.origin === 'ai_edited' ? <Badge tone="info">AI, you edited</Badge> : null}
         </div>
-        {!readOnly ? (
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={onRegenerate}
-            loading={busy}
-            disabled={!canRegenerate}
-            title={canRegenerate ? undefined : 'Rewriting needs an internet connection'}
-          >
-            Rewrite
-          </Button>
-        ) : null}
+        <div className="row-wrap">
+          {/*
+            Offered ONLY when one side is written and the other is empty, which
+            is the only state where it cannot destroy anything. With both sides
+            written, Rewrite is the right control; with neither, there is
+            nothing to translate from.
+          */}
+          {!readOnly && onTranslate && missingSide ? (
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => onTranslate(missingSide)}
+              loading={translating}
+              disabled={!canRegenerate}
+              title={
+                canRegenerate ? undefined : 'Filling in the other language needs an internet connection'
+              }
+            >
+              {missingSide === 'te' ? 'Fill in Telugu' : 'Fill in English'}
+            </Button>
+          ) : null}
+          {!readOnly ? (
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={onRegenerate}
+              loading={busy}
+              disabled={!canRegenerate}
+              title={canRegenerate ? undefined : 'Rewriting needs an internet connection'}
+            >
+              Rewrite
+            </Button>
+          ) : null}
+        </div>
       </header>
 
       <div className="section-editor-body">

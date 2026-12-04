@@ -300,7 +300,16 @@ export function ClassModeScreen({ lessonId }: { lessonId: string }): ReactNode {
           </Button>
           {/* The moment the lesson ends is when a teacher will actually record
               how it went, so the link belongs here rather than only in a menu. */}
-          <Button variant="ghost" onClick={() => navigate('/after-class')}>
+          {/*
+            Carries the lesson. `AfterClass` has always READ `?class=` and
+            `?topic=` and nothing ever SENT them, so a teacher who had just
+            finished teaching re-picked the class and the topic from scratch --
+            and the class defaulted to the FIRST in her list, which made
+            "logged class 7's lesson against class 3" the likeliest data-entry
+            error in the product. One query parameter, and the screen knows
+            which lesson it is recording.
+          */}
+          <Button variant="ghost" onClick={() => navigate(`/after-class?lesson=${lessonId}`)}>
             Record how it went
           </Button>
           {fromCache ? <Badge tone="info">Offline copy</Badge> : null}

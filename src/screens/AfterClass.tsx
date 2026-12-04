@@ -50,6 +50,12 @@ export function AfterClassScreen(): ReactNode {
   const [notice, setNotice] = useState<string | null>(null);
 
   // --- the class log ---
+  /*
+   * `?lesson=` is the one Class Mode sends; `?class=` and `?topic=` are kept
+   * because Today and the Planner link here with them directly.
+   */
+  const lessonParam = route.search.get('lesson');
+  const [lessonId, setLessonId] = useState<string | null>(lessonParam);
   const [classId, setClassId] = useState(route.search.get('class') ?? '');
   const [topicId, setTopicId] = useState(route.search.get('topic') ?? '');
   const [taughtOn, setTaughtOn] = useState(today);
@@ -87,7 +93,14 @@ export function AfterClassScreen(): ReactNode {
       ]);
       setClasses(classList.classes);
       setQuizzes(quizList.quizzes);
-      setClassId((current) => current || (classList.classes[0]?.id ?? ''));
+      /*
+       * NO DEFAULT TO THE FIRST CLASS. `classes[0]` meant that a teacher who
+       * did not notice the select had silently filed her lesson against
+       * whichever class happens to sort first -- a wrong row that looks
+       * entirely normal afterwards and that nothing downstream can detect.
+       * An unset select with `Save` disabled is the honest state; the
+       * pre-selection below fills it in when we actually know the answer.
+       */
       setError(null);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'Could not load your classes.');
@@ -95,6 +108,41 @@ export function AfterClassScreen(): ReactNode {
       setLoading(false);
     }
   }, []);
+
+  /*
+   * What the lesson itself says.
+   *
+   * The presentation payload cannot answer this: `shared/present.ts` strips the
+   * ids deliberately -- it is the boundary that decides what may reach a
+   * projector -- so widening it to save a request here would be trading a
+   * security boundary for one fetch. The lesson row has class_id, topic_id and
+   * period_date, and one GET is the right price.
+   *
+   * Failure is silent on purpose: an unresolved lesson leaves the teacher with
+   * the ordinary empty form, which is exactly where she was before. Offline,
+   * that is the only possible outcome anyway.
+   */
+  useEffect(() => {
+    if (!lessonParam) return;
+    let cancelled = false;
+    void api
+      .get<{ lesson: { class_id: string | null; topic_id: string | null; period_date: string | null } }>(
+        `/api/lessons/${lessonParam}`,
+      )
+      .then(({ lesson }) => {
+        if (cancelled) return;
+        setLessonId(lessonParam);
+        if (lesson.class_id) setClassId((current) => current || lesson.class_id!);
+        if (lesson.topic_id) setTopicId((current) => current || lesson.topic_id!);
+        if (lesson.period_date) setTaughtOn(lesson.period_date);
+      })
+      .catch(() => {
+        /* The form stays empty, which is where it started. */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [lessonParam]);
 
   useEffect(() => {
     void load();
@@ -135,7 +183,14 @@ export function AfterClassScreen(): ReactNode {
         subjectId: selectedClass.subject_id,
         topicId: topicId || null,
         termId: null,
-        lessonId: null,
+        /*
+         * The lesson this log is about, when we know it. It was hardcoded
+         * `null`, so a class log could never be tied back to the lesson it
+         * describes -- which is precisely what Class history is for when the
+         * same topic comes round next year. `CreateClassLogSchema` has always
+         * accepted it.
+         */
+        lessonId,
         taughtOn,
         whatWasTaught: whatWasTaught.trim(),
         whatWorked: whatWorked.trim(),
