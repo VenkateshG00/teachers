@@ -30,6 +30,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { api } from '../lib/api.js';
 import { useMe } from '../lib/app-state.js';
+import { OFFICE_PREFIX } from '../lib/door.js';
 import { Link, useNavigate, useRoute } from '../lib/router.js';
 import {
   Badge, Button, Callout, Card, Dialog, EmptyState, SelectField, SkeletonLines, TextField,
@@ -291,7 +292,7 @@ export function AdminTimetableScreen(): ReactNode {
     // In the URL so a reload, a back button or a link to a colleague keeps the
     // teacher. Replaced rather than pushed: picking through five names should
     // not take five presses of Back to leave.
-    navigate(userId ? `/admin/timetable?teacher=${userId}` : '/admin/timetable', { replace: true });
+    navigate(userId ? `${OFFICE_PREFIX}/timetable?teacher=${userId}` : `${OFFICE_PREFIX}/timetable`, { replace: true });
   };
 
   /*
@@ -553,6 +554,7 @@ export function AdminTimetableScreen(): ReactNode {
         <AddClassDialog
           who={memberLabel(selectedMember)}
           subjects={subjects}
+          canSeedCatalogue={me.membership.role === 'super_admin'}
           busy={busy}
           error={actionError}
           onClose={() => {
@@ -906,6 +908,7 @@ interface NewClass {
 function AddClassDialog({
   who,
   subjects,
+  canSeedCatalogue,
   busy,
   error,
   onClose,
@@ -913,6 +916,8 @@ function AddClassDialog({
 }: {
   readonly who: string;
   readonly subjects: readonly Subject[];
+  /** Whether THIS reader may create a shared subject. Only the Owner may. */
+  readonly canSeedCatalogue: boolean;
   readonly busy: boolean;
   readonly error: string | null;
   readonly onClose: () => void;
@@ -968,9 +973,23 @@ function AddClassDialog({
         onChange={setSubjectId}
       />
       {shareable.length === 0 ? (
+        /*
+         * The instruction has to match who is reading it.
+         *
+         * This said "Add one in Classes & subjects first" to everybody. Only the
+         * OWNER may create a shared subject -- `POST /api/subjects` refuses
+         * anyone else and RLS refuses them too, deliberately: seeding the
+         * school's catalogue is not an office errand. So for an Administrator
+         * this was an instruction they could not follow, pointing at a screen
+         * whose shared-subject control is not offered to them. Telling them who
+         * CAN do it is the useful sentence; telling them to do it themselves is
+         * the "control that cannot work" defect in the form of copy.
+         */
         <Callout tone="warning">
-          The school catalogue is empty, so there is no subject every teacher can see. Add one in
-          Classes &amp; subjects first.
+          The school catalogue is empty, so there is no subject every teacher can see.{' '}
+          {canSeedCatalogue
+            ? 'Add one in Classes & subjects first.'
+            : 'Only the owner of the school can add one — ask them to, and this will work.'}
         </Callout>
       ) : null}
 

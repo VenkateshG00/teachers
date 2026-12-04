@@ -5,6 +5,16 @@
  * one class. The timetable can be built here or imported later, because requiring
  * a full week's timetable before a teacher sees anything would be a poor first
  * five minutes.
+ *
+ * THE OFFICE GETS ONE STEP, NOT FOUR, and the reason is a bug rather than a
+ * preference. An Administrator does not teach: they have no subjects, no classes
+ * and no periods. The four-step flow asked them for all three, and step 3's
+ * Continue is `disabled={!classSubjectId || !grade.trim()}` with no way past it
+ * -- so a newly invited principal could only finish setting up their account by
+ * INVENTING A CLASS they do not teach, which would then appear in the school's
+ * data as if it were real. There was no skip, and `onboarded` is only set at the
+ * end, so there was no way out either. This was found while splitting the
+ * interfaces and would have met the school's first Administrator on day one.
  */
 
 import { useEffect, useState } from 'react';
@@ -22,10 +32,19 @@ interface Subject {
   visibility: 'private' | 'shared';
 }
 
-const STEPS = ['You', 'Subjects', 'A class', 'Timetable'] as const;
+const TEACHER_STEPS = ['You', 'Subjects', 'A class', 'Timetable'] as const;
+/** The office's whole setup: who you are, and in which language. */
+const OFFICE_STEPS = ['You'] as const;
 
 export function OnboardingScreen(): ReactNode {
   const { me, refresh } = useAppState();
+  /*
+   * `admin` only, not `canAdminister`. The OWNER teaches as well as runs the
+   * school, so they need the classes and the timetable like any other teacher;
+   * it is the office that has neither.
+   */
+  const officeOnly = me?.membership.role === 'admin';
+  const steps: readonly string[] = officeOnly ? OFFICE_STEPS : TEACHER_STEPS;
   // `me` is nullable here on purpose: onboarding can render before the profile
   // call settles, and every read below already has a fallback.
   const [step, setStep] = useState(0);
@@ -86,6 +105,13 @@ export function OnboardingScreen(): ReactNode {
     setError(null);
     try {
       await api.patch('/api/me', { displayName: displayName.trim(), preferredLanguage: language });
+      // The office has nothing after this step. Finishing here is what makes
+      // their account usable at all; see the note in the file header.
+      if (officeOnly) {
+        await api.patch('/api/me', { onboarded: true });
+        await refresh();
+        return;
+      }
       setStep(1);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'Could not save your details.');
@@ -143,7 +169,7 @@ export function OnboardingScreen(): ReactNode {
     <div className="onboarding stack">
       <div>
         <div className="step-dots" aria-hidden="true">
-          {STEPS.map((label, index) => (
+          {steps.map((label, index) => (
             <span
               key={label}
               className={`step-dot ${index === step ? 'step-dot-active' : ''} ${index < step ? 'step-dot-done' : ''}`}
@@ -151,7 +177,7 @@ export function OnboardingScreen(): ReactNode {
           ))}
         </div>
         <p className="text-sm text-muted">
-          Step {step + 1} of {STEPS.length}: {STEPS[step]}
+          Step {step + 1} of {steps.length}: {steps[step]}
         </p>
       </div>
 
@@ -160,7 +186,9 @@ export function OnboardingScreen(): ReactNode {
       {step === 0 ? (
         <Card title="Welcome to LessonWell">
           <p className="text-muted">
-            A few details so your lessons and timetable are set up the way you teach.
+            {officeOnly
+              ? 'A couple of details, and the school office is ready. You can invite teachers and enter the timetable from there.'
+              : 'A few details so your lessons and timetable are set up the way you teach.'}
           </p>
           <TextField
             label="Your name"
@@ -170,11 +198,19 @@ export function OnboardingScreen(): ReactNode {
             placeholder="How your name appears in the app"
           />
           <SelectField
-            label="Preferred language for lesson material"
+            label={
+              officeOnly
+                ? 'Preferred language'
+                : 'Preferred language for lesson material'
+            }
             value={language}
             onChange={(value) => setLanguage(value as Language)}
             options={LANGUAGES.map((l) => ({ value: l, label: LANGUAGE_LABELS[l] }))}
-            hint="You can choose a different language for any individual lesson."
+            hint={
+              officeOnly
+                ? undefined
+                : 'You can choose a different language for any individual lesson.'
+            }
           />
           <Button
             variant="primary"
@@ -182,7 +218,7 @@ export function OnboardingScreen(): ReactNode {
             loading={busy}
             disabled={!displayName.trim()}
           >
-            Continue
+            {officeOnly ? 'Open the school office' : 'Continue'}
           </Button>
         </Card>
       ) : null}

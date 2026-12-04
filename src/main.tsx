@@ -7,6 +7,7 @@ import { AppStateProvider } from './lib/app-state.js';
 import './styles/tokens.css';
 import './styles/base.css';
 import './styles/app.css';
+import './styles/office.css';
 import './styles/print.css';
 
 /**

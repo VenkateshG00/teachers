@@ -140,6 +140,37 @@ redefinitions of these tokens are the `.class-mode` block (§12) and the `@media
 
 ---
 
+
+### The school office's palette
+
+The office at `/office` re-points the colour tokens under `[data-door='office']`
+([src/styles/office.css](../src/styles/office.css)) — the same mechanism `.class-mode` uses for
+a projector, so no component knows that two interfaces exist. Measured against the surfaces
+actually used:
+
+| Token | Value | On | Ratio |
+| --- | --- | --- | --- |
+| `--c-primary` | `#2c3e6b` | `#f7f8fb` background | 9.9:1 |
+| `--c-primary` with white text | `#2c3e6b` | white on it | 10.5:1 |
+| `--c-text` | `#191b22` | `#f7f8fb` | 16.2:1 |
+| `--c-text-muted` | `#555a68` | `#f7f8fb` | 6.5:1 |
+| `--c-accent` | `#8a4b16` | white surface | 6.8:1 |
+| `--c-info` | `#2a6f9e` | `#f7f8fb` | 5.9:1 |
+
+`--c-info` is re-pointed rather than inherited: the teacher app's `#1f4f7a` sits a few degrees
+from the office primary, so an info callout became indistinguishable from a primary action in
+the one interface whose premise is that colour tells you where you are.
+
+**Colour is not the only signal.** The office writes "School office" into its header and onto
+its sign-in page, because about one man in twelve has a colour vision deficiency and green
+versus slate blue is the axis most affected.
+
+**A correction to the table above.** `--c-text-faint` is recorded as 4.6:1 in
+[src/styles/tokens.css](../src/styles/tokens.css); measured, it is 3.9:1 in the teacher palette
+(`#847d72` on `#faf9f7`) and 3.7:1 in the office. Both of its uses — `.sidebar-group-label` and
+`.bilingual-column-label` — are 12px uppercase, which is not "large text" under any definition,
+so neither palette's faint token meets even the 3:1 large-text bar as used. Recorded here rather
+than quietly carried forward.
 ## 4. Typography
 
 ### Stacks
@@ -502,8 +533,12 @@ is never trapped behind the bar.
 
 `.app-sidebar` is `display: none` by default and appears at `min-width: 900px` as a
 `flex: 0 0 228px` column with a right border, at which point the tab bar is hidden. It holds the
-same five primary items, then a `Your work` group (Tasks, Downloads), then a `School` group
-(Administration) for a Super Admin only. `.sidebar-item` is a 44px-tall row of icon and label;
+same five primary items, then a `Your work` group (Tasks, Downloads). The `School` group that
+used to follow it — four administration links, Super Admin only — is gone: because the sidebar
+only renders at 900px and up, those links left the administration area **unreachable on a
+phone** for the person whose whole job it is. They are now the school office at `/office`, which
+has its own sidebar and its own five-column tab bar, so the office works on a phone like
+anything else. `.sidebar-item` is a 44px-tall row of icon and label;
 hover is the sunken surface and `[aria-current='page']` is a soft primary background with
 primary text. `.sidebar-group-label` is uppercase `--text-xs` with `0.04em` letter-spacing in
 `--c-text-faint`.
@@ -519,7 +554,9 @@ region moves off the tab bar.
 `.app-header` is sticky at `top: 0`, `--z-header`, `--header-height` 56px, on `--c-surface` with
 a bottom border, holding the brand link on the left and small ghost buttons on the right —
 `Admin` (Super Admin only) and `Settings`. These two are the only route to Settings and
-Administration on a phone, because the tab bar's five slots are fixed.
+Administration on a phone, because the tab bar's five slots are fixed. **Fixed** by the
+two-door split: the office is its own interface with its own tab bar, so none of its five
+destinations depends on a sidebar a phone never shows.
 
 ### Body layout
 

@@ -61,6 +61,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { api, ApiClientError } from '../lib/api.js';
 import { useMe } from '../lib/app-state.js';
+import { OFFICE_PREFIX } from '../lib/door.js';
 import { Link, useNavigate, useRoute } from '../lib/router.js';
 import {
   Badge, Button, Callout, Card, EmptyState, SelectField, SkeletonLines, TextField,
@@ -207,6 +208,7 @@ export function SubstituteScreen(): ReactNode {
   const [sharedLessonIds, setSharedLessonIds] = useState<ReadonlySet<string>>(new Set());
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [cancelling, setCancelling] = useState<string | null>(null);
 
   /* Only an active member with an account. An invited member has no `user_id`,
      so there is nothing for a period or a lesson to belong to; `view-as`
@@ -266,6 +268,53 @@ export function SubstituteScreen(): ReactNode {
   }, [loadMembers]);
 
   const requestRef = useRef(0);
+
+  /**
+   * Cancelling one of the absent teacher's periods for this date.
+   *
+   * WHY THE OFFICE NEEDED THIS, and why its absence was a defect rather than a
+   * missing feature. `POST /api/exceptions` says so in its own comment --
+   * "an administrator may cancel a teacher's period, and the exception must
+   * then be owned by that teacher or nobody will ever see it" -- and it resolves
+   * the owner from the SLOT for exactly that reason. The server was written for
+   * this caller. The only interface for it was the teacher's Planner, which an
+   * administrator is redirected out of because they do not teach. So the office
+   * could see that a period needed covering and could not record that it would
+   * not happen; they had to telephone the teacher who was off sick and ask her
+   * to cancel her own lesson.
+   *
+   * Cancel only, not move or replace. Moving a period is timetable planning and
+   * belongs on the timetable screen with the whole week in view; what the office
+   * needs at 8:50am, when nobody can take class 7, is to stop the period
+   * appearing in anybody's Today.
+   */
+  const cancelPeriod = async (period: { key: string; slotId: string | null }): Promise<void> => {
+    if (!period.slotId) return;
+    setCancelling(period.key);
+    setError(null);
+    try {
+      await api.post('/api/exceptions', {
+        slotId: period.slotId,
+        originalDate: date,
+        kind: 'cancelled',
+        note: 'Cancelled by the school office',
+      });
+      await load();
+    } catch (caught) {
+      /*
+       * A repeated submission is a 409 by the unique constraint on
+       * (slot_id, original_date), which is the honest answer rather than a
+       * second exception stacked on the first.
+       */
+      setError(
+        caught instanceof Error
+          ? caught.message
+          : 'Could not cancel that period. It may already have been changed.',
+      );
+    } finally {
+      setCancelling(null);
+    }
+  };
 
   const load = useCallback(async (): Promise<void> => {
     if (!selected || !isIsoDate(date)) {
@@ -388,8 +437,8 @@ export function SubstituteScreen(): ReactNode {
     setSelected(userId);
     navigate(
       userId
-        ? `/admin/substitute?teacher=${encodeURIComponent(userId)}&date=${encodeURIComponent(date)}`
-        : '/admin/substitute',
+        ? `${OFFICE_PREFIX}/substitute?teacher=${encodeURIComponent(userId)}&date=${encodeURIComponent(date)}`
+        : `${OFFICE_PREFIX}/substitute`,
       // Replaced rather than pushed: picking through five names should not take
       // five presses of Back to leave the screen.
       { replace: true },
@@ -400,7 +449,7 @@ export function SubstituteScreen(): ReactNode {
     setDate(next);
     if (selected && isIsoDate(next)) {
       navigate(
-        `/admin/substitute?teacher=${encodeURIComponent(selected)}&date=${encodeURIComponent(next)}`,
+        `${OFFICE_PREFIX}/substitute?teacher=${encodeURIComponent(selected)}&date=${encodeURIComponent(next)}`,
         { replace: true },
       );
     }
@@ -415,7 +464,7 @@ export function SubstituteScreen(): ReactNode {
   if (!isAdmin) {
     return (
       <div className="stack">
-        <h1>Cover for an absent teacher</h1>
+        <h1>Substitution for an absent teacher</h1>
         <EmptyState
           title="This is the office's screen"
           body="Arranging cover is an administrator's job. Your own periods, and the lessons attached to them, are in your planner."
@@ -533,7 +582,7 @@ export function SubstituteScreen(): ReactNode {
   return (
     <div className="stack">
       <div>
-        <h1>Cover for an absent teacher</h1>
+        <h1>Substitution for an absent teacher</h1>
         <p className="text-muted">
           Pick the teacher who is away and the day she is away. This is her timetable for that
           day, with what she has prepared for each period where the office is allowed to see it.
@@ -675,7 +724,7 @@ export function SubstituteScreen(): ReactNode {
               }
               action={
                 <Link
-                  to={`/admin/timetable?teacher=${encodeURIComponent(selected)}`}
+                  to={`${OFFICE_PREFIX}/timetable?teacher=${encodeURIComponent(selected)}`}
                   className="btn btn-secondary"
                 >
                   Check her timetable
@@ -718,6 +767,24 @@ export function SubstituteScreen(): ReactNode {
                         ) : null}
 
                         <ReadinessLine state={state} others={others} />
+
+                        {/*
+                         * Offered only when there is a slot to attach the
+                         * exception to, and only when the period has not already
+                         * been changed -- a cancelled period showing a Cancel
+                         * button is the "control that cannot work" this codebase
+                         * keeps having to remove.
+                         */}
+                        {period.slotId && !period.changed ? (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            loading={cancelling === period.key}
+                            onClick={() => void cancelPeriod(period)}
+                          >
+                            Cancel this period
+                          </Button>
+                        ) : null}
                       </div>
                     </div>
                   );

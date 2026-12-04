@@ -26,9 +26,18 @@ vocabulary (`Loading`, `SkeletonLines`, `EmptyState`, `ErrorState`, `Callout`, `
 | `needs_onboarding` | [src/screens/Onboarding.tsx](../src/screens/Onboarding.tsx) |
 | `ready` | The full shell |
 
-The ready shell contains, in order: a skip link (`Skip to content`, targeting `#main`), the
-header (brand, an `Admin` button for a Super Admin only, a `Settings` button), an offline banner
-when the device is offline, the desktop sidebar, `<main id="main">`, and the phone tab bar.
+**Two doors.** LessonWell has two interfaces on one origin, each with its own sign-in page:
+the teacher app at `/` and the school office at `/office`. The door is decided by the path
+([src/lib/door.ts](../src/lib/door.ts)) and decides what is DRAWN, never what is permitted —
+that stays with `requireAdmin` in the Worker and with row-level security. An Administrator who
+lands on a teacher path is sent to the office, because by decision the office does not teach; a
+teacher who opens `/office` gets one sentence and a button to their classes; the Owner, who does
+both jobs, crosses by a link in either header. `/admin/*` still redirects to `/office/*`.
+
+The ready teacher shell contains, in order: a skip link (`Skip to content`, targeting `#main`),
+the header (brand, a `School office` link for the Owner only, a `Settings` button), an offline
+banner when the device is offline, the desktop sidebar, `<main id="main">`, and the phone tab
+bar. The office shell has the same frame with its own navigation and its own palette.
 
 **Offline banner.** `role="status"`, amber, reading: "You are offline. Downloaded lessons and
 quizzes still open; anything that needs the internet is marked." It appears and disappears from
@@ -36,8 +45,12 @@ the browser's `online` / `offline` events.
 
 **Navigation.** Five primary destinations — Today, Planner, Assistant, Resources, Review — in
 both the tab bar (phones, five equal columns) and the sidebar (≥900px). The sidebar adds a
-`Your work` group (Tasks, Downloads) and, for a Super Admin, a `School` group (Administration).
-The active item carries `aria-current="page"`. Class Mode and the printable worksheet render
+`Your work` group (Tasks, Downloads). The `School` group that used to sit there has become the
+school office: it was four links at the bottom of a sidebar that only renders at 900px and up,
+which left the administration area unreachable on a phone for the person whose whole job it is.
+The office's own five destinations — Teachers, Classes & subjects, School timetable,
+Substitution, Term report — appear in both its sidebar and its phone tab bar. The active item
+carries `aria-current="page"`. Class Mode and the printable worksheet render
 full screen with no shell and no navigation at all.
 
 **Unknown route.** "Page not found", the line "That address does not match anything in
@@ -71,8 +84,8 @@ app renders the `unconfigured` screen naming `SUPABASE_URL` and `SUPABASE_ANON_K
 
 [src/screens/Admin.tsx](../src/screens/Admin.tsx), `TeachersPanel`.
 
-1. Header `Admin` button, or sidebar `Administration` → `/admin` → the `Teachers` panel is
-   selected by default.
+1. Header `School office` link (the Owner only; an Administrator is already there) → `/office`
+   → the `Teachers` panel is selected by default. `/admin` still redirects here.
 2. **Loading.** `SkeletonLines count={3}` inside the `Teachers` card while
    `GET /api/admin/teachers` runs.
 3. **Error.** A danger callout: "Could not load the roster." The panel keeps the invite button.
@@ -735,7 +748,7 @@ seconds so a slow browser does not have the download cancelled underneath it.
 
 ### The Super Admin's side
 
-[src/screens/Admin.tsx](../src/screens/Admin.tsx).
+[src/screens/Admin.tsx](../src/screens/Admin.tsx), at `/office`.
 
 1. `Teachers` → an `active` row's action is `Suspend`.
 2. A dialog titled "Suspend this teacher?" states the consequence: "They lose access

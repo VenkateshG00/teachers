@@ -1,0 +1,373 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Two doors: separating the teacher app from the school console</title>
+  <style>
+    body { max-width: 52rem; margin: 3rem auto; padding: 0 1.25rem; font: 1rem/1.65 system-ui, sans-serif; color: #172725; }
+    h1, h2, h3 { line-height: 1.25; }
+    h1 { margin-bottom: .25rem; }
+    h2 { margin-top: 2.75rem; padding-bottom: .3rem; border-bottom: 1px solid #d6e3df; }
+    h3 { margin-top: 1.9rem; font-size: 1.05rem; }
+    li { margin-block: .5rem; }
+    a { color: #12634f; }
+    code { background: #eef4f2; padding: .1rem .3rem; border-radius: 3px; font-size: .92em; }
+    table { border-collapse: collapse; width: 100%; margin: 1.1rem 0; font-size: .95rem; }
+    th, td { border: 1px solid #d6e3df; padding: .5rem .6rem; text-align: left; vertical-align: top; }
+    th { background: #eef4f2; font-weight: 600; }
+    .lede { font-size: 1.08rem; color: #30423e; }
+    .note { background: #f6faf8; border-left: 3px solid #12634f; padding: .85rem 1rem; margin: 1.3rem 0; }
+    .warn { background: #fdf6ee; border-left: 3px solid #b06c12; padding: .85rem 1rem; margin: 1.3rem 0; }
+    .no { color: #a3301f; font-weight: 600; }
+    .yes { color: #12634f; font-weight: 600; }
+    .meta { color: #5c6f6a; font-size: .9rem; }
+    .pick { background: #f1f8f4; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>Two doors</h1>
+  <p class="meta">Separating the teacher app from the school console · 4 December 2026 · for approval before any code is written</p>
+
+  <p class="lede">Today one sign-in page leads to one application, and your role only decides
+  which menu items appear. This proposes two separate front doors on the same
+  origin — a teacher app at <code>/</code> and a school console at
+  <code>/office</code> — each with its own sign-in page, its own navigation and
+  its own identity, with the teacher's phone never downloading the console's code
+  at all.</p>
+
+  <div class="warn">
+    <p><strong>One thing to be clear about before the detail.</strong> A separate
+    login page is <em>clarity</em>, not security. It does not make the admin area
+    harder to break into. What protects the admin area is the Worker refusing the
+    request (<code>requireAdmin</code>) and the database refusing the row (RLS) —
+    and both of those are already built, already tested, and unchanged by this
+    work. If someone types <code>/office</code> who should not be there, they will
+    see a console shell with nothing in it, because every request it makes comes
+    back 403.</p>
+    <p>That is worth saying plainly because the opposite belief is dangerous: it
+    leads to putting a control behind a URL and calling it protected.</p>
+  </div>
+
+  <h2>1. What already exists</h2>
+
+  <p>The access model you asked me to add is, for the most part, already here.
+  Stating what exists first keeps this proposal to what is genuinely missing.</p>
+
+  <table>
+    <tr><th>Already built</th><th>Where</th></tr>
+    <tr>
+      <td>Three roles — <code>super_admin</code> (Owner), <code>admin</code>
+      (Administrator), <code>teacher</code></td>
+      <td><a href="../shared/constants.ts">shared/constants.ts:67</a>,
+      <a href="../supabase/migrations/0014_admin_role.sql">migration 0014</a></td>
+    </tr>
+    <tr>
+      <td>Two separate database predicates, so "runs the school" and "owns the
+      school" are different questions: <code>app_is_admin</code> and
+      <code>app_is_super_admin</code></td>
+      <td><a href="../supabase/migrations/0014_admin_role.sql">migration 0014</a></td>
+    </tr>
+    <tr>
+      <td>The office <strong>cannot</strong> read a teacher's lessons, results or
+      class logs. Only the Owner can. Enforced in the policy, not the interface</td>
+      <td><a href="../supabase/migrations/0028_super_admin_sees_teacher_work.sql">migration 0028</a>
+      — uses <code>app_is_super_admin</code>, deliberately not <code>app_is_admin</code></td>
+    </tr>
+    <tr>
+      <td>Server-side guards on all ten admin endpoints, with the stronger
+      <code>requireSuperAdmin</code> on anything that appoints a role, and
+      <code>requirePrivileged</code> (MFA) on the destructive ones</td>
+      <td><a href="../worker/routes/admin.ts">worker/routes/admin.ts</a>,
+      <a href="../worker/auth.ts">worker/auth.ts:353</a></td>
+    </tr>
+    <tr>
+      <td>Tests that an ordinary administrator cannot read teacher work, and that
+      a teacher cannot reach admin endpoints</td>
+      <td><a href="../tests/integration/rls.test.ts">rls.test.ts</a>,
+      <a href="../tests/unit/role-guards.test.ts">role-guards.test.ts</a></td>
+    </tr>
+  </table>
+
+  <p><strong>So: no new RLS policy and no new migration is required for this
+  change.</strong> I would rather tell you that than invent a migration to look
+  thorough. What is missing is entirely in the interface — and two gaps in it are
+  real, not cosmetic. They are listed in §5.</p>
+
+  <h2>2. The three ways to do it</h2>
+
+  <table>
+    <tr><th></th><th>How</th><th>Cost</th><th>What it actually buys</th></tr>
+    <tr>
+      <td><strong>A</strong></td>
+      <td>One app, keep one login, just reorganise the menus</td>
+      <td>A day</td>
+      <td>Nothing you asked for. The office still sees a teacher's app with
+      extra items.</td>
+    </tr>
+    <tr class="pick">
+      <td><strong>B</strong></td>
+      <td>One build, <strong>two doors</strong>: <code>/</code> and
+      <code>/office</code>, each with its own sign-in page and shell. The console's
+      code is a separate chunk, loaded only when someone opens that door</td>
+      <td>Moderate</td>
+      <td>Two genuinely different interfaces. A teacher's phone never downloads
+      the console. One build, one deploy, one service worker.</td>
+    </tr>
+    <tr>
+      <td><strong>C</strong></td>
+      <td>Two completely separate builds and two HTML entry points</td>
+      <td>High</td>
+      <td>Almost exactly what B buys. Plus two precache budgets, two service
+      worker scopes, a second offline fallback path, and
+      <code>not_found_handling</code> in
+      <a href="../wrangler.jsonc">wrangler.jsonc</a> can only fall back to one
+      <code>index.html</code>, so the second door needs special routing.</td>
+    </tr>
+  </table>
+
+  <p><strong>I recommend B.</strong> C sounds more separate than it is: the two
+  doors already share the sign-in library, the API client, the design system and
+  every UI primitive, so splitting the build duplicates the machinery without
+  duplicating the isolation. The isolation that matters — the teacher's device
+  never holding admin code — comes from the lazy chunk in B, and that is one line
+  of <code>import()</code> rather than a second build pipeline.</p>
+
+  <h2>3. The map</h2>
+
+  <table>
+    <tr><th>Address</th><th>Who it is for</th><th>What it is</th></tr>
+    <tr><td><code>/</code></td><td>Teachers (and the Owner, wearing the teaching hat)</td><td>Teacher sign-in, then Today / Planner / Assistant / Resources / Review</td></tr>
+    <tr><td><code>/office</code></td><td>Owner and Administrators</td><td><strong>Its own sign-in page</strong>, then the school console</td></tr>
+    <tr><td><code>/admin/*</code></td><td>—</td><td>Kept as a redirect to the matching <code>/office/*</code> page, so existing bookmarks and anything already sent by email keeps working</td></tr>
+    <tr><td><code>/api/*</code></td><td>—</td><td>Unchanged. One API, role-checked per endpoint as it is today</td></tr>
+  </table>
+
+  <h3>Which screens live behind which door</h3>
+
+  <table>
+    <tr><th>Teacher app — <code>/</code></th><th>School console — <code>/office</code></th></tr>
+    <tr>
+      <td>
+        Today, Planner, Assistant, Resources, Review,<br>
+        Syllabus, After&nbsp;class, My&nbsp;lessons, Quizzes,<br>
+        Class&nbsp;history, Classes&nbsp;&amp;&nbsp;subjects, Tasks,<br>
+        Downloads, Class&nbsp;Mode, the print views,<br>
+        Settings (personal: name, language, own AI key, password)
+      </td>
+      <td>
+        Staff &amp; invitations,<br>
+        School timetable,<br>
+        Cover for absence,<br>
+        Term report,<br>
+        Audit log,<br>
+        School settings (AI provider, limits, term dates)
+      </td>
+    </tr>
+  </table>
+
+  <p>Those are today's <code>Admin.tsx</code>, <code>AdminTimetable.tsx</code>,
+  <code>Substitute.tsx</code> and <code>TermReport.tsx</code> — about 3,750 lines
+  that currently sit in the same bundle every teacher's phone downloads. Moving
+  them behind the door and loading them lazily is also the single biggest
+  available cut to that 830&nbsp;kB bundle the build has been warning about.</p>
+
+  <h3>The Owner has two hats, and one account</h3>
+
+  <p>You teach <em>and</em> you run the school. That must not mean two accounts.
+  One account, both doors: a plain link in teacher Settings reading
+  <strong>"Open the school console"</strong>, and one in the console reading
+  <strong>"Open my teaching"</strong>. Same session, no second sign-in. An
+  Administrator sees only the first of those two links — and no "Open my teaching",
+  because the office has no classes of its own.</p>
+
+  <h2>4. What happens at the wrong door</h2>
+
+  <p>This is the part that is easy to get wrong, and the part a teacher will
+  actually hit. Four cases, each of which must have a decided answer rather than
+  whatever the code happens to do:</p>
+
+  <table>
+    <tr><th>Situation</th><th>What happens</th></tr>
+    <tr>
+      <td>A <strong>teacher</strong> signs in at the office door</td>
+      <td>Signed in successfully — then one sentence: <em>"This is the school
+      office. Your classes are at &lt;link&gt;."</em> with a button that takes
+      them there. <span class="no">Not</span> an empty console, and
+      <span class="no">not</span> a 403 that looks like their password was
+      wrong.</td>
+    </tr>
+    <tr>
+      <td>A teacher types <code>/office</code> while <strong>already signed in</strong></td>
+      <td>Same message, same button. No console shell is drawn at all, so there is
+      no half-rendered page quietly firing requests that all fail.</td>
+    </tr>
+    <tr>
+      <td>An <strong>Administrator</strong> signs in at the teacher door</td>
+      <td>Allowed, and sent to the console. They have no classes, so a teacher
+      shell would be a page of empty states.</td>
+    </tr>
+    <tr>
+      <td>The <strong>Owner</strong> signs in at either door</td>
+      <td>Whichever door they used is where they land. Both links are available
+      from inside.</td>
+    </tr>
+  </table>
+
+  <div class="note">
+    <p><strong>A note on what the message may say.</strong> The sign-in screen is
+    deliberately written so it cannot be used to find out who works at the school
+    (<a href="../src/screens/SignIn.tsx">SignIn.tsx</a> says the same thing
+    whether or not an address has an account). The wrong-door message must keep
+    that property: it appears only <em>after</em> a successful sign-in, so it
+    reveals the role to the person who already proved they hold the account, and
+    to nobody else. A console door that said "no such administrator" before
+    sign-in would hand an attacker a way to enumerate your staff by role.</p>
+  </div>
+
+  <h2>5. The two real gaps this closes</h2>
+
+  <p>Beyond the split itself, the current single interface has two problems that
+  are not cosmetic:</p>
+
+  <ol>
+    <li><strong>An invited Administrator lands in a teacher's app.</strong> The
+    invitation sends them to <code>/</code>, so the first thing a new principal
+    sees is Today, Planner and Assistant — screens for work they do not do — and
+    an "Admin" button in the corner. The invitation needs to carry the door, so an
+    invited <code>admin</code> arrives at the console and an invited
+    <code>teacher</code> arrives at their classes.</li>
+    <li><strong>The console is unreachable on a phone.</strong> The administrative
+    links live only in the desktop sidebar, which renders at 900px and up. The
+    phone tab bar has five slots and none of them is administration. An
+    Administrator on a phone today has no route to their own job. A separate door
+    with its own navigation fixes that by construction.</li>
+  </ol>
+
+  <h2>6. What changes in the code</h2>
+
+  <table>
+    <tr><th>File</th><th>Change</th></tr>
+    <tr>
+      <td><a href="../src/App.tsx">src/App.tsx</a></td>
+      <td>Splits into a door-chooser plus two shells. The chooser reads the path
+      prefix; <code>TeacherApp</code> keeps the current shell minus the "School"
+      group and the "Admin" header button; <code>OfficeApp</code> is new and
+      lazily imported.</td>
+    </tr>
+    <tr>
+      <td><a href="../src/screens/SignIn.tsx">src/screens/SignIn.tsx</a></td>
+      <td>Takes a <code>door</code> prop. Same authentication, same
+      non-enumerable wording; different heading, different sentence under it, and
+      a different place to go afterwards.</td>
+    </tr>
+    <tr>
+      <td>New: <code>src/office/</code></td>
+      <td>The console shell, its navigation, and the four existing admin screens
+      moved in unchanged. Moved, not rewritten — their logic is already correct
+      and already tested.</td>
+    </tr>
+    <tr>
+      <td><a href="../src/lib/app-state.tsx">src/lib/app-state.tsx</a></td>
+      <td>One addition: the wrong-door state, so it is a named phase like
+      <code>suspended</code> and <code>not_a_member</code> already are, rather
+      than a condition scattered through the render.</td>
+    </tr>
+    <tr>
+      <td><a href="../vite.config.ts">vite.config.ts</a></td>
+      <td>Keep the console out of the service-worker precache, so a teacher's
+      install does not download it. The precache budget assertion already in that
+      file is what will tell us if this regresses.</td>
+    </tr>
+    <tr>
+      <td><a href="../worker/routes/admin.ts">worker/routes/admin.ts</a></td>
+      <td class="yes">No change. The guards are already right.</td>
+    </tr>
+    <tr>
+      <td><code>supabase/migrations/</code></td>
+      <td class="yes">No change. 0014 and 0028 already draw this line.</td>
+    </tr>
+    <tr>
+      <td><a href="../wrangler.jsonc">wrangler.jsonc</a></td>
+      <td class="yes">No change. <code>single-page-application</code> fallback
+      already serves <code>/office/anything</code> to the client router, and
+      <code>run_worker_first</code> already keeps <code>/api</code> out of it.</td>
+    </tr>
+    <tr>
+      <td>Security headers / CSP</td>
+      <td class="yes">No change. A path prefix does not affect them.</td>
+    </tr>
+  </table>
+
+  <h2>7. What gets verified, not assumed</h2>
+
+  <ul>
+    <li>A <strong>teacher</strong> signing in at <code>/office</code> sees the
+    message and the button — not an empty console, not a wrong-password error.
+    Tested, because this is the case a real person will hit first.</li>
+    <li>A teacher's built bundle <strong>does not contain</strong> the console's
+    code. Asserted against the build output, so it cannot silently regress the
+    next time an import is added.</li>
+    <li>The <code>/admin/*</code> redirects land on the matching console page.</li>
+    <li>The console is usable at phone width — the gap in §5.</li>
+    <li>An invited Administrator's link opens the console.</li>
+    <li>Every existing test still passes. <code>npm run verify</code> is the gate
+    (currently 820 tests), and I will say plainly what I could not verify.</li>
+    <li>Then live, against the deployed Worker, with your account and viswa's:
+    both doors, both hats, and the wrong door.</li>
+  </ul>
+
+  <h2>8. What this might break</h2>
+
+  <ul>
+    <li><strong>The 24 Playwright tests</strong> in <code>tests/e2e</code> name
+    the <code>/admin</code> paths. They have never been run — the install was
+    refused by a permission check — so they will need updating blind, which is
+    worth saying out loud rather than discovering later.</li>
+    <li><strong>Your own bookmarks</strong>, which the <code>/admin/*</code>
+    redirects are there to protect.</li>
+    <li><strong>An installed PWA</strong> picks up the new service worker on next
+    launch; a teacher whose phone holds the old one keeps the old interface until
+    it updates. Normal, and worth knowing on the day.</li>
+    <li><strong>Documentation</strong> — <code>UX_FLOWS.md</code>,
+    <code>TEACHER_ONBOARDING.md</code> and <code>STATUS.md</code> all describe one
+    interface.</li>
+  </ul>
+
+  <h2>9. The order I would build it</h2>
+
+  <ol>
+    <li><strong>The doors and the wrong-door case.</strong> Two sign-in pages, the
+    path-prefix split, the redirects. Nothing moves yet, so this is reversible in
+    one commit.</li>
+    <li><strong>Move the four admin screens</strong> into the console with its own
+    navigation, and take the "School" group and the "Admin" button out of the
+    teacher shell.</li>
+    <li><strong>The lazy chunk</strong>, with the assertion that a teacher's
+    bundle no longer contains it.</li>
+    <li><strong>The two gaps</strong>: the invitation's door, and the console on a
+    phone.</li>
+    <li><strong>Verify, deploy, live-test</strong> both accounts, then update the
+    documents.</li>
+  </ol>
+
+  <h2>10. Three things I need you to decide</h2>
+
+  <ol>
+    <li><strong>The console's address.</strong> <code>/office</code> is my
+    suggestion — it says who it is for in a word a school uses, and it is short to
+    type. <code>/admin</code> is the alternative, but keeping that path means the
+    redirects in §3 have nowhere to point.</li>
+    <li><strong>Should the console look different, or only be arranged
+    differently?</strong> A different accent colour and header make it obvious at
+    a glance which one you are in — useful when you hold both roles and have both
+    open. It is cheap. But it is your product and your taste.</li>
+    <li><strong>Does an Administrator ever teach?</strong> I have assumed no: the
+    office has no classes, so they get no teacher app. If a principal at your
+    school does take periods, say so now — they would then need both doors, like
+    you, and that changes §4's third row.</li>
+  </ol>
+</main>
+</body>
+</html>

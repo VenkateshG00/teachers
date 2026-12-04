@@ -14,6 +14,159 @@ if it were finished; [docs/STATUS.md](docs/STATUS.md) holds the full picture.
 
 ## [Unreleased]
 
+### Added — two doors: a teacher app and a school office
+
+One sign-in page and one interface have become two, on one origin. `/` is the
+teacher app; `/office` is the school office, with its own sign-in page, its own
+navigation and its own slate-blue palette. `/admin/*` redirects to `/office/*`,
+query strings intact, because that address is in the owner's bookmarks.
+
+A door decides what is DRAWN and nothing about permission. `requireAdmin` in the
+Worker and the policies in migrations 0014 and 0028 decide that, unchanged —
+including the line that matters most, that an ordinary Administrator cannot read
+a teacher's lessons, results or class logs. **No new migration was needed**, and
+saying so is better than writing one to look thorough.
+
+Four cases, each decided rather than left to whatever the code did first:
+
+- a **teacher** at the office door is told "Your classes are on the other page"
+  and given a button to them — not an empty console firing requests that all
+  return 403, and not a bare refusal that reads like a wrong password;
+- an **Administrator** on a teacher path is sent to the office, because by
+  decision the office does not teach and the teacher app would be five screens
+  of empty states;
+- the **Owner** lands wherever they knocked, and crosses by a link in either
+  header; they are the only person who does both jobs;
+- **Class Mode and the print views belong to neither door**, which is a bug fix
+  rather than a nicety — see below.
+
+### Fixed — five things the office could not do, four found by review
+
+- **"Open for the substitute" bounced the principal out.** `/class/<id>` is a
+  teacher path, so an Administrator pressing the most urgent control in the
+  office at 8:50am was redirected to the Teachers list. A substitute would have
+  walked into class 7 empty-handed while the lesson existed, was published, and
+  was readable to them — the server would have served it. Purely the order of
+  two branches.
+- **A newly invited Administrator could not finish setting up their account.**
+  Onboarding asked for subjects, a class and a period, and the class step's
+  Continue is disabled until a subject and a grade are entered, with no skip —
+  and `onboarded` is only set at the end. The only way through was to invent a
+  class they do not teach, which would then sit in the school's data looking
+  real. The office now gets a one-step setup.
+- **The office could not reach Classes & subjects**, while its own warning text
+  told them to go there: a period needs a class, a class needs a shared subject,
+  and `/curriculum` is a teacher path. A new principal could not enter anybody's
+  timetable at all.
+- **The office could not mark a holiday.** `POST /api/calendar` has checked
+  `requireAdmin` since 0014, so the server always permitted it; the only
+  interface was a button in the teacher's Planner. Diwali moves and the principal
+  had to telephone the owner. There is now a School calendar panel beside the
+  school year.
+- **A trailing slash landed inside the office on its own 404 page.** `/admin/` —
+  what an address-bar completion and a pasted link produce — redirected to
+  `/office/`, which routes by equality. The owner's saved bookmark, which is the
+  one thing the redirect exists for.
+
+### Fixed — two more of the same, found by auditing for them
+
+Four gaps of one shape — the database permits it, the office door has no
+interface for it — are a reason to look for the fifth rather than to stop. The
+audit walked every endpoint guarded by `requireAdmin` or `requireSuperAdmin` and
+asked which door can reach it. Two more:
+
+- **The office could not cancel a period.** `POST /api/exceptions` resolves the
+  owner from the slot and says why in its own comment: "an administrator may
+  cancel a teacher's period, and the exception must then be owned by that
+  teacher or nobody will ever see it". The server was written for this caller.
+  The only interface was the teacher's Planner. So the office could see that a
+  period needed covering and could not record that it would not happen — they
+  had to telephone the teacher who was off sick and ask her to cancel her own
+  lesson. There is now a "Cancel this period" action on the Substitution screen,
+  offered only where there is a slot to attach it to and the period has not
+  already been changed.
+- **A dead-end instruction.** "The school catalogue is empty... Add one in
+  Classes & subjects first" was shown to everybody, but only the Owner may
+  create a shared subject — `POST /api/subjects` refuses anyone else and so does
+  RLS, deliberately, because seeding the school's catalogue is not an office
+  errand. For an Administrator it was an instruction they could not follow,
+  pointing at a control not offered to them. It now names who can do it.
+
+And one that is NOT a missing button, recorded so nobody fixes it by adding one:
+**the timetable spreadsheet import cannot serve the office at all.**
+`/api/imports/timetable/commit` writes rows owned by the CALLER, with no owner
+resolution — so an office import would create periods belonging to a principal
+who does not teach, and no teacher would see any of them. A school's timetable
+usually lives in one spreadsheet, so this is a real gap; it needs server work,
+and docs/PROJECT_REVIEW.html already asks for atomic commit or partial-progress
+recovery on that importer first. Widening a non-atomic importer from one
+teacher's week to the whole school's is the wrong order.
+
+### Fixed — a chunking change that would have shipped a white screen
+
+Worth recording in full, because the code looked right and the tests agreed.
+
+The office is loaded lazily and deliberately left out of the service worker's
+precache: no teacher opens it and nobody administers a school from a phone in a
+field. To exclude it, the chunk needed a predictable name, and the first attempt
+used Rolldown's `advancedChunks`. That option reassigns which chunk a module
+lives in — and it took the shared graph with it. **React, the router and the
+application state all moved into `office-<hash>.js`**, the entry chunk then
+statically imported it, and `index.html` added a `modulepreload` for it.
+
+So: a teacher opens the installed app on a train. The service worker serves the
+precached shell, the browser loads the precached entry, and the entry asks the
+network for a file that was deliberately not cached. React never evaluates — so
+there is no error boundary, no offline banner and no error screen, because all
+three are in the missing file. A **blank white page**, with no way back. It would
+have hit teachers, not administrators.
+
+The fix is to name the chunk with `chunkFileNames`, which renames and never
+relocates. Two assertions now exist because the old one gave false confidence:
+it checked which chunk a string was *in*, and module placement is exactly what
+the broken config got right. They check the dependency **edge** — that the entry
+has no static import of the office chunk and `index.html` no preload of it — and
+the general property that every static import of a precached file is itself
+precached. Both were mutation-tested against the bad config.
+
+**The honest numbers, since the first ones were wrong.** The lazy chunk is about
+61 KB and takes the precached shell from 988.9 to 935.3 KiB. Earlier comments in
+this repository claimed 1,372 → 973 KiB and "414 KB off every teacher's phone";
+those came from the broken build, where the entry looked smaller because the
+shell had been split in half. Most of those four screens' weight is shared with
+the teacher app and correctly stays in the entry chunk. A 54 KiB saving is worth
+having and is not worth exaggerating.
+
+### Changed — words that were wrong for this school
+
+- "Cover for an absent teacher" is British staffroom English. An Indian school
+  office says **substitution**, and the route has said `substitute` all along.
+- "Reports" promised a section and delivered one report; it is **Term report**.
+- One screen called itself Staff, Administration and Teachers in three different
+  places. It is now **Teachers and school settings**, which is what it holds.
+- The wrong-door message no longer says "the staff who run the school" — in an
+  Indian school a teacher *is* staff, and the staff room is the teachers' room —
+  nor "nothing is wrong with your account", which plants the doubt it denies.
+  Sign out is a small text link rather than a button beside the way out, because
+  a teacher who presses it at 8:50am needs a password they may not remember.
+
+### Fixed — accessibility and phone layout in the office
+
+- The two five-column report tables had no scroll wrapper, and `.table th` is
+  `nowrap`, so on a 360px phone they dragged the **whole page** sideways —
+  sticky header and tab bar included — on the principal's own screen.
+- The role in the office header was an `aria-label` on a bare `<span>`, which
+  much assistive technology ignores; it is now visible words.
+- The header had a fixed 56px height while the office brand is two lines, so a
+  long school name overlapped rather than pushing the row down.
+- `--c-info` is re-pointed for the office: the teacher app's info blue sits a few
+  degrees from the office primary, so an info callout was indistinguishable from
+  a primary action in the one interface whose premise is that colour tells you
+  where you are.
+- The crossing controls are links at full size, not 36px buttons. A `<button>`
+  cannot be opened in a second tab, and the palette's whole justification is that
+  the Owner will have both doors open at once.
+
 ### Added — the assistant remembers the last four turns, and a teacher can bring their own Groq key
 
 **Conversation memory.** "Ask a Question" was stateless: every question was the

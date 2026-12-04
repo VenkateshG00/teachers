@@ -124,6 +124,30 @@ keep working: they go through the service-role `/auth/v1/invite` endpoint.
 
 ## 2. Scale
 
+### Who the school actually is
+
+Recorded because the code supports more than is in use, and designing from the
+code rather than from the school has gone wrong twice.
+
+- **Three teachers and a principal.** The owner is one of the teachers: they
+  teach *and* run the school, which is why they are the only person with a route
+  into both interfaces. The other two only teach.
+- **The principal holds the `admin` role** (migration 0014) and does not teach.
+  The office interface at `/office` is built for them as much as for the owner,
+  which is why an Administrator landing on a teacher path is sent there and why
+  their first-run setup is one step rather than four.
+- **Nobody allocates teaching work.** The principal does not decide who teaches
+  which chapter, and does not assign who covers an absence — the teachers settle
+  that between themselves. This is a product boundary, not a missing feature, so
+  it rules out a class of plausible-sounding additions: a "who is free this
+  period" view, a chapter-assignment screen, a workload balancer. What the
+  office does is staff and invitations, the school timetable, the school
+  calendar, and reports.
+- A consequence worth stating: "Cancel this period" in the office and the
+  Substitution screen exist so that the office can *record* and *see* what is
+  happening to the week, not so that it can direct who teaches. That line is
+  what keeps the feature honest.
+
 | Area                                                 | Files | Lines |
 | ---------------------------------------------------- | ----: | ----: |
 | `shared/` — domain model shared by client and Worker |     9 | 2,034 |
@@ -270,6 +294,14 @@ the fix was testable, pinned by a test.
 ## 9. Known defects and rough edges
 
 Honest list of what I would fix next, in priority order.
+
+0. **The school office has not been opened in a browser.** The two-door split
+   (`/` and `/office`) is implemented, unit-tested and verified against the
+   deployed Worker over HTTP, and the browser tests for it are written — but
+   `tests/e2e` has still never run (item 2 below), so neither door has been
+   driven in a real browser on a real phone. The office header at 360px is the
+   specific thing to look at: the brand is two lines there and the row now grows
+   rather than clipping, which is reasoning rather than observation.
 
 0. **Not built, and deliberately so — voice input.** Dictating a question
    instead of typing it is the single most requested thing for a teacher

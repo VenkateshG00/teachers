@@ -96,15 +96,26 @@ test.describe('a teacher can reach every screen', () => {
   }
 });
 
-test.describe('the administration screens', () => {
-  const ADMIN: readonly { path: string; heading: RegExp }[] = [
-    { path: '/admin', heading: /administration/i },
-    { path: '/admin/timetable', heading: /timetable/i },
-    { path: '/admin/term-report', heading: /term report/i },
-    { path: '/admin/substitute', heading: /cover/i },
+test.describe('the school office screens', () => {
+  /*
+   * These moved from `/admin/*` to `/office/*` when the two interfaces were
+   * split. The old addresses still redirect -- `redirectForLegacyAdminPath` in
+   * src/lib/door.ts -- and the last test in this block is what proves it,
+   * because a redirect that silently stopped working would only show up as a
+   * bookmark that lands on "Page not found".
+   *
+   * These tests run as the OWNER (`signIn` uses the owner account), who is the
+   * one person who sees both interfaces.
+   */
+  const OFFICE: readonly { path: string; heading: RegExp }[] = [
+    { path: '/office', heading: /teachers and school settings/i },
+    { path: '/office/classes', heading: /classes/i },
+    { path: '/office/timetable', heading: /timetable/i },
+    { path: '/office/term-report', heading: /term report/i },
+    { path: '/office/substitute', heading: /substitution/i },
   ];
 
-  for (const screen of ADMIN) {
+  for (const screen of OFFICE) {
     test(`${screen.path} renders`, async ({ page }) => {
       const errors = watchConsole(page);
       await signIn(page);
@@ -113,6 +124,51 @@ test.describe('the administration screens', () => {
       expect(errors, `console errors on ${screen.path}`).toEqual([]);
     });
   }
+
+  test('the office says which interface it is, not only in its colour', async ({ page }) => {
+    /*
+     * A vacuous version of this test (an empty body) was written first and
+     * would have passed forever. The assertion is the point: colour alone is
+     * not an accessible signal, the owner holds both roles and will have both
+     * open, and entering something in the SCHOOL timetable while believing you
+     * are editing your own is the mistake this label prevents.
+     */
+    await signIn(page);
+    await page.goto('/office');
+    await expect(page.getByText(/school office/i).first()).toBeVisible();
+  });
+
+  test('an old /admin bookmark still arrives at the office', async ({ page }) => {
+    await signIn(page);
+    await page.goto('/admin/timetable');
+    await expect(page).toHaveURL(/\/office\/timetable$/);
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText(/timetable/i);
+  });
+
+  test('a trailing slash is the office home, not its 404 page', async ({ page }) => {
+    /*
+     * `/admin/` is what an address-bar completion and a pasted link produce, and
+     * it used to land inside the office on "That address does not match
+     * anything", with no tab selected — from the very bookmark the redirect
+     * exists to protect.
+     */
+    await signIn(page);
+    await page.goto('/admin/');
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText(
+      /teachers and school settings/i,
+    );
+  });
+
+  test('an old deep link keeps its query string', async ({ page }) => {
+    /*
+     * The reason the redirect is a one-for-one prefix swap rather than a tidier
+     * renaming: a saved link to ONE teacher's timetable has to keep opening
+     * that teacher's timetable.
+     */
+    await signIn(page);
+    await page.goto('/admin/timetable?teacher=00000000-0000-4000-8000-000000000000');
+    await expect(page).toHaveURL(/\/office\/timetable\?teacher=/);
+  });
 });
 
 test.describe('the controls that were reported added and were not reachable', () => {
@@ -151,7 +207,7 @@ test.describe('the controls that were reported added and were not reachable', ()
 
   test('Administration has a Terms tab that lists the school year', async ({ page }) => {
     await signIn(page);
-    await page.goto('/admin');
+    await page.goto('/office');
     await page.getByRole('button', { name: /^terms$/i }).click();
     await expect(page.getByText(/the school year/i)).toBeVisible();
   });

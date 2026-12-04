@@ -10,13 +10,13 @@ import { useCallback, useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { ApiClientError, api, downloadBlob } from '../lib/api.js';
 import { useAppState } from '../lib/app-state.js';
+import { HolidayDialog } from '../components/HolidayDialog.js';
 import { useNavigate, useRoute } from '../lib/router.js';
 import {
   Badge, Button, Callout, Card, Dialog, EmptyState, SelectField, SkeletonLines, TextField,
 } from '../components/ui.js';
 import { addDays, startOfWeek, todayInZone, formatTimeLabel, formatDateLabel, weekDates } from '../../shared/time.js';
 import { WEEKDAYS, WEEKDAY_LABELS } from '../../shared/constants.js';
-import { CALENDAR_DAY_KINDS } from '../../shared/day.js';
 import type { ResolvedPeriod, TeachingDay } from '../../shared/day.js';
 
 interface PreviewRow {
@@ -302,10 +302,12 @@ export function PlannerScreen(): ReactNode {
                   </Button>
                 </div>
               ) : (
-                /* Marking a holiday is a Super Admin action server-side
-                   (`POST /api/calendar` calls requireSuperAdmin), so a teacher
-                   pressing it gets a clear refusal rather than a silent
-                   no-op. */
+                /* Marking a holiday is an ADMINISTRATOR action server-side
+                   (`POST /api/calendar` calls requireAdmin -- this comment said
+                   requireSuperAdmin, which has not been true since 0014), so a
+                   teacher pressing it gets a clear refusal rather than a silent
+                   no-op. The office has its own route to it now: the School
+                   calendar panel in the school office. */
                 <Button
                   size="sm"
                   variant="ghost"
@@ -1126,56 +1128,3 @@ function PeriodActionsDialog({
   );
 }
 
-function HolidayDialog({
-  date,
-  busy,
-  error,
-  onClose,
-  onSubmit,
-}: {
-  readonly date: string | null;
-  readonly busy: boolean;
-  readonly error: string | null;
-  readonly onClose: () => void;
-  readonly onSubmit: (date: string, kind: string, label: string) => void | Promise<void>;
-}): ReactNode {
-  const [kind, setKind] = useState<string>(CALENDAR_DAY_KINDS[0]);
-  const [label, setLabel] = useState('');
-
-  if (!date) return null;
-
-  return (
-    <Dialog title={`Mark ${date}`} open onClose={onClose}>
-      {error ? <Callout tone="danger">{error}</Callout> : null}
-      <Callout tone="info">
-        A holiday or non-teaching day removes that day&apos;s periods from the week and from
-        Today. An event leaves the timetable as it is.
-      </Callout>
-      <SelectField
-        label="Kind of day"
-        value={kind}
-        options={CALENDAR_DAY_KINDS.map((k) => ({ value: k, label: k.replace(/_/g, ' ') }))}
-        onChange={setKind}
-      />
-      <TextField
-        label="What to call it"
-        value={label}
-        onChange={setLabel}
-        hint="Shown on the day, for example “Sankranti” or “Sports day”."
-      />
-      <div className="row-wrap">
-        <Button
-          variant="primary"
-          loading={busy}
-          disabled={!label.trim()}
-          onClick={() => void onSubmit(date, kind, label.trim())}
-        >
-          Save
-        </Button>
-        <Button variant="ghost" onClick={onClose}>
-          Cancel
-        </Button>
-      </div>
-    </Dialog>
-  );
-}

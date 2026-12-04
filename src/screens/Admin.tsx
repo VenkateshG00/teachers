@@ -15,6 +15,7 @@ import { useCallback, useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { api } from '../lib/api.js';
 import { useAppState } from '../lib/app-state.js';
+import { HolidayDialog } from '../components/HolidayDialog.js';
 import {
   Badge, Button, Callout, Card, Dialog, SelectField, SkeletonLines, TextField,
 } from '../components/ui.js';
@@ -117,7 +118,11 @@ export function AdminScreen(): ReactNode {
 
   return (
     <div className="stack">
-      <h1>Administration</h1>
+      {/* Matches the nav label. The screen holds the roster AND school
+          settings, so neither "Teachers" nor "Administration" alone was
+          honest; it previously called itself three different things in the
+          nav, the heading and the 404 fallback. */}
+      <h1>Teachers and school settings</h1>
 
       <div className="row-wrap" role="tablist" aria-label="Administration sections">
         {(['teachers', 'settings', 'terms', 'usage', 'audit'] as const).map((key) => (
@@ -143,7 +148,14 @@ export function AdminScreen(): ReactNode {
 
       {tab === 'teachers' ? <TeachersPanel /> : null}
       {tab === 'settings' ? <SettingsPanel /> : null}
-      {tab === 'terms' ? <TermsPanel /> : null}
+      {tab === 'terms' ? (
+        <>
+          <TermsPanel />
+          {/* Holidays belong with the school year: both are dates that decide
+              whether a day has periods. */}
+          <SchoolCalendarPanel />
+        </>
+      ) : null}
       {tab === 'usage' ? <UsagePanel /> : null}
       {tab === 'audit' ? <AuditPanel /> : null}
     </div>
@@ -1170,5 +1182,160 @@ function TermsPanel(): ReactNode {
         </Button>
       </Card>
     </div>
+  );
+}
+
+/**
+ * Declaring a holiday, an event, or a non-teaching day.
+ *
+ * WHY THE OFFICE NEEDED THIS, found in review. `POST /api/calendar` checks
+ * `requireAdmin` -- so the server has always permitted the office to mark a
+ * holiday -- but the only interface for it was a button in the teacher's
+ * Planner, and an Administrator is redirected out of the teacher app because
+ * they do not teach. The result: Diwali moves, or a bandh is called, and the
+ * principal has to telephone the Owner to press a button on a teaching screen
+ * they themselves cannot open. Permitted by the database, forbidden by the
+ * interface, which is this codebase's most repeated kind of defect.
+ *
+ * It is deliberately a short list and a dialog rather than a calendar grid: the
+ * question is "which days this term are not ordinary school days", and a
+ * handful of rows answers it. The Planner remains the teacher's view of the same
+ * data.
+ */
+function SchoolCalendarPanel(): ReactNode {
+  const [days, setDays] = useState<{ date: string; kind: string; label: string }[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [markDate, setMarkDate] = useState<string | null>(null);
+  const [newDate, setNewDate] = useState('');
+
+  const load = useCallback(async (): Promise<void> => {
+    setLoading(true);
+    try {
+      /*
+       * A year's window. `/api/calendar` takes a range, and "this school year,
+       * roughly" is the only span a school office asks about -- a holiday two
+       * years ago is history, not administration.
+       */
+      const today = new Date();
+      const from = new Date(today.getFullYear(), today.getMonth() - 6, 1)
+        .toISOString()
+        .slice(0, 10);
+      const to = new Date(today.getFullYear(), today.getMonth() + 7, 0).toISOString().slice(0, 10);
+      const response = await api.get<{
+        days: { date: string; kind: string; label: string }[];
+      }>(`/api/calendar?from=${from}&to=${to}`);
+      setDays(response.days);
+      setError(null);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'Could not load the school calendar.');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const remove = async (date: string): Promise<void> => {
+    setBusy(true);
+    try {
+      await api.delete(`/api/calendar/${date}`);
+      await load();
+      setError(null);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'Could not remove that day.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Card title="School calendar">
+      <p className="text-muted">
+        A holiday or non-teaching day takes that day&rsquo;s periods out of every teacher&rsquo;s
+        week and out of Today. An event leaves the timetable as it is.
+      </p>
+
+      {error ? <Callout tone="danger">{error}</Callout> : null}
+
+      {loading ? (
+        <SkeletonLines count={3} />
+      ) : days.length === 0 ? (
+        <Callout tone="info">
+          No holidays or events recorded for this school year yet.
+        </Callout>
+      ) : (
+        <div className="table-scroll">
+          <table className="table">
+            <thead>
+              <tr>
+                <th scope="col">Date</th>
+                <th scope="col">Kind</th>
+                <th scope="col">Called</th>
+                <th scope="col">
+                  <span className="sr-only">Remove</span>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {days.map((day) => (
+                <tr key={day.date}>
+                  <td>{day.date}</td>
+                  <td>{day.kind.replace(/_/g, ' ')}</td>
+                  <td>{day.label}</td>
+                  <td>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      loading={busy}
+                      onClick={() => void remove(day.date)}
+                    >
+                      Remove
+                    </Button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      <div className="row-wrap">
+        <div className="grow">
+          <TextField label="Date" type="date" value={newDate} onChange={setNewDate} />
+        </div>
+        <Button
+          variant="primary"
+          disabled={!newDate}
+          onClick={() => setMarkDate(newDate)}
+        >
+          Mark this day
+        </Button>
+      </div>
+
+      <HolidayDialog
+        date={markDate}
+        busy={busy}
+        error={null}
+        onClose={() => setMarkDate(null)}
+        onSubmit={async (date, kind, label) => {
+          setBusy(true);
+          try {
+            await api.post('/api/calendar', { date, kind, label });
+            setMarkDate(null);
+            setNewDate('');
+            await load();
+            setError(null);
+          } catch (caught) {
+            setError(caught instanceof Error ? caught.message : 'Could not mark that day.');
+          } finally {
+            setBusy(false);
+          }
+        }}
+      />
+    </Card>
   );
 }

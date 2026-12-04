@@ -96,6 +96,30 @@ const { count, size, warnings } = await injectManifest({
      */
     'assets/katex-*.js',
     'fonts/katex/**',
+    /*
+     * The school office is NOT precached either, for a simpler reason than
+     * KaTeX: no teacher ever opens it, and nobody administers a school from a
+     * phone in a field. It is a desk-and-wifi interface.
+     *
+     * THE HONEST SIZE, because the first figure written here was wrong by a
+     * factor of seven. The office chunk is ~61 KB and excluding it takes the
+     * precached shell from 988.9 to 935.3 KiB -- a real saving, and a modest
+     * one. An earlier version of this comment claimed 1,372 -> 973 KiB, which
+     * came from a chunking bug that had moved REACT ITSELF into the office
+     * chunk: the entry looked smaller because the shell had been broken in
+     * half, and the "saving" was a shell that could not boot offline at all.
+     * See the chunk-naming comment in vite.config.ts.
+     *
+     * Most of those four screens' bulk is shared with the teacher app -- the UI
+     * primitives, the API client, the formatters -- and shared code stays in the
+     * entry chunk where both doors can reach it. 61 KB is what is genuinely
+     * theirs alone.
+     *
+     * The name is not incidental: `chunkFileNames` in vite.config.ts names this
+     * chunk so that this pattern can match it. Without that it would be
+     * `index-<hash>.js` and unmatchable.
+     */
+    'assets/office-*.js',
   ],
   maximumFileSizeToCacheInBytes: 3 * 1024 * 1024,
 });

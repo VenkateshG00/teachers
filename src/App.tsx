@@ -1,12 +1,22 @@
 /**
- * The application shell and route table.
+ * The door chooser, and the teacher app's shell and route table.
  *
- * Navigation priority follows the brief: Today, Planner, Assistant, Resources and
- * Review are the five primary destinations; everything administrative is behind
- * a separate Admin area that only a Super Admin can see.
+ * TWO DOORS. LessonWell has two interfaces on one origin: this one, for a
+ * teacher, at `/`; and the school office at `/office`, which lives in
+ * `src/office/OfficeApp.tsx` and is imported lazily below. `src/lib/door.ts`
+ * explains what a door is and -- more importantly -- what it is not: it decides
+ * which interface is DRAWN and nothing about permission, which stays with
+ * `requireAdmin` in the Worker and with row-level security.
+ *
+ * Navigation priority follows the brief: Today, Planner, Assistant, Resources
+ * and Review are the five primary destinations. Everything administrative has
+ * moved out of this file and behind the other door, where it is the whole
+ * interface rather than a group at the bottom of a sidebar a phone never shows.
  */
 
+import { Suspense, lazy, useEffect } from 'react';
 import type { ReactNode } from 'react';
+import type { Door } from './lib/door.js';
 import { useAppState } from './lib/app-state.js';
 import { matchPath, useRoute, Link, useNavigate } from './lib/router.js';
 import { Loading, Callout, Button } from './components/ui.js';
@@ -22,9 +32,7 @@ import { ReviewScreen } from './screens/Review.js';
 import { AfterClassScreen } from './screens/AfterClass.js';
 import { TasksScreen } from './screens/Tasks.js';
 import { DownloadsScreen } from './screens/Downloads.js';
-import { AdminScreen } from './screens/Admin.js';
 import { SettingsScreen } from './screens/Settings.js';
-import { canAdminister } from '../shared/constants.js';
 import { WorksheetPrintScreen } from './screens/WorksheetPrint.js';
 import { LessonPrintScreen } from './screens/LessonPrint.js';
 import { SyllabusScreen } from './screens/Syllabus.js';
@@ -32,12 +40,28 @@ import { CurriculumScreen } from './screens/Curriculum.js';
 import { LessonsScreen } from './screens/Lessons.js';
 import { QuizzesScreen } from './screens/Quizzes.js';
 import { QuizEditorScreen } from './screens/QuizEditor.js';
-import { AdminTimetableScreen } from './screens/AdminTimetable.js';
 import { ClassHistoryScreen } from './screens/ClassHistory.js';
-import { TermReportScreen } from './screens/TermReport.js';
-import { SubstituteScreen } from './screens/Substitute.js';
 import { MoreScreen } from './screens/More.js';
 import { Chatbot } from './components/Chatbot.js';
+import { OfficeBoundary, WrongDoorScreen, OfficeLoadingScreen } from './screens/WrongDoor.js';
+import {
+  OFFICE_PREFIX,
+  destinationFor,
+  doorFor,
+  redirectForLegacyAdminPath,
+} from './lib/door.js';
+
+/**
+ * The console, fetched only when somebody opens its door.
+ *
+ * The four administration screens are about 3,750 lines that every teacher's
+ * phone was downloading in the main bundle in order to show four links it then
+ * hid. `vite.config.ts` names this chunk `office` -- a rename only, never a
+ * relocation, for reasons that file explains at length -- and
+ * scripts/build-sw.mjs keeps it out of the precache, so a teacher's install
+ * does not carry it either. Worth ~61 KB of the precached shell.
+ */
+const OfficeApp = lazy(() => import('./office/OfficeApp.js'));
 
 /** The desktop sidebar's top group. */
 const PRIMARY_NAV = [
@@ -71,8 +95,79 @@ const TAB_NAV = [
 ] as const;
 
 export function App(): ReactNode {
-  const { phase, errorMessage, refresh, online } = useAppState();
+  const { phase, errorMessage, refresh, online, me } = useAppState();
   const route = useRoute();
+  const navigate = useNavigate();
+  const door = doorFor(route.path);
+  const role = me?.membership.role;
+
+  /*
+   * `/admin/...` keeps working, as `/office/...`.
+   *
+   * That address is in the owner's bookmarks, in docs/UX_FLOWS.md and in every
+   * screenshot taken before today. Breaking it to tidy a prefix would be the
+   * kind of change that costs somebody an afternoon and gains nothing. The
+   * query string is carried over, so a saved deep link to one teacher's
+   * timetable still opens that teacher's timetable.
+   */
+  const legacyRedirect = redirectForLegacyAdminPath(route.path);
+  useEffect(() => {
+    if (legacyRedirect) {
+      navigate(`${legacyRedirect}${window.location.search}`, { replace: true });
+    }
+  }, [legacyRedirect, navigate]);
+
+  /*
+   * The door, on the root element.
+   *
+   * On `<html>` and not on a wrapper for two reasons: the sign-in, suspended and
+   * error screens render OUTSIDE `.app-shell`, and they have to be the office's
+   * colour too or the office door would turn blue only after signing in; and an
+   * extra wrapper div would break the `min-height: 100%` chain the shell
+   * depends on. `src/styles/office.css` hangs the whole palette off this one
+   * attribute, in the same way `.class-mode` already overrides tokens for a
+   * projector.
+   */
+
+  /*
+   * An Administrator at the teacher door.
+   *
+   * By decision, the office does not teach: a principal has no classes, no
+   * lessons and no syllabus, so the teacher app would be five screens of empty
+   * states. They are sent to their own interface instead. The OWNER is excluded
+   * -- they genuinely do both, and whichever door they used is the one they
+   * meant.
+   */
+  const destination = destinationFor(route.path, role);
+
+  /*
+   * Derived from the DESTINATION, not the path.
+   *
+   * An Administrator arriving at `/` is on a teacher path for the one frame
+   * before the redirect lands, so keying this off the path flashed the teacher
+   * app's green before turning blue. The destination already knows where they
+   * are going.
+   */
+  const shownDoor: Door = destination.kind === 'teacher' ? 'teacher' : 'office';
+  useEffect(() => {
+    document.documentElement.dataset.door =
+      destination.kind === 'doorless' ? 'teacher' : shownDoor;
+    /*
+     * The phone's address bar too, or the office is slate blue with a green
+     * browser chrome above it -- which on an installed PWA is most of what a
+     * teacher sees of the frame. The value matches `--c-primary` for the door in
+     * src/styles/office.css; they are two places because one is CSS and one is
+     * browser UI, and there is no way to read a custom property into a meta tag
+     * without a layout read on every navigation.
+     */
+    document
+      .querySelector('meta[name="theme-color"]')
+      ?.setAttribute('content', shownDoor === 'office' ? '#2c3e6b' : '#1f5f4f');
+  }, [destination.kind, shownDoor]);
+  const redirectTo = phase === 'ready' && destination.kind === 'redirect' ? destination.to : null;
+  useEffect(() => {
+    if (redirectTo) navigate(redirectTo, { replace: true });
+  }, [redirectTo, navigate]);
 
   if (phase === 'loading') {
     return (
@@ -111,7 +206,27 @@ export function App(): ReactNode {
     );
   }
 
-  if (phase === 'signed_out') return <SignInScreen />;
+  /*
+   * Class Mode and the print views, BEFORE the redirect.
+   *
+   * This ordering is the fix for the "Open for the substitute" bug recorded in
+   * src/lib/door.ts: these three paths have no door, and an administrator
+   * reaching them is doing their job, not wandering into the teacher app.
+   * Decided here rather than in `Routes()` because `Routes()` is inside the
+   * teacher shell, and the redirect used to return thirty lines above it.
+   */
+  if (destination.kind === 'doorless') {
+    const inClass = matchPath('/class/:lessonId', route.path);
+    if (inClass) return <ClassModeScreen lessonId={inClass.lessonId!} />;
+    const printLesson = matchPath('/print/lesson/:lessonId', route.path);
+    if (printLesson) return <LessonPrintScreen lessonId={printLesson.lessonId!} />;
+    const printWorksheet = matchPath('/print/worksheet/:lessonId', route.path);
+    if (printWorksheet) return <WorksheetPrintScreen lessonId={printWorksheet.lessonId!} />;
+  }
+
+  if (legacyRedirect || redirectTo) return <OfficeLoadingScreen />;
+
+  if (phase === 'signed_out') return <SignInScreen door={door} />;
 
   if (phase === 'suspended') {
     return (
@@ -146,15 +261,31 @@ export function App(): ReactNode {
 
   if (phase === 'needs_onboarding') return <OnboardingScreen />;
 
-  // Class Mode and the print views are full-screen: no shell, no navigation.
-  const classMode = matchPath('/class/:lessonId', route.path);
-  if (classMode) return <ClassModeScreen lessonId={classMode.lessonId!} />;
-
-  const lessonPrint = matchPath('/print/lesson/:lessonId', route.path);
-  if (lessonPrint) return <LessonPrintScreen lessonId={lessonPrint.lessonId!} />;
-
-  const worksheet = matchPath('/print/worksheet/:lessonId', route.path);
-  if (worksheet) return <WorksheetPrintScreen lessonId={worksheet.lessonId!} />;
+  /*
+   * The other door.
+   *
+   * The role check here is what stops a teacher being shown a console whose
+   * every request returns 403 -- it is a courtesy, not the control. The control
+   * is `requireAdmin` in worker/auth.ts and the policies in migrations 0014 and
+   * 0028, which is why this can be a plain `if` rather than something more
+   * elaborate.
+   */
+  if (destination.kind === 'wrong_door') return <WrongDoorScreen />;
+  if (destination.kind === 'office') {
+    return (
+      /*
+       * The boundary is OUTSIDE Suspense on purpose: a chunk that fails to load
+       * throws from the lazy component, and a boundary inside the Suspense tree
+       * would never see it. See OfficeBoundary for the two ordinary ways this
+       * fetch fails — offline, and a stale shell after a deploy.
+       */
+      <OfficeBoundary>
+        <Suspense fallback={<OfficeLoadingScreen />}>
+          <OfficeApp />
+        </Suspense>
+      </OfficeBoundary>
+    );
+  }
 
   return (
     <div className="app-shell">
@@ -205,10 +336,29 @@ function AppHeader(): ReactNode {
         <span>{appName}</span>
       </Link>
       <div className="row">
-        {canAdminister(me?.membership.role) ? (
-          <Button size="sm" variant="ghost" onClick={() => navigate('/admin')}>
-            Admin
-          </Button>
+        {/*
+         * One link, not an area.
+         *
+         * Only the OWNER sees it: they are the only person who both teaches and
+         * runs the school, so they are the only one who needs to cross. An
+         * Administrator never reaches this shell -- App sends them to the office
+         * -- and a teacher has nothing on the other side.
+         */}
+        {/*
+         * A Link, not a Button, and full size.
+         *
+         * src/lib/router.tsx exists partly so that "middle-click, ctrl-click and
+         * open-in-new-tab behave as a teacher expects" -- and a `<button>`
+         * supports none of them. The office's own palette is justified by the
+         * Owner having "both doors open at once", which a button made
+         * impossible. Full size because `btn-sm` is 36px and the design system
+         * sets a 44px floor for anything a person taps with a thumb in a hurry;
+         * this is the control the Owner uses to change jobs several times a day.
+         */}
+        {me?.membership.role === 'super_admin' ? (
+          <Link to={OFFICE_PREFIX} className="btn btn-ghost">
+            School office
+          </Link>
         ) : null}
         <Button size="sm" variant="ghost" onClick={() => navigate('/settings')}>
           Settings
@@ -220,7 +370,6 @@ function AppHeader(): ReactNode {
 
 function Sidebar(): ReactNode {
   const route = useRoute();
-  const { me } = useAppState();
 
   return (
     <nav className="app-sidebar" aria-label="Main">
@@ -294,41 +443,14 @@ function Sidebar(): ReactNode {
         <span aria-hidden="true">⬇</span> Downloads
       </Link>
 
-      {canAdminister(me?.membership.role) ? (
-        <>
-          <p className="sidebar-group-label">School</p>
-          <Link
-            to="/admin"
-            className="sidebar-item"
-            /* An exact match, not `isActive`: that one is a prefix test, so
-               /admin/timetable would light up Administration as well. */
-            aria-current={route.path === '/admin' ? 'page' : undefined}
-          >
-            <span aria-hidden="true">⚙</span> Administration
-          </Link>
-          <Link
-            to="/admin/timetable"
-            className="sidebar-item"
-            aria-current={isActive('/admin/timetable', route.path) ? 'page' : undefined}
-          >
-            <span aria-hidden="true">▦</span> School timetable
-          </Link>
-          <Link
-            to="/admin/substitute"
-            className="sidebar-item"
-            aria-current={isActive('/admin/substitute', route.path) ? 'page' : undefined}
-          >
-            <span aria-hidden="true">⇄</span> Cover for absence
-          </Link>
-          <Link
-            to="/admin/term-report"
-            className="sidebar-item"
-            aria-current={isActive('/admin/term-report', route.path) ? 'page' : undefined}
-          >
-            <span aria-hidden="true">▥</span> Term report
-          </Link>
-        </>
-      ) : null}
+      {/*
+       * The "School" group that used to sit here has moved to /office.
+       *
+       * It was four links at the bottom of a sidebar that only renders at 900px
+       * and up, which made the administration area unreachable on a phone for
+       * the person whose entire job it is. It is now its own interface with its
+       * own navigation. The Owner crosses by the header link above.
+       */}
     </nav>
   );
 }
@@ -361,7 +483,6 @@ function isActive(target: string, path: string): boolean {
 
 function Routes(): ReactNode {
   const route = useRoute();
-  const { me } = useAppState();
 
   if (route.path === '/') return <TodayScreen />;
   if (route.path === '/planner') return <PlannerScreen />;
@@ -384,18 +505,6 @@ function Routes(): ReactNode {
 
   const quiz = matchPath('/quizzes/:id', route.path);
   if (quiz) return <QuizEditorScreen quizId={quiz.id!} />;
-
-  if (route.path.startsWith('/admin')) {
-    // Server-side authorization is what actually protects the admin API; this
-    // only avoids showing a teacher a screen that would fail every request.
-    if (!canAdminister(me?.membership.role)) {
-      return <Callout tone="warning">You do not have access to the administration area.</Callout>;
-    }
-    if (route.path === '/admin/timetable') return <AdminTimetableScreen />;
-    if (route.path === '/admin/term-report') return <TermReportScreen />;
-    if (route.path === '/admin/substitute') return <SubstituteScreen />;
-    return <AdminScreen />;
-  }
 
   return (
     <div className="stack">

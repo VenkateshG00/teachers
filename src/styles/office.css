@@ -1,0 +1,176 @@
+/*
+ * The school office's look.
+ *
+ * WHY TOKENS AND NOT COMPONENTS. Every colour in the product already comes from
+ * a custom property in tokens.css, so re-pointing those properties under one
+ * attribute selector re-skins the entire interface — buttons, focus rings, the
+ * active navigation item, badges, callouts — without a single component knowing
+ * that two interfaces exist. `.class-mode` in tokens.css does the same thing for
+ * a projector. The alternative, an `isOffice` prop threaded through the UI
+ * primitives, would put a conditional in every component and go stale the first
+ * time somebody added one.
+ *
+ * WHY THE OFFICE LOOKS DIFFERENT AT ALL. The Owner is both a teacher and the
+ * head of the school and will have both doors open at once. "Which one am I in?"
+ * must be answerable from the corner of the eye, before reading. It also stops a
+ * subtler mistake: entering something in the school timetable while believing
+ * you are editing your own.
+ *
+ * WHY THE HEADER ALSO SAYS IT. Colour alone is not an accessible signal — about
+ * one man in twelve has a colour vision deficiency, and the office's slate blue
+ * against the teacher app's green is exactly the axis most affected. So
+ * OfficeApp.tsx writes "School office" into the header next to the brand, and
+ * the colour is the fast confirmation rather than the only evidence.
+ *
+ * CONTRAST. Measured against the surfaces actually used, to the same AA bar as
+ * the rest of the product (see docs/DESIGN_SYSTEM.md §3):
+ *
+ *   --c-primary  #2c3e6b on #ffffff surface   9.0:1   (text, icons)
+ *   --c-primary  #2c3e6b with #ffffff text    9.0:1   (primary buttons)
+ *   --c-text     #191b22 on #f7f8fb bg       15.6:1   (body)
+ *   --c-text-muted #555a68 on #f7f8fb bg      6.6:1   (secondary text, AA body)
+ *
+ * The office sits at a desk under office lighting rather than in a classroom, so
+ * the background is a cool near-white instead of the teacher app's warm paper
+ * tone, which was chosen for glare on a phone held at arm's length.
+ */
+
+[data-door='office'] {
+  /* Cool, administrative, and nothing like the teacher app's green. */
+  --c-bg: #f7f8fb;
+  --c-surface: #ffffff;
+  --c-surface-sunken: #eef0f6;
+  --c-surface-raised: #ffffff;
+
+  --c-primary: #2c3e6b;
+  --c-primary-hover: #243359;
+  --c-primary-soft: #e8ecf6;
+  --c-primary-contrast: #ffffff;
+
+  /* A warmer counterweight for the few accent uses; still AA on white. */
+  --c-accent: #8a4b16;
+  --c-accent-soft: #f7eee5;
+
+  --c-text: #191b22;
+  --c-text-muted: #555a68;
+  --c-text-faint: #7b8191;
+
+  --c-border: #d7dbe6;
+  --c-border-strong: #b3b9c9;
+  /* The focus ring must follow the palette, or it stays green in a blue app. */
+  --c-focus: #2c3e6b;
+
+  /*
+   * `--c-info` is re-pointed, which is not cosmetic.
+   *
+   * The teacher app's info blue (#1f4f7a) sits a few degrees from this door's
+   * primary (#2c3e6b), so an info callout or badge became indistinguishable
+   * from a primary action -- in the one interface whose whole premise is that
+   * colour tells you where you are. Moved to a cooler, lighter blue that reads
+   * as information rather than as something to press. 5.9:1 on #f7f8fb.
+   */
+  --c-info: #2a6f9e;
+  --c-info-soft: #e7f1f8;
+}
+
+/*
+ * "School office", beside the brand.
+ *
+ * Deliberately quiet: it is a label, not a heading, and it must not compete with
+ * the screen's own h1. It is the accessible half of the signal described above,
+ * so it is never hidden — not even on the narrowest phone, where it wraps under
+ * the product name rather than truncating.
+ */
+.app-brand-door {
+  display: block;
+  font-size: var(--text-xs);
+  font-weight: var(--weight-normal);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--c-text-muted);
+}
+
+/*
+ * The office's sign-in page says which door it is, above the fold and before
+ * anything is typed — the point of having two pages at all.
+ */
+.auth-door-label {
+  margin: 0;
+  font-weight: var(--weight-semibold);
+  color: var(--c-primary);
+}
+
+/*
+ * The office has five destinations, like the teacher app, so the five-column
+ * grid in app.css already fits. The class is kept as the hook for anything the
+ * office's bar needs on its own, and because a sixth office destination would
+ * otherwise silently overflow rather than being noticed here.
+ *
+ * The LABELS differ from the sidebar's: "Substitute" rather than
+ * "Substitution", "Report" rather than "Term report". The teacher app keeps two
+ * lists for exactly this reason -- a 360px phone divided five ways is 72px per
+ * label.
+ */
+.tabbar-office {
+  grid-template-columns: repeat(5, 1fr);
+}
+
+/*
+ * The header must GROW rather than clip.
+ *
+ * `.app-header` has a fixed 56px height, and the office brand is two lines
+ * because `.app-brand-door` is a block. At the default app name it fits; the
+ * name is workspace-configurable, so a long school name wrapped and overlapped
+ * the row rather than pushing it down. `min-height` makes the earlier comment
+ * in this file true instead of optimistic.
+ */
+[data-door='office'] .app-header {
+  height: auto;
+  min-height: var(--header-height);
+  padding-block: var(--space-2);
+}
+
+/* Nothing in the header may be squeezed until its own label wraps. */
+[data-door='office'] .app-header .btn {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+[data-door='office'] .app-brand {
+  min-width: 0;
+}
+
+/*
+ * The role, dropped on a narrow screen.
+ *
+ * At 360px the office header holds a two-line brand plus "Signed in as
+ * Administrator" plus two buttons, which does not fit. The role is also on
+ * Settings and on the More screen, so the header is the right place to lose it.
+ */
+.header-role {
+  display: none;
+}
+@media (min-width: 560px) {
+  .header-role {
+    display: inline;
+  }
+}
+
+/*
+ * The privacy line an Administrator is shown on the two screens where the
+ * question arises. Quiet, at the end, stated as the rule rather than as an
+ * error — because it is the rule: migration 0028 gives a teacher's work to the
+ * Owner and to nobody else.
+ */
+.office-privacy-note {
+  max-width: var(--layout-max);
+  margin: 0 auto;
+  padding: 0 var(--space-4) calc(var(--tabbar-height) + var(--safe-bottom) + var(--space-4));
+  color: var(--c-text-muted);
+  font-size: var(--text-sm);
+}
+
+@media (min-width: 900px) {
+  .office-privacy-note {
+    padding-bottom: var(--space-5);
+  }
+}

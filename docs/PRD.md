@@ -678,8 +678,10 @@ invitation; a 30-day AI usage table by day; an audit table of when, action, targ
 **Acceptance criteria.**
 
 - Hiding the screen from a teacher is a convenience, not a control: every endpoint checks the
-  role on the server. A teacher who navigates to `/admin` sees "You do not have access to the
-  administration area".
+  role on the server. The administration area is now its own interface at `/office` with its own
+  sign-in page, so a teacher who navigates there is told "Your classes are on the other page"
+  and given a button to them, rather than being shown a console whose every request returns 403.
+  `/admin` redirects to `/office`. See [docs/ROLE_SPLIT_ARCHITECTURE.html](ROLE_SPLIT_ARCHITECTURE.html).
 - The invitation creates the membership first, then attempts the Supabase Auth invite email.
   A failure to send is not treated as a failure to invite: the screen shows the owner-assisted
   path instead of claiming an email is on its way.

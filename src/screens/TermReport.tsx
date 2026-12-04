@@ -32,6 +32,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { api, downloadBlob } from '../lib/api.js';
 import { useAppState, useMe } from '../lib/app-state.js';
+import { OFFICE_PREFIX } from '../lib/door.js';
 import { Link } from '../lib/router.js';
 import {
   Badge,
@@ -489,7 +490,7 @@ export function TermReportScreen(): ReactNode {
         {terms.length === 0 ? (
           <p className="text-muted">
             A term needs its start and end dates before anything can be reported against
-            it. Those are set in <Link to="/admin">Administration</Link>.
+            it. Those are set in <Link to={OFFICE_PREFIX}>Administration</Link>.
           </p>
         ) : null}
       </Card>
@@ -527,48 +528,55 @@ export function TermReportScreen(): ReactNode {
               </>
             ) : (
               <>
-                <table className="table">
-                  <thead>
-                    <tr>
-                      <th scope="col">Subject</th>
-                      <th scope="col">Taught</th>
-                      <th scope="col">In progress</th>
-                      <th scope="col">Of planned</th>
-                      <th scope="col">Share taught</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {report.coverage.map((row) => {
-                      const percent = Math.round((row.taught / row.total) * 100);
-                      return (
-                        <tr key={row.subjectId}>
-                          <td>
-                            {subjects.find((s) => s.id === row.subjectId)?.name ?? 'Subject'}
-                          </td>
-                          {/* Both numbers, never a bare percentage: "3 of 4" reads
-                              very differently from "30 of 40". */}
-                          <td>{row.taught}</td>
-                          <td>{row.started}</td>
-                          <td>{row.total}</td>
-                          <td>
-                            <div className="quota-bar">
-                              {/* The bar restates the two numbers beside it, so it
-                                  carries no information of its own and is hidden
-                                  from a screen reader rather than announced twice. */}
-                              <span className="quota-meter" aria-hidden="true">
-                                <span
-                                  className="quota-meter-fill"
-                                  style={{ width: `${percent}%` }}
-                                />
-                              </span>
-                              <span>{percent}%</span>
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
+                {/* `.table-scroll`, as Admin.tsx does three times. Five nowrap columns
+                    and a meter bar exceed a 360px viewport, and without this the
+                    overflow is the PAGE rather than the table -- sticky header,
+                    tab bar and all -- on the principal's own screen, which is
+                    the device they are most likely to be holding. */}
+                <div className="table-scroll">
+                  <table className="table">
+                    <thead>
+                      <tr>
+                        <th scope="col">Subject</th>
+                        <th scope="col">Taught</th>
+                        <th scope="col">In progress</th>
+                        <th scope="col">Of planned</th>
+                        <th scope="col">Share taught</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {report.coverage.map((row) => {
+                        const percent = Math.round((row.taught / row.total) * 100);
+                        return (
+                          <tr key={row.subjectId}>
+                            <td>
+                              {subjects.find((s) => s.id === row.subjectId)?.name ?? 'Subject'}
+                            </td>
+                            {/* Both numbers, never a bare percentage: "3 of 4" reads
+                                very differently from "30 of 40". */}
+                            <td>{row.taught}</td>
+                            <td>{row.started}</td>
+                            <td>{row.total}</td>
+                            <td>
+                              <div className="quota-bar">
+                                {/* The bar restates the two numbers beside it, so it
+                                    carries no information of its own and is hidden
+                                    from a screen reader rather than announced twice. */}
+                                <span className="quota-meter" aria-hidden="true">
+                                  <span
+                                    className="quota-meter-fill"
+                                    style={{ width: `${percent}%` }}
+                                  />
+                                </span>
+                                <span>{percent}%</span>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
                 {/*
                   The scope of this card is narrower than the rest of the page,
                   and saying so is the whole point. 0023 does not derive a
@@ -616,34 +624,41 @@ export function TermReportScreen(): ReactNode {
                     {report.overall.presentTotal} pupils present.
                   </span>
                 </p>
-                <table className="table">
-                  <thead>
-                    <tr>
-                      <th scope="col">Class</th>
-                      <th scope="col">Quizzes</th>
-                      <th scope="col">With an average</th>
-                      <th scope="col">Pupils present</th>
-                      <th scope="col">Class average</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {report.byClass.map((row) => (
-                      <tr key={row.classId}>
-                        <td>{classLabel(classById.get(row.classId))}</td>
-                        <td>{row.sittings}</td>
-                        <td>{row.withAverage}</td>
-                        <td>{row.presentTotal}</td>
-                        <td>
-                          {row.weighted === null ? (
-                            <span className="text-muted">Not recorded</span>
-                          ) : (
-                            `${row.weighted}%`
-                          )}
-                        </td>
+                {/* `.table-scroll`, as Admin.tsx does three times. Five nowrap columns
+                    and a meter bar exceed a 360px viewport, and without this the
+                    overflow is the PAGE rather than the table -- sticky header,
+                    tab bar and all -- on the principal's own screen, which is
+                    the device they are most likely to be holding. */}
+                <div className="table-scroll">
+                  <table className="table">
+                    <thead>
+                      <tr>
+                        <th scope="col">Class</th>
+                        <th scope="col">Quizzes</th>
+                        <th scope="col">With an average</th>
+                        <th scope="col">Pupils present</th>
+                        <th scope="col">Class average</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
+                    </thead>
+                    <tbody>
+                      {report.byClass.map((row) => (
+                        <tr key={row.classId}>
+                          <td>{classLabel(classById.get(row.classId))}</td>
+                          <td>{row.sittings}</td>
+                          <td>{row.withAverage}</td>
+                          <td>{row.presentTotal}</td>
+                          <td>
+                            {row.weighted === null ? (
+                              <span className="text-muted">Not recorded</span>
+                            ) : (
+                              `${row.weighted}%`
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
                 <p className="text-sm text-muted">
                   Averages are weighted by pupils present, so a quiz sat by six pupils does
                   not count for as much as one sat by forty. A quiz recorded without an
