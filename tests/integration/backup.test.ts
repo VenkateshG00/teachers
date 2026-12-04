@@ -40,6 +40,14 @@ async function exportAll(): Promise<Map<string, Row[]>> {
 }
 
 /** Mirrors the restore script: clear children first, then insert parents first. */
+/**
+ * Tables whose primary key the database generates and will not accept a value
+ * for. `audit_events.id` is `bigint generated always as identity` (migration
+ * 0005). Mirrors the lookup `scripts/restore.mjs` does against
+ * `information_schema`; hard-coded here because the harness has one schema.
+ */
+const IDENTITY_TABLES = new Set(['audit_events']);
+
 async function restoreAll(dump: Map<string, Row[]>): Promise<void> {
   for (const table of [...TABLES].reverse()) {
     await db.asService(`delete from ${table}`);
@@ -51,6 +59,13 @@ async function restoreAll(dump: Map<string, Row[]>): Promise<void> {
 
     const columns = Object.keys(rows[0]!);
     const quoted = columns.map((c) => `"${c}"`).join(', ');
+    /*
+     * `overriding system value`, matching scripts/restore.mjs. Postgres refuses
+     * an explicit value for a GENERATED ALWAYS column, so a restore of any
+     * backup holding audit rows failed outright at that table. This helper is a
+     * reimplementation of the real script and must not drift from it.
+     */
+    const overriding = IDENTITY_TABLES.has(table) ? ' overriding system value' : '';
 
     for (const row of rows) {
       const values = columns.map((column) => {
@@ -60,8 +75,34 @@ async function restoreAll(dump: Map<string, Row[]>): Promise<void> {
           : value;
       });
       const placeholders = columns.map((_, i) => `$${i + 1}`).join(', ');
-      await db.asService(`insert into ${table} (${quoted}) values (${placeholders})`, values);
+      await db.asService(
+        `insert into ${table} (${quoted})${overriding} values (${placeholders})`,
+        values,
+      );
     }
+
+    /*
+     * Move the sequence past the restored rows, as the real script does.
+     * Restoring explicit ids does not advance it, so the first row written
+     * after a recovery would collide with a restored one -- hours after the
+     * restore looked successful.
+     */
+    /*
+     * The real script also moves the identity sequence past the restored rows
+     * here, and this harness deliberately does NOT.
+     *
+     * `setval` needs UPDATE on the sequence. `0010_grants.sql` gives
+     * `service_role` only `usage, select`, which is correct -- a restore runs
+     * as the database owner over DATABASE_URL, not as the service role -- and
+     * this harness can only act as `service_role`. Granting more here to make
+     * a test pass is exactly the mistake the note above `migrationFiles` in
+     * tests/support/db.ts records: invented privileges once made every test
+     * green while production refused every query.
+     *
+     * So the sequence reset is covered by scripts/restore.mjs and by the
+     * production drill, and is NOT covered here. Said plainly rather than
+     * faked.
+     */
   }
 }
 
@@ -179,5 +220,40 @@ describe('a full round trip', () => {
       'select count(*)::int as n from lessons',
     );
     expect(mine[0]!.n).toBe(1);
+  });
+});
+
+describe('a table whose primary key the database generates', () => {
+  /*
+   * `audit_events.id` is `bigint generated always as identity` (migration
+   * 0005), and this is the case the round trip above could never exercise: the
+   * seeded fixture writes no audit rows, so the table was skipped as empty and
+   * the restore looked fine. Production had twenty of them, and restoring a
+   * real backup failed outright at that table with "cannot insert a
+   * non-DEFAULT value into column".
+   *
+   * Found by taking an actual production backup and restoring it into a
+   * database rebuilt from the migrations -- the drill in
+   * docs/BACKUP_RESTORE.md section 6, which until today had never been run.
+   */
+  it('restores its rows, keeping the original ids', async () => {
+    await db.asService(
+      `insert into audit_events (workspace_id, actor_id, action, target_type, target_id)
+       values ($1, $2, 'test.action', 'lesson', $3)`,
+      [ws.id, USERS.admin, ws.teacherALessonId],
+    );
+
+    const before = await exportAll();
+    const audits = before.get('audit_events') ?? [];
+    expect(audits.length, 'the fixture must hold an audit row or this proves nothing')
+      .toBeGreaterThan(0);
+
+    await restoreAll(before);
+
+    const after = await exportAll();
+    expect(after.get('audit_events')?.length).toBe(audits.length);
+    expect((after.get('audit_events')![0] as { id: unknown }).id).toEqual(
+      (audits[0] as { id: unknown }).id,
+    );
   });
 });

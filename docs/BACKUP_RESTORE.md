@@ -16,11 +16,34 @@ Two conclusions follow, and `scripts/backup.mjs` exists because of them:
 2. **A backup you have never restored is a belief, not a backup.** Section 6 is
    therefore required, not optional.
 
-**Status (as at 2026-11-27):** `tests/integration/backup.test.ts` passes as part of
-`npm run verify`, which exercises the table ordering and the JSON round trip against
-real Postgres. **No backup has been taken from a live Supabase project and no restore
-into a live project has been performed.** Everything in sections 2 to 7 is
-**owner-run and not yet performed**.
+**Status (as at 2026-12-05):** partly performed, and it found a real defect.
+
+- **A backup HAS now been taken from the live project**: 136 rows across 26 tables.
+  That had never been done before.
+- **It HAS been restored**, into a database rebuilt from `supabase/migrations`, with
+  the authentication accounts recreated from `profiles.json` first. All 136 rows went
+  in. So the dump is complete, the table order satisfies every foreign key with real
+  data, and production's rows fit a schema built from the migration files — there is
+  no drift between the live database and the migrations.
+- **It has NOT been restored into a hosted Supabase project.** That step needs a
+  second project, and it is the only way to exercise Supabase's own behaviour —
+  the Auth API, storage, and the privileges a hosted project actually grants.
+
+**What the drill found, which the test suite could not.** `audit_events.id` is
+`bigint generated always as identity`, and Postgres refuses an explicit value for
+such a column. `scripts/restore.mjs` inserted every column including `id`, so a
+restore of any backup containing audit rows **failed outright at that table** —
+production had twenty. The round-trip test did not catch it because the seeded
+fixture writes no audit rows, so the table was skipped as empty: a test that passed
+because there was nothing to restore. Fixed with `overriding system value`, plus a
+`setval` so the sequence does not then collide with the restored ids on the next
+write. `tests/integration/backup.test.ts` now covers the case, and fails without the
+fix.
+
+**A note for step 4 below.** Recreating the authentication accounts fires
+`app_handle_new_user` (migration 0001), which writes a profile row per user. That is
+harmless: `restore.mjs` clears every table before inserting, so those rows are gone
+before the backup's own profiles go in. Do not "fix" it by skipping profiles.
 
 ---
 

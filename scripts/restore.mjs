@@ -61,9 +61,43 @@ try {
     process.exit(1);
   }
 
+  /*
+   * Which columns the database generates and will NOT accept a value for.
+   *
+   * `audit_events.id` is `bigint generated always as identity` (migration
+   * 0005), and Postgres rejects an explicit value for such a column outright:
+   * "cannot insert a non-DEFAULT value into column". So a restore of any
+   * backup containing audit rows failed at that table -- and production had
+   * twenty of them. The round-trip test did not catch it because the seeded
+   * fixture has no audit rows, so the table was skipped as empty: a test that
+   * passed because there was nothing to restore.
+   *
+   * Found by taking a real production backup and restoring it into a database
+   * rebuilt from the migrations, which is the one thing the test suite cannot
+   * do for itself.
+   */
+  const identity = new Map();
+  {
+    const { rows: generated } = await client.query(
+      `select table_name, column_name
+         from information_schema.columns
+        where table_schema = 'public'
+          and is_identity = 'YES'
+          and identity_generation = 'ALWAYS'`,
+    );
+    for (const row of generated) {
+      if (!identity.has(row.table_name)) identity.set(row.table_name, []);
+      identity.get(row.table_name).push(row.column_name);
+    }
+  }
+
   await client.query('begin');
 
-  // Children first, so foreign keys never block the clear.
+  // Children first, so foreign keys never block the clear. This is also what
+  // makes a restore safe on a project where recreating the authentication
+  // accounts has already fired `app_handle_new_user` and created a profile row
+  // per user (migration 0001): those rows are cleared here before the backup's
+  // own profiles go in, so the restore does not collide with them.
   for (const table of [...TABLES].reverse()) {
     await client.query(`delete from ${table}`);
   }
@@ -98,11 +132,51 @@ try {
         });
         return `(${placeholders.join(', ')})`;
       });
-      await client.query(`insert into ${table} (${quoted}) values ${tuples.join(', ')}`, values);
+      /*
+       * `overriding system value` ONLY where the table actually has a
+       * GENERATED ALWAYS column: on any other table Postgres rejects the
+       * clause itself. A backup restores the original ids on purpose --
+       * audit_events.id is referenced by nothing, but an id that changed under
+       * a restore would silently rewrite the audit trail's order.
+       */
+      const overriding = identity.has(table) ? ' overriding system value' : '';
+      await client.query(
+        `insert into ${table} (${quoted})${overriding} values ${tuples.join(', ')}`,
+        values,
+      );
     }
 
     restored += rows.length;
     console.log(`  ${table.padEnd(24)} ${rows.length} rows`);
+  }
+
+  /*
+   * Move each identity sequence past the restored rows.
+   *
+   * Without this the sequence still starts at 1 while the table holds id 20,
+   * so the FIRST audit event written after a recovery collides with a restored
+   * one and the insert fails. The failure would arrive hours after the restore
+   * looked successful, which is the worst time to discover it.
+   */
+  for (const [table, columns] of identity) {
+    if (!TABLES.includes(table)) continue;
+    for (const column of columns) {
+      /*
+       * `setval`, not `alter table ... restart with`. The ALTER needs
+       * OWNERSHIP of the table; setval needs only rights on the sequence. A
+       * restore may well be run with a role that is not the owner -- and
+       * failing there, after every row is already in, would leave a database
+       * that looks restored and rejects the next write.
+       */
+      await client.query(
+        `select setval(
+           pg_get_serial_sequence($1, $2),
+           (select coalesce(max("${column}"), 0) + 1 from ${table}),
+           false
+         )`,
+        [table, column],
+      );
+    }
   }
 
   await client.query('commit');
