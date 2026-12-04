@@ -439,7 +439,33 @@ Honest list of what I would fix next, in priority order.
    tests and has never run against a real `aal2` session. Enrol TOTP on the
    owner account and it becomes testable — and real.
 
-2. **The browser test suite exists and has never been run.** 24 Playwright
+2. **~~The browser test suite exists and has never been run.~~ CLOSED 4
+   December 2026.** `@playwright/test` is installed, chromium is downloaded,
+   and the suite runs in about a minute against `wrangler dev --local` with the
+   real Supabase project: **31 passed, 0 skipped**. Every teacher screen, every
+   office screen, the `/admin` redirect, the trailing-slash bookmark, and the
+   approval rule in the interface.
+
+   Running it for the first time found **four tests that could not fail**,
+   which is the real return on the exercise:
+
+   - the sign-in helper used `isVisible()`, an immediate check, against an app
+     that renders "Starting LessonWell" while it loads — so it skipped signing
+     in and then asserted only that *an* `h1` existed, which the sign-in screen
+     satisfies. It reported success while signed out, and 28 tests failed on
+     the wrong screen;
+   - the approval-rule test — the PRD's "nothing reaches a class until the
+     teacher approves it" — looked for `getByRole('row')` and a link named
+     open/edit, while Lessons renders `<li>` and a `<Button>Open</Button>`. The
+     locator could never match, so the test had skipped itself every run since
+     it was written, and the skip looked like a data problem;
+   - two office tests asserted on text and a URL that are equally true when
+     signed out.
+
+   A skip reads like a pass in the summary line. That is what made the most
+   important test in the file invisible.
+
+   The old item, for the record: `npm install -D @playwright/test` 24 Playwright
    tests cover every screen, the controls whose absence was once claimed to be
    a fix, and the approval rule in the interface. `npm install -D
    @playwright/test` and the chromium download were both refused by a

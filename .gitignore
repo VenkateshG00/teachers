@@ -46,3 +46,9 @@ coverage/
 # Checked in nowhere, so a KaTeX upgrade cannot leave a stale hand-edited copy.
 src/styles/katex.generated.css
 public/fonts/katex/
+
+# Playwright's run artefacts: traces, screenshots and videos of failures. They
+# are large, they are regenerated on every run, and a failure screenshot of a
+# signed-in session contains the school's real data.
+test-results/
+playwright-report/

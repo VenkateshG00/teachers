@@ -42,11 +42,39 @@ test.skip(
 async function signIn(page: Page): Promise<void> {
   await page.goto('/');
   const email = page.getByLabel('Email address');
-  if (await email.isVisible().catch(() => false)) {
+
+  /*
+   * WAIT for the form, do not merely ask whether it is there.
+   *
+   * `isVisible()` is an immediate check with no auto-wait, and the app renders
+   * "Starting LessonWell" while it loads its config and session. So the old
+   * helper asked too early, got `false`, SKIPPED signing in entirely, and then
+   * asserted only that some `h1` existed -- which the sign-in screen satisfies.
+   * The helper therefore reported success while signed out, and all 28 tests
+   * that depend on it failed later, on a stale heading, pointing at the wrong
+   * screens. The first run of this suite spent six minutes proving that.
+   *
+   * The `.catch` is still needed and now means something precise: the form
+   * never appeared because the session from an earlier test is still good.
+   */
+  const needsSignIn = await email
+    .waitFor({ state: 'visible', timeout: 15_000 })
+    .then(() => true)
+    .catch(() => false);
+
+  if (needsSignIn) {
     await email.fill(EMAIL);
     await page.getByLabel('Password').fill(PASSWORD);
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   }
+
+  /*
+   * PROVE we are in. The sign-in form disappearing is the only assertion that
+   * distinguishes "signed in" from "still looking at the sign-in card", and it
+   * is what the old helper was missing. A wrong password now fails HERE, with
+   * the reason on screen, instead of twenty-eight times somewhere else.
+   */
+  await expect(email).toBeHidden({ timeout: 20_000 });
   await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
 }
 
@@ -135,7 +163,18 @@ test.describe('the school office screens', () => {
      */
     await signIn(page);
     await page.goto('/office');
-    await expect(page.getByText(/school office/i).first()).toBeVisible();
+
+    /*
+     * Asserted on the office SHELL, not on the words "school office".
+     *
+     * The first version looked for that text -- which also appears on the
+     * office SIGN-IN page, so it passed while signed out, in a run where every
+     * other test failed. An assertion that cannot tell those two states apart
+     * is worse than no assertion: it is a green tick over a broken screen.
+     */
+    await expect(page.getByRole('navigation', { name: /school office/i })).toBeVisible();
+    await expect(page.getByRole('link', { name: /substitution/i }).first()).toBeVisible();
+    await expect(page.getByLabel('Email address')).toHaveCount(0);
   });
 
   test('an old /admin bookmark still arrives at the office', async ({ page }) => {
@@ -168,6 +207,9 @@ test.describe('the school office screens', () => {
     await signIn(page);
     await page.goto('/admin/timetable?teacher=00000000-0000-4000-8000-000000000000');
     await expect(page).toHaveURL(/\/office\/timetable\?teacher=/);
+    // And the screen behind it actually rendered. The URL alone is true while
+    // signed out, so on its own it proved nothing.
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText(/timetable/i);
   });
 });
 
@@ -223,10 +265,40 @@ test.describe('the approval rule, in the browser', () => {
     await signIn(page);
     await page.goto('/lessons');
 
-    const draft = page.getByRole('row').filter({ hasText: /draft/i }).first();
-    test.skip(!(await draft.isVisible().catch(() => false)), 'no draft lesson in this workspace');
+    /*
+     * WAIT for the list, then decide whether to skip.
+     *
+     * This used `isVisible()`, an immediate check, against a table that is
+     * still being fetched -- the same race that made `signIn` fail open. So the
+     * single most important test in this file, the PRD's "nothing reaches a
+     * class until the teacher approves it", skipped itself on every run while
+     * a draft lesson sat in the workspace the whole time. A test that skips is
+     * indistinguishable from a test that passes in the summary line.
+     */
+    await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
 
-    await draft.getByRole('link', { name: /open|edit/i }).first().click();
+    /*
+     * `listitem` and a BUTTON, which is what the screen actually renders.
+     *
+     * This looked for `getByRole('row')` and a link named open/edit. Lessons
+     * renders a `<ul>` of `<li>` with a `<Button>Open</Button>`, so the
+     * locator could never match ANYTHING -- the skip was unconditional and the
+     * test had never run once since it was written. It was then made to look
+     * like a data problem by `isVisible()`, so nobody questioned the skip.
+     *
+     * This is the PRD's central promise ("nothing reaches a class until the
+     * teacher approves it") checked in the interface rather than only at the
+     * endpoint, so it is the last test in this file that should be silently
+     * absent.
+     */
+    const draft = page.getByRole('listitem').filter({ hasText: /draft/i }).first();
+    const haveDraft = await draft
+      .waitFor({ state: 'visible', timeout: 10_000 })
+      .then(() => true)
+      .catch(() => false);
+    test.skip(!haveDraft, 'no draft lesson in this workspace');
+
+    await draft.getByRole('button', { name: /^open$/i }).click();
     await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
 
     // Present, and disabled — not hidden, so the teacher can see what approving unlocks.
