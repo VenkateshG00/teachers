@@ -114,6 +114,37 @@ export async function setPassword(password: string): Promise<void> {
   if (error) throw new Error(friendlyAuthMessage(error.message));
 }
 
+/**
+ * Emails the SIGNED-IN account a password-reset link.
+ *
+ * Different from `setPassword` above, which changes the password of the
+ * current session directly, and different from `signInWithMagicLink`, which
+ * signs the holder of the email straight in. This exists for the person who
+ * remembers their account but not their password, is already signed in on
+ * one device, and wants a fresh one without retyping an old one nobody asked
+ * for (Supabase's `updateUser` needs none) -- or who simply wants proof the
+ * reset path works before they are the one locked out.
+ *
+ * Supabase sends the link to the email on the CURRENT session; there is no
+ * address parameter, so this can never be pointed at anyone else's inbox.
+ * `emailRedirectTo` matches the magic-link redirect: it opens the app at `/`,
+ * where Supabase's recovery token is picked up and the teacher is prompted to
+ * choose a new password through the same `setPassword` call above.
+ */
+export async function sendPasswordResetEmail(): Promise<void> {
+  const supabase = await getSupabase();
+  const {
+    data: { session },
+  } = await supabase.auth.getSession();
+  const email = session?.user.email;
+  if (!email) throw new Error('You need to be signed in to request a reset link.');
+
+  const { error } = await supabase.auth.resetPasswordForEmail(email, {
+    redirectTo: `${window.location.origin}/`,
+  });
+  if (error) throw new Error(friendlyAuthMessage(error.message));
+}
+
 /* ------------------------------------------------------------------ MFA (TOTP) */
 
 /**
@@ -194,9 +225,32 @@ export async function signOut(): Promise<void> {
   await supabase.auth.signOut();
 }
 
-export async function onAuthChange(callback: (session: Session | null) => void): Promise<() => void> {
+export type AuthEvent =
+  | 'INITIAL_SESSION'
+  | 'SIGNED_IN'
+  | 'SIGNED_OUT'
+  | 'TOKEN_REFRESHED'
+  | 'USER_UPDATED'
+  | 'PASSWORD_RECOVERY'
+  | 'MFA_CHALLENGE_VERIFIED';
+
+/**
+ * The event is now passed through, not just the session, and the one caller
+ * that matters is `PASSWORD_RECOVERY`.
+ *
+ * supabase-js detects a recovery link's token in the URL automatically and
+ * establishes a session from it -- which used to mean a teacher who opened a
+ * reset email landed quietly on Today, with no sign the link had done
+ * anything and no prompt to set the new password the whole email was for. The
+ * event is how the app tells the two "I am signed in" cases apart.
+ */
+export async function onAuthChange(
+  callback: (session: Session | null, event: AuthEvent) => void,
+): Promise<() => void> {
   const supabase = await getSupabase();
-  const { data } = supabase.auth.onAuthStateChange((_event, session) => callback(session));
+  const { data } = supabase.auth.onAuthStateChange((event, session) =>
+    callback(session, event),
+  );
   return () => data.subscription.unsubscribe();
 }
 

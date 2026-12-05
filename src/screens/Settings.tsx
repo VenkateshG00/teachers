@@ -5,6 +5,7 @@ import type { ReactNode } from 'react';
 import { api, ApiClientError } from '../lib/api.js';
 import {
   setPassword,
+  sendPasswordResetEmail,
   listMfaFactors,
   startMfaEnrollment,
   confirmMfaEnrollment,
@@ -51,6 +52,39 @@ export function SettingsScreen(): ReactNode {
       setPasswordError(caught instanceof Error ? caught.message : 'Could not set that password.');
     } finally {
       setSavingPassword(false);
+    }
+  };
+
+  /**
+   * "Forgot it on another device" / "just want a fresh one" / "want to prove
+   * the reset path works before I am the one locked out".
+   *
+   * Different from `savePassword` above, which needs the OLD password typed
+   * into a form (nothing to type if that is exactly the thing forgotten), and
+   * different from the magic link on the sign-in screen, which only works
+   * signed OUT. This sends the account's own email a reset link while already
+   * signed in, so it is reachable the moment a teacher realises the password
+   * they are about to set on a new phone is not the one they actually use.
+   */
+  const [resetSending, setResetSending] = useState(false);
+  const [resetNotice, setResetNotice] = useState<string | null>(null);
+  const [resetError, setResetError] = useState<string | null>(null);
+
+  const sendReset = async (): Promise<void> => {
+    setResetSending(true);
+    setResetError(null);
+    setResetNotice(null);
+    try {
+      await sendPasswordResetEmail();
+      setResetNotice(
+        `A reset link is on its way to ${me.user.email}. Open it on this device or another, choose a new password, and you are signed in with it.`,
+      );
+    } catch (caught) {
+      setResetError(
+        caught instanceof Error ? caught.message : 'Could not send a reset link just now.',
+      );
+    } finally {
+      setResetSending(false);
     }
   };
   /* ------------------------------------------------------------------ MFA */
@@ -345,6 +379,20 @@ export function SettingsScreen(): ReactNode {
         >
           Save password
         </Button>
+
+        {/*
+          Not a second form to fill in -- the one thing this needs is already
+          known (the account's own email), which is the whole point: it is for
+          the moment the password itself is what is missing.
+        */}
+        <div className="stack-sm" style={{ marginTop: 'var(--space-4)' }}>
+          <p className="text-sm text-muted">Forgotten your current password?</p>
+          {resetNotice ? <Callout tone="success">{resetNotice}</Callout> : null}
+          {resetError ? <Callout tone="danger">{resetError}</Callout> : null}
+          <Button variant="ghost" loading={resetSending} onClick={() => void sendReset()}>
+            Email me a reset link
+          </Button>
+        </div>
       </Card>
 
       {/*

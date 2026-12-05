@@ -10,13 +10,7 @@ import globals from 'globals';
  */
 export default tseslint.config(
   {
-    /*
-     * `tests/e2e` is ignored for the same reason tsconfig.json excludes it:
-     * @playwright/test is not installed yet, so those files belong to no
-     * TypeScript project and the type-checked rules cannot parse them. Remove
-     * both exclusions together once it is installed.
-     */
-    ignores: ['dist/**', '.wrangler/**', 'node_modules/**', 'coverage/**', 'tests/e2e/**', 'playwright.config.ts'],
+    ignores: ['dist/**', '.wrangler/**', 'node_modules/**', 'coverage/**'],
   },
 
   js.configs.recommended,

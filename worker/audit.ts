@@ -22,6 +22,7 @@ export type AuditAction =
   | 'teacher.suspend'
   | 'teacher.reactivate'
   | 'teacher.role_change'
+  | 'teacher.reset_password'
   /**
    * An administrator read a teacher's own screens, read-only.
    *

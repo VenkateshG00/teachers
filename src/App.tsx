@@ -22,6 +22,7 @@ import { matchPath, useRoute, Link, useNavigate } from './lib/router.js';
 import { Loading, Callout, Button } from './components/ui.js';
 import { SignInScreen } from './screens/SignIn.js';
 import { OnboardingScreen } from './screens/Onboarding.js';
+import { NewPasswordScreen } from './screens/NewPassword.js';
 import { TodayScreen } from './screens/Today.js';
 import { PlannerScreen } from './screens/Planner.js';
 import { AssistantScreen } from './screens/Assistant.js';
@@ -259,6 +260,8 @@ export function App(): ReactNode {
       </div>
     );
   }
+
+  if (phase === 'needs_new_password') return <NewPasswordScreen />;
 
   if (phase === 'needs_onboarding') return <OnboardingScreen />;
 

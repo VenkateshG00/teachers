@@ -606,6 +606,122 @@ export function registerAdminRoutes(router: Router<AuthedContext>): void {
     return json({ teacher: updated });
   });
 
+  /**
+   * Sends a password-reset email to a teacher who is locked out entirely --
+   * forgotten password, no active session on any device, nobody to ask but
+   * the office.
+   *
+   * WHY THE OFFICE AND NOT ONLY THE TEACHER. Settings already lets a signed-in
+   * teacher email themselves a reset link (`sendPasswordResetEmail`). This is
+   * the other half: the teacher who is NOT signed in anywhere has no Settings
+   * screen to open. Without this the only paths are "ask the owner to edit
+   * Supabase directly" or "the teacher cannot sign in until they happen to
+   * remember", neither of which this office exists to require.
+   *
+   * `requireAdmin`, not `requireSuperAdmin`: resetting a teacher's password is
+   * the same shape of help-desk action as inviting one, not an appointment.
+   * An administrator may not do this to another administrator or to the
+   * owner, for the same reason they may not suspend one -- see the role check
+   * on the status route above, which this mirrors.
+   */
+  router.post('/api/admin/teachers/:id/reset-password', async (ctx, params) => {
+    requireAdmin(ctx.principal);
+
+    const id = requireUuid(params, 'id');
+    const workspaceId = ctx.principal.membership.workspaceId;
+    const db = serviceClient(ctx.env);
+
+    const [target] = await db.select<MembershipRow>('memberships', {
+      select: 'id,user_id,role,status',
+      filters: [
+        ['id', 'eq', id],
+        ['workspace_id', 'eq', workspaceId],
+      ],
+      limit: 1,
+    });
+    if (!target) throw new ApiError('not_found');
+    if (!target.user_id) {
+      // Invited but never accepted: there is no account yet to reset.
+      throw new ApiError('invalid_request', { detail: 'invitation not yet accepted' });
+    }
+    if (target.role !== 'teacher') requireSuperAdmin(ctx.principal);
+
+    /*
+     * A privileged action, same reasoning as suspension: it reaches into
+     * somebody else's account.
+     */
+    await requirePrivileged(ctx.principal, userClient(ctx.principal, ctx.env));
+
+    /*
+     * `memberships` holds no email once an invitation is accepted
+     * (`app_claim_invitation`, migration 0008, nulls `invited_email` on
+     * acceptance) -- deliberately, so a roster leak cannot hand out staff
+     * addresses. The address has to come from auth.users, which only the
+     * service role may read, via GoTrue's admin endpoint.
+     */
+    let email: string | null = null;
+    try {
+      const lookup = await fetch(
+        `${ctx.env.SUPABASE_URL}/auth/v1/admin/users/${target.user_id}`,
+        {
+          headers: {
+            apikey: ctx.env.SUPABASE_SERVICE_ROLE_KEY ?? '',
+            authorization: `Bearer ${ctx.env.SUPABASE_SERVICE_ROLE_KEY ?? ''}`,
+          },
+          signal: AbortSignal.timeout(10_000),
+        },
+      );
+      if (lookup.ok) {
+        const body = await lookup.json<{ email?: string }>();
+        email = body.email ?? null;
+      }
+    } catch {
+      email = null;
+    }
+    if (!email) throw new ApiError('internal_error', { detail: 'could not resolve teacher email' });
+
+    // Same honesty as the invite route: a free project's email quota or a
+    // missing SMTP config is expected, and is reported rather than hidden.
+    let emailSent = false;
+    let emailProblem: string | null = null;
+    try {
+      const response = await fetch(`${ctx.env.SUPABASE_URL}/auth/v1/recover`, {
+        method: 'POST',
+        headers: {
+          apikey: ctx.env.SUPABASE_ANON_KEY ?? '',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ email }),
+        signal: AbortSignal.timeout(10_000),
+      });
+      emailSent = response.ok;
+      if (!response.ok) emailProblem = `auth responded ${response.status}`;
+    } catch (error) {
+      emailProblem = `auth unreachable (${(error as Error).name})`;
+    }
+
+    await audit(ctx.env, ctx.log, {
+      workspaceId,
+      actorId: ctx.principal.user.userId,
+      action: 'teacher.reset_password',
+      targetType: 'membership',
+      targetId: id,
+      outcome: emailSent ? 'ok' : 'failed',
+      // The email address is not recorded, as in the invite route — the
+      // audit entry points at the membership row, which holds the account.
+      metadata: {},
+    });
+
+    if (!emailSent) ctx.log.warn({ code: 'admin.reset_password.email_unavailable', note: emailProblem ?? '' });
+
+    return json({
+      emailSent,
+      nextStep: emailSent
+        ? 'A reset link has been sent to their email address.'
+        : 'Email delivery is not available right now. Try again shortly, or ask the teacher to use "Email me a reset link" in their own Settings once they can sign in.',
+    });
+  });
+
   /* ------------------------------------------------------- school settings */
 
   router.get('/api/admin/settings', async (ctx) => {

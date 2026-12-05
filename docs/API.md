@@ -1582,6 +1582,36 @@ emailSent: boolean, nextStep: string }`.
 - **Idempotency.** Idempotent in effect, though `suspended_at` and `activated_at` are
   rewritten on each call.
 
+### `POST /api/admin/teachers/:id/reset-password`
+
+- **Purpose.** Send a password-reset email to a teacher who is locked out
+  entirely — no active session on any device, nobody to ask but the office.
+  The counterpart to `sendPasswordResetEmail` in `src/lib/auth.ts`, which only
+  a SIGNED-IN teacher can reach from their own Settings.
+- **Permission.** Administrator for a `teacher` target; Super Admin if the
+  target holds `admin` or `super_admin` — the same split `PATCH
+/api/admin/teachers/:id/status` uses, for the same reason: an administrator
+  may help a teacher who is locked out, not reset a colleague administrator's
+  or the owner's password. Consumes the `admin` bucket. **Client.**
+  `serviceClient`, because the teacher's email is read from `auth.users` via
+  GoTrue's admin endpoint — `memberships.invited_email` is nulled the moment an
+  invitation is accepted (`app_claim_invitation`, migration 0008), precisely so
+  an accepted roster cannot leak staff addresses by itself.
+- **Path.** `id` — the membership id.
+- **Request body.** None.
+- **Response `200`.** `{ emailSent: boolean, nextStep: string }`. Honest about
+  delivery, like the invite route: a free project's email quota or a missing
+  SMTP config is reported in `nextStep` rather than hidden behind a claimed
+  success.
+- **Errors.** `404 not_found` when the membership is not in this workspace.
+  `400 invalid_request` when the membership has no `user_id` yet — an
+  invitation that was never accepted has no account to reset.
+  `500 internal_error` if the teacher's email cannot be resolved from
+  `auth.users` at all.
+- **Side effects.** Writes a `teacher.reset_password` audit event. The email
+  address itself is never recorded in `metadata`, as with the invite route —
+  the audit entry points at the membership row, which holds the account.
+
 ### `GET /api/admin/settings`
 
 - **Permission.** Super Admin. **Client.** `userClient` — `workspaces_select` suffices.
@@ -1852,97 +1882,98 @@ expiresInSeconds: 3600 }`. Blank padding rows are dropped rather than reported.
 ## 13. Endpoint index
 
 Permission column: _P_ public, _M_ active member, _O_ owner-restricted, _SA_ Super
-Admin. The table lists 85 routes; `grep -c "router\." worker/routes/*.ts` finds 102
+Admin. The table lists 86 routes; `grep -c "router\." worker/routes/*.ts` finds 103
 registrations, so the index is behind the code and is not the place to settle whether a
 route exists — the router files are.
 
-| #   | Method | Path                              |                       | File                                                      |
-| --- | ------ | --------------------------------- | --------------------- | --------------------------------------------------------- |
-| 1   | GET    | `/api/health`                     | P                     | [core.ts](../worker/routes/core.ts)                       |
-| 2   | GET    | `/api/config`                     | P                     | [core.ts](../worker/routes/core.ts)                       |
-| 3   | GET    | `/api/me`                         | O                     | [core.ts](../worker/routes/core.ts)                       |
-| 4   | PATCH  | `/api/me`                         | O                     | [core.ts](../worker/routes/core.ts)                       |
-| 5   | POST   | `/api/push/subscribe`             | O                     | [core.ts](../worker/routes/core.ts)                       |
-| 6   | DELETE | `/api/push/subscribe`             | O                     | [core.ts](../worker/routes/core.ts)                       |
-| 7   | GET    | `/api/push/status`                | O                     | [core.ts](../worker/routes/core.ts)                       |
-| 8   | GET    | `/api/quotes`                     | M                     | [core.ts](../worker/routes/core.ts)                       |
-| 9   | GET    | `/api/subjects`                   | M                     | [curriculum.ts](../worker/routes/curriculum.ts)           |
-| 10  | POST   | `/api/subjects`                   | M / SA for shared     | [curriculum.ts](../worker/routes/curriculum.ts)           |
-| 11  | PATCH  | `/api/subjects/:id`               | O / SA for shared     | [curriculum.ts](../worker/routes/curriculum.ts)           |
-| 12  | GET    | `/api/classes`                    | O                     | [curriculum.ts](../worker/routes/curriculum.ts)           |
-| 13  | POST   | `/api/classes`                    | O                     | [curriculum.ts](../worker/routes/curriculum.ts)           |
-| 14  | DELETE | `/api/classes/:id`                | O                     | [curriculum.ts](../worker/routes/curriculum.ts)           |
-| 15  | GET    | `/api/terms`                      | M                     | [curriculum.ts](../worker/routes/curriculum.ts)           |
-| 16  | POST   | `/api/terms`                      | **SA**                | [curriculum.ts](../worker/routes/curriculum.ts)           |
-| 17  | GET    | `/api/topics`                     | O                     | [curriculum.ts](../worker/routes/curriculum.ts)           |
-| 18  | POST   | `/api/topics`                     | O                     | [curriculum.ts](../worker/routes/curriculum.ts)           |
-| 19  | PATCH  | `/api/topics/:id/progress`        | O                     | [curriculum.ts](../worker/routes/curriculum.ts)           |
-| 20  | GET    | `/api/today`                      | O                     | [schedule.ts](../worker/routes/schedule.ts)               |
-| 21  | GET    | `/api/schedule`                   | O                     | [schedule.ts](../worker/routes/schedule.ts)               |
-| 22  | GET    | `/api/slots`                      | O                     | [schedule.ts](../worker/routes/schedule.ts)               |
-| 23  | POST   | `/api/slots`                      | O                     | [schedule.ts](../worker/routes/schedule.ts)               |
-| 24  | DELETE | `/api/slots/:id`                  | O                     | [schedule.ts](../worker/routes/schedule.ts)               |
-| 25  | POST   | `/api/exceptions`                 | O                     | [schedule.ts](../worker/routes/schedule.ts)               |
-| 26  | DELETE | `/api/exceptions/:id`             | O                     | [schedule.ts](../worker/routes/schedule.ts)               |
-| 27  | GET    | `/api/calendar`                   | M                     | [schedule.ts](../worker/routes/schedule.ts)               |
-| 28  | POST   | `/api/calendar`                   | **SA**                | [schedule.ts](../worker/routes/schedule.ts)               |
-| 29  | GET    | `/api/lessons`                    | O / M if shared       | [lessons.ts](../worker/routes/lessons.ts)                 |
-| 30  | GET    | `/api/lessons/:id`                | O / M if shared       | [lessons.ts](../worker/routes/lessons.ts)                 |
-| 31  | GET    | `/api/lessons/:id/presentation`   | O / M if shared       | [lessons.ts](../worker/routes/lessons.ts)                 |
-| 32  | POST   | `/api/lessons`                    | O                     | [lessons.ts](../worker/routes/lessons.ts)                 |
-| 33  | PATCH  | `/api/lessons/:id`                | O                     | [lessons.ts](../worker/routes/lessons.ts)                 |
-| 34  | DELETE | `/api/lessons/:id`                | O                     | [lessons.ts](../worker/routes/lessons.ts)                 |
-| 35  | POST   | `/api/lessons/:id/copy`           | O / M if shared       | [lessons.ts](../worker/routes/lessons.ts)                 |
-| 36  | POST   | `/api/carry-forward`              | O                     | [lessons.ts](../worker/routes/lessons.ts)                 |
-| 37  | GET    | `/api/carry-forward`              | O                     | [lessons.ts](../worker/routes/lessons.ts)                 |
-| 38  | GET    | `/api/quizzes`                    | O / M if shared       | [quizzes.ts](../worker/routes/quizzes.ts)                 |
-| 39  | GET    | `/api/quizzes/:id`                | O / M if shared       | [quizzes.ts](../worker/routes/quizzes.ts)                 |
-| 40  | GET    | `/api/quizzes/:id/presentation`   | O / M if shared       | [quizzes.ts](../worker/routes/quizzes.ts)                 |
-| 41  | GET    | `/api/quizzes/:id/answers`        | **O only**            | [quizzes.ts](../worker/routes/quizzes.ts)                 |
-| 42  | POST   | `/api/quizzes`                    | O                     | [quizzes.ts](../worker/routes/quizzes.ts)                 |
-| 43  | PATCH  | `/api/quizzes/:id`                | O                     | [quizzes.ts](../worker/routes/quizzes.ts)                 |
-| 44  | DELETE | `/api/quizzes/:id`                | O                     | [quizzes.ts](../worker/routes/quizzes.ts)                 |
-| 45  | POST   | `/api/quiz-results`               | O                     | [quizzes.ts](../worker/routes/quizzes.ts)                 |
-| 46  | GET    | `/api/quiz-results`               | O                     | [quizzes.ts](../worker/routes/quizzes.ts)                 |
-| 47  | GET    | `/api/tasks`                      | O                     | [work.ts](../worker/routes/work.ts)                       |
-| 48  | POST   | `/api/tasks`                      | O                     | [work.ts](../worker/routes/work.ts)                       |
-| 49  | PATCH  | `/api/tasks/:id`                  | O                     | [work.ts](../worker/routes/work.ts)                       |
-| 50  | DELETE | `/api/tasks/:id`                  | O                     | [work.ts](../worker/routes/work.ts)                       |
-| 51  | GET    | `/api/class-logs`                 | **O only**            | [work.ts](../worker/routes/work.ts)                       |
-| 52  | POST   | `/api/class-logs`                 | O                     | [work.ts](../worker/routes/work.ts)                       |
-| 53  | GET    | `/api/review`                     | O                     | [work.ts](../worker/routes/work.ts)                       |
-| 54  | GET    | `/api/ai/quota`                   | M                     | [ai.ts](../worker/routes/ai.ts)                           |
-| 55  | POST   | `/api/ai/generate`                | O for referenced rows | [ai.ts](../worker/routes/ai.ts)                           |
-| 56  | POST   | `/api/ai/regenerate`              | **O only**            | [ai.ts](../worker/routes/ai.ts)                           |
-| 57  | POST   | `/api/ai/translate`               | M                     | [ai.ts](../worker/routes/ai.ts)                           |
-| 58  | GET    | `/api/resources`                  | O / M if shared       | [resources.ts](../worker/routes/resources.ts)             |
-| 59  | POST   | `/api/resources/link`             | O                     | [resources.ts](../worker/routes/resources.ts)             |
-| 60  | POST   | `/api/resources/publish`          | **O only**            | [resources.ts](../worker/routes/resources.ts)             |
-| 61  | POST   | `/api/resources/:id/share`        | **O only**            | [resources.ts](../worker/routes/resources.ts)             |
-| 62  | DELETE | `/api/resources/:id/share`        | **O only**            | [resources.ts](../worker/routes/resources.ts)             |
-| 63  | POST   | `/api/attachments/upload-url`     | O                     | [resources.ts](../worker/routes/resources.ts)             |
-| 64  | GET    | `/api/attachments/:id/url`        | **O only**            | [resources.ts](../worker/routes/resources.ts)             |
-| 65  | DELETE | `/api/attachments/:id`            | **O only**            | [resources.ts](../worker/routes/resources.ts)             |
-| 66  | GET    | `/api/admin/teachers`             | **SA**                | [admin.ts](../worker/routes/admin.ts)                     |
-| 67  | POST   | `/api/admin/invites`              | **SA**                | [admin.ts](../worker/routes/admin.ts)                     |
-| 68  | DELETE | `/api/admin/invites/:id`          | **SA**                | [admin.ts](../worker/routes/admin.ts)                     |
-| 69  | PATCH  | `/api/admin/teachers/:id/status`  | **SA**                | [admin.ts](../worker/routes/admin.ts)                     |
-| 70  | GET    | `/api/admin/settings`             | **SA**                | [admin.ts](../worker/routes/admin.ts)                     |
-| 71  | PATCH  | `/api/admin/settings`             | **SA**                | [admin.ts](../worker/routes/admin.ts)                     |
-| 72  | GET    | `/api/admin/audit`                | **SA**                | [admin.ts](../worker/routes/admin.ts)                     |
-| 73  | GET    | `/api/admin/usage`                | **SA**                | [admin.ts](../worker/routes/admin.ts)                     |
-| 74  | GET    | `/api/imports/timetable/template` | M                     | [imports.ts](../worker/routes/imports.ts)                 |
-| 75  | POST   | `/api/imports/timetable/preview`  | O                     | [imports.ts](../worker/routes/imports.ts)                 |
-| 76  | POST   | `/api/imports/timetable/commit`   | O                     | [imports.ts](../worker/routes/imports.ts)                 |
-| 77  | GET    | `/api/exports/timetable`          | O                     | [imports.ts](../worker/routes/imports.ts)                 |
-| 78  | GET    | `/api/exports/results`            | O                     | [imports.ts](../worker/routes/imports.ts)                 |
-| 79  | GET    | `/api/imports/syllabus/template`  | M                     | [syllabus-import.ts](../worker/routes/syllabus-import.ts) |
-| 80  | POST   | `/api/imports/syllabus/preview`   | O                     | [syllabus-import.ts](../worker/routes/syllabus-import.ts) |
-| 81  | POST   | `/api/imports/syllabus/commit`    | O                     | [syllabus-import.ts](../worker/routes/syllabus-import.ts) |
-| 82  | PATCH  | `/api/classes/:id`                | O                     | [curriculum.ts](../worker/routes/curriculum.ts)           |
-| 83  | GET    | `/api/trash`                      | **O only**            | [core.ts](../worker/routes/core.ts)                       |
-| 84  | POST   | `/api/trash/restore`              | **O only**            | [core.ts](../worker/routes/core.ts)                       |
-| 85  | POST   | `/api/trash/empty`                | **O only**            | [core.ts](../worker/routes/core.ts)                       |
+| #   | Method | Path                                     |                       | File                                                      |
+| --- | ------ | ---------------------------------------- | --------------------- | --------------------------------------------------------- |
+| 1   | GET    | `/api/health`                            | P                     | [core.ts](../worker/routes/core.ts)                       |
+| 2   | GET    | `/api/config`                            | P                     | [core.ts](../worker/routes/core.ts)                       |
+| 3   | GET    | `/api/me`                                | O                     | [core.ts](../worker/routes/core.ts)                       |
+| 4   | PATCH  | `/api/me`                                | O                     | [core.ts](../worker/routes/core.ts)                       |
+| 5   | POST   | `/api/push/subscribe`                    | O                     | [core.ts](../worker/routes/core.ts)                       |
+| 6   | DELETE | `/api/push/subscribe`                    | O                     | [core.ts](../worker/routes/core.ts)                       |
+| 7   | GET    | `/api/push/status`                       | O                     | [core.ts](../worker/routes/core.ts)                       |
+| 8   | GET    | `/api/quotes`                            | M                     | [core.ts](../worker/routes/core.ts)                       |
+| 9   | GET    | `/api/subjects`                          | M                     | [curriculum.ts](../worker/routes/curriculum.ts)           |
+| 10  | POST   | `/api/subjects`                          | M / SA for shared     | [curriculum.ts](../worker/routes/curriculum.ts)           |
+| 11  | PATCH  | `/api/subjects/:id`                      | O / SA for shared     | [curriculum.ts](../worker/routes/curriculum.ts)           |
+| 12  | GET    | `/api/classes`                           | O                     | [curriculum.ts](../worker/routes/curriculum.ts)           |
+| 13  | POST   | `/api/classes`                           | O                     | [curriculum.ts](../worker/routes/curriculum.ts)           |
+| 14  | DELETE | `/api/classes/:id`                       | O                     | [curriculum.ts](../worker/routes/curriculum.ts)           |
+| 15  | GET    | `/api/terms`                             | M                     | [curriculum.ts](../worker/routes/curriculum.ts)           |
+| 16  | POST   | `/api/terms`                             | **SA**                | [curriculum.ts](../worker/routes/curriculum.ts)           |
+| 17  | GET    | `/api/topics`                            | O                     | [curriculum.ts](../worker/routes/curriculum.ts)           |
+| 18  | POST   | `/api/topics`                            | O                     | [curriculum.ts](../worker/routes/curriculum.ts)           |
+| 19  | PATCH  | `/api/topics/:id/progress`               | O                     | [curriculum.ts](../worker/routes/curriculum.ts)           |
+| 20  | GET    | `/api/today`                             | O                     | [schedule.ts](../worker/routes/schedule.ts)               |
+| 21  | GET    | `/api/schedule`                          | O                     | [schedule.ts](../worker/routes/schedule.ts)               |
+| 22  | GET    | `/api/slots`                             | O                     | [schedule.ts](../worker/routes/schedule.ts)               |
+| 23  | POST   | `/api/slots`                             | O                     | [schedule.ts](../worker/routes/schedule.ts)               |
+| 24  | DELETE | `/api/slots/:id`                         | O                     | [schedule.ts](../worker/routes/schedule.ts)               |
+| 25  | POST   | `/api/exceptions`                        | O                     | [schedule.ts](../worker/routes/schedule.ts)               |
+| 26  | DELETE | `/api/exceptions/:id`                    | O                     | [schedule.ts](../worker/routes/schedule.ts)               |
+| 27  | GET    | `/api/calendar`                          | M                     | [schedule.ts](../worker/routes/schedule.ts)               |
+| 28  | POST   | `/api/calendar`                          | **SA**                | [schedule.ts](../worker/routes/schedule.ts)               |
+| 29  | GET    | `/api/lessons`                           | O / M if shared       | [lessons.ts](../worker/routes/lessons.ts)                 |
+| 30  | GET    | `/api/lessons/:id`                       | O / M if shared       | [lessons.ts](../worker/routes/lessons.ts)                 |
+| 31  | GET    | `/api/lessons/:id/presentation`          | O / M if shared       | [lessons.ts](../worker/routes/lessons.ts)                 |
+| 32  | POST   | `/api/lessons`                           | O                     | [lessons.ts](../worker/routes/lessons.ts)                 |
+| 33  | PATCH  | `/api/lessons/:id`                       | O                     | [lessons.ts](../worker/routes/lessons.ts)                 |
+| 34  | DELETE | `/api/lessons/:id`                       | O                     | [lessons.ts](../worker/routes/lessons.ts)                 |
+| 35  | POST   | `/api/lessons/:id/copy`                  | O / M if shared       | [lessons.ts](../worker/routes/lessons.ts)                 |
+| 36  | POST   | `/api/carry-forward`                     | O                     | [lessons.ts](../worker/routes/lessons.ts)                 |
+| 37  | GET    | `/api/carry-forward`                     | O                     | [lessons.ts](../worker/routes/lessons.ts)                 |
+| 38  | GET    | `/api/quizzes`                           | O / M if shared       | [quizzes.ts](../worker/routes/quizzes.ts)                 |
+| 39  | GET    | `/api/quizzes/:id`                       | O / M if shared       | [quizzes.ts](../worker/routes/quizzes.ts)                 |
+| 40  | GET    | `/api/quizzes/:id/presentation`          | O / M if shared       | [quizzes.ts](../worker/routes/quizzes.ts)                 |
+| 41  | GET    | `/api/quizzes/:id/answers`               | **O only**            | [quizzes.ts](../worker/routes/quizzes.ts)                 |
+| 42  | POST   | `/api/quizzes`                           | O                     | [quizzes.ts](../worker/routes/quizzes.ts)                 |
+| 43  | PATCH  | `/api/quizzes/:id`                       | O                     | [quizzes.ts](../worker/routes/quizzes.ts)                 |
+| 44  | DELETE | `/api/quizzes/:id`                       | O                     | [quizzes.ts](../worker/routes/quizzes.ts)                 |
+| 45  | POST   | `/api/quiz-results`                      | O                     | [quizzes.ts](../worker/routes/quizzes.ts)                 |
+| 46  | GET    | `/api/quiz-results`                      | O                     | [quizzes.ts](../worker/routes/quizzes.ts)                 |
+| 47  | GET    | `/api/tasks`                             | O                     | [work.ts](../worker/routes/work.ts)                       |
+| 48  | POST   | `/api/tasks`                             | O                     | [work.ts](../worker/routes/work.ts)                       |
+| 49  | PATCH  | `/api/tasks/:id`                         | O                     | [work.ts](../worker/routes/work.ts)                       |
+| 50  | DELETE | `/api/tasks/:id`                         | O                     | [work.ts](../worker/routes/work.ts)                       |
+| 51  | GET    | `/api/class-logs`                        | **O only**            | [work.ts](../worker/routes/work.ts)                       |
+| 52  | POST   | `/api/class-logs`                        | O                     | [work.ts](../worker/routes/work.ts)                       |
+| 53  | GET    | `/api/review`                            | O                     | [work.ts](../worker/routes/work.ts)                       |
+| 54  | GET    | `/api/ai/quota`                          | M                     | [ai.ts](../worker/routes/ai.ts)                           |
+| 55  | POST   | `/api/ai/generate`                       | O for referenced rows | [ai.ts](../worker/routes/ai.ts)                           |
+| 56  | POST   | `/api/ai/regenerate`                     | **O only**            | [ai.ts](../worker/routes/ai.ts)                           |
+| 57  | POST   | `/api/ai/translate`                      | M                     | [ai.ts](../worker/routes/ai.ts)                           |
+| 58  | GET    | `/api/resources`                         | O / M if shared       | [resources.ts](../worker/routes/resources.ts)             |
+| 59  | POST   | `/api/resources/link`                    | O                     | [resources.ts](../worker/routes/resources.ts)             |
+| 60  | POST   | `/api/resources/publish`                 | **O only**            | [resources.ts](../worker/routes/resources.ts)             |
+| 61  | POST   | `/api/resources/:id/share`               | **O only**            | [resources.ts](../worker/routes/resources.ts)             |
+| 62  | DELETE | `/api/resources/:id/share`               | **O only**            | [resources.ts](../worker/routes/resources.ts)             |
+| 63  | POST   | `/api/attachments/upload-url`            | O                     | [resources.ts](../worker/routes/resources.ts)             |
+| 64  | GET    | `/api/attachments/:id/url`               | **O only**            | [resources.ts](../worker/routes/resources.ts)             |
+| 65  | DELETE | `/api/attachments/:id`                   | **O only**            | [resources.ts](../worker/routes/resources.ts)             |
+| 66  | GET    | `/api/admin/teachers`                    | **SA**                | [admin.ts](../worker/routes/admin.ts)                     |
+| 67  | POST   | `/api/admin/invites`                     | **SA**                | [admin.ts](../worker/routes/admin.ts)                     |
+| 68  | DELETE | `/api/admin/invites/:id`                 | **SA**                | [admin.ts](../worker/routes/admin.ts)                     |
+| 69  | PATCH  | `/api/admin/teachers/:id/status`         | **SA**                | [admin.ts](../worker/routes/admin.ts)                     |
+| 70  | POST   | `/api/admin/teachers/:id/reset-password` | **SA**                | [admin.ts](../worker/routes/admin.ts)                     |
+| 71  | GET    | `/api/admin/settings`                    | **SA**                | [admin.ts](../worker/routes/admin.ts)                     |
+| 72  | PATCH  | `/api/admin/settings`                    | **SA**                | [admin.ts](../worker/routes/admin.ts)                     |
+| 73  | GET    | `/api/admin/audit`                       | **SA**                | [admin.ts](../worker/routes/admin.ts)                     |
+| 74  | GET    | `/api/admin/usage`                       | **SA**                | [admin.ts](../worker/routes/admin.ts)                     |
+| 75  | GET    | `/api/imports/timetable/template`        | M                     | [imports.ts](../worker/routes/imports.ts)                 |
+| 76  | POST   | `/api/imports/timetable/preview`         | O                     | [imports.ts](../worker/routes/imports.ts)                 |
+| 77  | POST   | `/api/imports/timetable/commit`          | O                     | [imports.ts](../worker/routes/imports.ts)                 |
+| 78  | GET    | `/api/exports/timetable`                 | O                     | [imports.ts](../worker/routes/imports.ts)                 |
+| 79  | GET    | `/api/exports/results`                   | O                     | [imports.ts](../worker/routes/imports.ts)                 |
+| 80  | GET    | `/api/imports/syllabus/template`         | M                     | [syllabus-import.ts](../worker/routes/syllabus-import.ts) |
+| 81  | POST   | `/api/imports/syllabus/preview`          | O                     | [syllabus-import.ts](../worker/routes/syllabus-import.ts) |
+| 82  | POST   | `/api/imports/syllabus/commit`           | O                     | [syllabus-import.ts](../worker/routes/syllabus-import.ts) |
+| 83  | PATCH  | `/api/classes/:id`                       | O                     | [curriculum.ts](../worker/routes/curriculum.ts)           |
+| 84  | GET    | `/api/trash`                             | **O only**            | [core.ts](../worker/routes/core.ts)                       |
+| 85  | POST   | `/api/trash/restore`                     | **O only**            | [core.ts](../worker/routes/core.ts)                       |
+| 86  | POST   | `/api/trash/empty`                       | **O only**            | [core.ts](../worker/routes/core.ts)                       |
 
 **Endpoints that do not exist**, noted because their absence is a fact about the API
 rather than an oversight to be guessed at:
@@ -1963,6 +1994,10 @@ rather than an oversight to be guessed at:
   `app_seed_catalog` or direct SQL.
 - No `topics` import, although `import_previews.kind` permits `'topics'`.
 - No endpoint returns `quiz_question_results`.
-- No sign-in, sign-out, password-reset or token-refresh endpoint: the browser talks to
-  Supabase Auth directly through [src/lib/auth.ts](../src/lib/auth.ts).
+- No sign-in, sign-out, SELF-SERVICE password-reset or token-refresh endpoint: the
+  browser talks to Supabase Auth directly through
+  [src/lib/auth.ts](../src/lib/auth.ts) for all of those. The one exception is
+  `POST /api/admin/teachers/:id/reset-password`, which exists because the
+  teacher it is for cannot reach the browser-side path at all — there is no
+  session to call it from.
 - No `/api/version`, no OpenAPI document and no API versioning in the path.

@@ -42,6 +42,7 @@ export type SessionPhase =
   | 'unconfigured'
   | 'signed_out'
   | 'needs_onboarding'
+  | 'needs_new_password'
   | 'suspended'
   | 'not_a_member'
   | 'ready'
@@ -201,7 +202,20 @@ export function AppStateProvider({ children }: { children: ReactNode }): ReactNo
   /* ------------------------------------------- react to auth changes */
   useEffect(() => {
     let dispose: (() => void) | undefined;
-    void onAuthChange(() => {
+    void onAuthChange((_session, event) => {
+      /*
+       * A recovery link lands here BEFORE the ordinary `load()` below ever
+       * runs, and must not fall through to it: `load()` would see a normal
+       * signed-in session, skip straight to 'ready', and the teacher who just
+       * opened a password-reset email would be looking at Today with no idea
+       * the link did anything. This is what turns "a session now exists"
+       * and "a session now exists because of a reset link" into two
+       * different answers.
+       */
+      if (event === 'PASSWORD_RECOVERY') {
+        setPhase('needs_new_password');
+        return;
+      }
       void load();
     }).then((unsubscribe) => {
       dispose = unsubscribe;

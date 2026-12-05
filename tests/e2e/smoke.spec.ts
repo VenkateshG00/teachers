@@ -190,6 +190,38 @@ test.describe('the school office screens', () => {
     // signed out, so on its own it proved nothing.
     await expect(page.getByRole('heading', { level: 1 })).toHaveText(/timetable/i);
   });
+
+  /*
+   * The office's OWN sign-in page, signed out.
+   *
+   * Everything above runs as the owner, who can see both doors, so none of it
+   * can tell the office's sign-in screen apart from the teacher one. This is
+   * the one place that distinction actually lives: `src/screens/SignIn.tsx`
+   * keys a whole second set of copy off the door, and it has never been
+   * rendered in a browser. No session is needed and none is created, so this
+   * overrides the shared `storageState` with a blank one rather than using the
+   * signed-in context every other test in this file shares.
+   */
+  test.describe('signed out', () => {
+    test.use({ storageState: { cookies: [], origins: [] } });
+
+    test('the office sign-in page says what it is, before any session exists', async ({
+      page,
+    }) => {
+      const errors = watchConsole(page);
+      await page.goto('/office');
+
+      await expect(page.getByRole('heading', { level: 1 })).toHaveText(
+        /keep the school day running/i,
+      );
+      await expect(page.getByText(/school office/i).first()).toBeVisible();
+      // The teacher door's own heading must not leak into this one.
+      await expect(page.getByText(/your teaching day, in one place/i)).toHaveCount(0);
+      // The way back for someone who meant the other door.
+      await expect(page.getByRole('link', { name: /teacher workspace/i })).toBeVisible();
+      expect(errors, 'the office sign-in screen must mount without a console error').toEqual([]);
+    });
+  });
 });
 
 test.describe('the controls that were reported added and were not reachable', () => {
@@ -231,6 +263,34 @@ test.describe('the controls that were reported added and were not reachable', ()
     await page.goto('/office');
     await page.getByRole('button', { name: /^terms$/i }).click();
     await expect(page.getByText(/the school year/i)).toBeVisible();
+  });
+
+  test('a locked-out teacher can be sent a password reset from the Staff roster', async ({
+    page,
+  }) => {
+    /*
+     * The office half of the password-reset work: a teacher with no session
+     * anywhere has no Settings screen to open, so the office is the only
+     * remaining door. This asserts the control exists, is labelled correctly
+     * and sits beside Suspend for an ACTIVE teacher -- never clicks it. A real
+     * click sends a real email to the one real teacher account in this
+     * workspace and writes a real audit row, which this read-mostly suite does
+     * not do to data it did not create.
+     */
+    await signIn(page);
+    await page.goto('/office');
+
+    const row = page
+      .locator('.staff-row')
+      .filter({ has: page.getByRole('button', { name: /^suspend/i }) })
+      .first();
+    const haveActiveTeacher = await row
+      .waitFor({ state: 'visible', timeout: 10_000 })
+      .then(() => true)
+      .catch(() => false);
+    test.skip(!haveActiveTeacher, 'no active, actionable teacher in this workspace');
+
+    await expect(row.getByRole('button', { name: /reset password/i })).toBeVisible();
   });
 });
 

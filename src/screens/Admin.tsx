@@ -291,6 +291,30 @@ function TeachersPanel(): ReactNode {
     }
   };
 
+  /**
+   * For the teacher who is locked out entirely -- forgotten password, no
+   * session anywhere, nobody to ask but the office. Settings already lets a
+   * SIGNED-IN teacher email themselves a reset link; this is the path for one
+   * who cannot sign in to reach Settings at all.
+   */
+  const [resetting, setResetting] = useState<string | null>(null);
+
+  const resetPassword = async (teacher: Teacher): Promise<void> => {
+    setResetting(teacher.id);
+    setError(null);
+    try {
+      const response = await api.post<{ emailSent: boolean; nextStep: string }>(
+        `/api/admin/teachers/${teacher.id}/reset-password`,
+        {},
+      );
+      setNotice(`${staffName(teacher)}: ${response.nextStep}`);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'Could not send a reset link.');
+    } finally {
+      setResetting(null);
+    }
+  };
+
   const setStatus = async (teacher: Teacher, status: 'active' | 'suspended'): Promise<void> => {
     setBusy(true);
     try {
@@ -412,6 +436,17 @@ function TeachersPanel(): ReactNode {
                             onClick={() => void openViewAs(teacher)}
                           >
                             View as
+                          </Button>
+                        ) : null}
+                        {canChangeAccess && teacher.status === 'active' ? (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            loading={resetting === teacher.id}
+                            aria-label={`Reset password for ${name}`}
+                            onClick={() => void resetPassword(teacher)}
+                          >
+                            Reset password
                           </Button>
                         ) : null}
                         {canChangeAccess && teacher.status === 'active' ? (

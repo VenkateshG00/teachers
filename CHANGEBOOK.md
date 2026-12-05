@@ -14,6 +14,42 @@ if it were finished; [docs/STATUS.md](docs/STATUS.md) holds the full picture.
 
 ## [Unreleased]
 
+### Added — a password reset reachable from inside the account, on both sides
+
+Two gaps closed together, because they are the same problem from opposite ends.
+
+**A signed-in teacher** could already set a new password in Settings, and sign
+in by an emailed magic link while signed out — but had no way to request an
+ordinary reset email without first remembering the password they were trying to
+replace. Settings now has **Email me a reset link**, which sends the account's
+own address a Supabase recovery link while already signed in.
+
+**A teacher with no session anywhere** — forgotten password, no device still
+signed in — had no path back at all except asking the owner to edit the
+database by hand. The Staff roster now has **Reset password** beside Suspend,
+for an administrator to trigger on a locked-out teacher's behalf. It mirrors the
+existing invite flow's honesty about email delivery: a free Supabase project's
+quota or a missing SMTP config is reported, not hidden behind a success message.
+
+Neither reset actually worked end to end before now, for a reason worth
+recording: Supabase detects a recovery link's token in the URL and establishes a
+session from it automatically, which meant a teacher who opened the email landed
+quietly on Today with a new session and no new password — the one thing the
+email was for never happened, and nothing on screen said why. The
+`PASSWORD_RECOVERY` auth event is the one place the app can tell "a session now
+exists" apart from "a session now exists because of a reset link", and there was
+previously nowhere that distinguished them. A new screen now catches that event
+and asks for the new password before letting the teacher continue.
+
+Found while building this, by the browser suite rather than by review: the new
+Staff-roster button's `aria-label` replaced its visible "Reset password" text
+with different wording ("Send a password reset link to..."), which is a WCAG
+2.5.3 violation — a screen-reader or voice-control user hears a name that does
+not contain the label they can see. The browser test that asserts the button is
+reachable caught it immediately; a unit test or a code review would not have,
+because the mismatch is only visible to anything that reads the accessible name
+rather than the JSX.
+
 ### Added — a 30-day trash, because deleting was permanent
 
 Deleting a **lesson, quiz, syllabus topic or library entry** now moves it to a

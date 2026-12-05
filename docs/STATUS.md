@@ -414,25 +414,39 @@ the fix was testable, pinned by a test.
 
 Honest list of what I would fix next, in priority order.
 
-0. **The trash has never run against the real database.** Migration 0030 and
-   the three `/api/trash` endpoints are covered by 15 integration tests against
-   real Postgres in WebAssembly, with the real policies — including that a
-   trashed lesson is invisible to its owner and to the Super Admin, and that it
-   cannot reach a colleague through the shared-library path. What is **not**
-   verified: the migration has not been applied to the hosted project, the
-   endpoints have never answered a real request, the Trash screen has not been
-   opened, and the scheduled purge has never run — so the storage deletion, which
-   depends on the shape of Supabase's bulk-delete response, is reasoning rather
-   than observation. The quota fix is the first use of PostgREST resource
-   embedding in this Worker and is likewise unexercised.
+0. **~~The trash has never run against the real database.~~ CLOSED 5
+   December 2026.** Migration 0030 was applied to the hosted project (after a
+   fresh backup), deployed, and driven end to end against the live Worker: a
+   lesson created, deleted, confirmed hidden from `/api/lessons`, confirmed
+   listed in `/api/trash` with a real countdown, a replacement written on the
+   same freed period (the showstopper the design exists to prevent), restore
+   refused with the real collision message, restore succeeded once the
+   replacement was removed, the presentation endpoint refusing the trashed
+   lesson, and "Empty the trash" removing it from the list at once. Checking
+   the database afterwards found the drill's rows **gone entirely** — the
+   15-minute cron had already run `app_purge_trash` for real, against
+   production, with the school's two actual lessons untouched throughout. The
+   browser side is covered too: the Trash screen renders and routes without a
+   console error, is reachable from More, and the delete dialog's wording was
+   confirmed against the live build. Still reasoning rather than observation:
+   the exact shape of Supabase's bulk-delete response under a genuinely
+   unconfirmable object (an attachment whose upload never finished) has not
+   been produced on purpose and watched force-purge after its grace period.
 
-0. **The school office has not been opened in a browser.** The two-door split
-   (`/` and `/office`) is implemented, unit-tested and verified against the
-   deployed Worker over HTTP, and the browser tests for it are written — but
-   `tests/e2e` has still never run (item 2 below), so neither door has been
-   driven in a real browser on a real phone. The office header at 360px is the
-   specific thing to look at: the brand is two lines there and the row now grows
-   rather than clipping, which is reasoning rather than observation.
+0. **~~The school office has not been opened in a browser.~~ CLOSED 5
+   December 2026.** The full office browser suite now runs and passes,
+   including the office's own sign-in screen — distinct heading, distinct copy,
+   a link back to the teacher door — checked SIGNED OUT with no session at all,
+   which nothing had exercised before. The Staff roster's actions (View as,
+   Reset password, Suspend) are confirmed present and correctly labelled for an
+   active teacher. Not yet done: nobody holding the `admin` role exists in the
+   live workspace (today it is one `super_admin` and one `teacher`), so no
+   browser test has signed in AS the office rather than visited it as the
+   owner — the "wrong door" refusal for an ordinary teacher, and the office's
+   own view of itself under that role, are therefore still reasoning from the
+   server-side RLS tests rather than something a browser has shown. Creating a
+   principal account to close that gap sends a real invitation and is the
+   owner's call, not a thing to do to get a test to pass.
 
 0. **Not built, and deliberately so — voice input.** Dictating a question
    instead of typing it is the single most requested thing for a teacher
@@ -442,6 +456,20 @@ Honest list of what I would fix next, in priority order.
    is the part that would decide whether it is usable at all, and neither can be
    judged from a desk. It belongs after a classroom pilot has shown whether
    typing is actually the obstacle.
+
+0. **The password-reset email has never actually been sent or opened.** Both
+   new paths — a signed-in teacher emailing themselves a link from Settings,
+   and the office sending one to a locked-out teacher — are confirmed to call
+   the right Supabase function with the right address, and the browser
+   confirms the office control is present, correctly labelled and refused to
+   anyone it should not reach. What is **not** verified, deliberately: no test
+   actually triggers an email. The e2e suite's own rule is that it never acts
+   on the one real teacher account's data in a way the account holder did not
+   ask for, and a real reset email with a real link is exactly that. So the
+   `PASSWORD_RECOVERY` screen that catches the link and asks for a new
+   password — the whole reason this took more than wiring up two function
+   calls — has been read closely but never actually opened by clicking a real
+   email on a real device.
 
 1. **No privileged action has ever been performed with MFA actually on.**
    Enforcement now exists (0027 plus `requirePrivileged`), and the rule is that
