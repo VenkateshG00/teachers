@@ -24,11 +24,8 @@
  * start offline. Most of these screens' weight is shared with the teacher app
  * and correctly stays in the entry chunk.
  *
- * WHY IT LOOKS DIFFERENT. The owner holds both roles and will have both doors
- * open. A different accent colour answers "which one am I in?" at a glance,
- * before reading a word. It is one block of token overrides in
- * `src/styles/office.css` -- no component knows about it, which is why it costs
- * nothing to maintain.
+ * The office uses a distinct accent colour through token overrides in
+ * `src/styles/office.css`.
  *
  * WHAT THIS SHELL DOES NOT DECIDE. Permission. `requireAdmin` in the Worker and
  * the policies in migrations 0014 and 0028 decide that, and in particular an
@@ -162,16 +159,6 @@ function OfficeHeader(): ReactNode {
           <span className="text-sm text-muted header-role">
             Signed in as {ROLE_LABELS[role]}
           </span>
-        ) : null}
-        {/*
-         * Only the Owner teaches. An Administrator has no classes, so offering
-         * them "My teaching" would be a door onto a page of empty states -- the
-         * "control that cannot work" this codebase keeps having to remove.
-         */}
-        {role === 'super_admin' ? (
-          <Link to="/" className="btn btn-ghost">
-            My teaching
-          </Link>
         ) : null}
         <Link to={`${OFFICE_PREFIX}/settings`} className="btn btn-ghost">
           Settings

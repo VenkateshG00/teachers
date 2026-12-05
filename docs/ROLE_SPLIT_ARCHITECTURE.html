@@ -138,7 +138,7 @@
 
   <table>
     <tr><th>Address</th><th>Who it is for</th><th>What it is</th></tr>
-    <tr><td><code>/</code></td><td>Teachers (and the Owner, wearing the teaching hat)</td><td>Teacher sign-in, then Today / Planner / Assistant / Resources / Review</td></tr>
+    <tr><td><code>/</code></td><td>Teachers</td><td>Teacher sign-in, then Today / Planner / Assistant / Resources / Review</td></tr>
     <tr><td><code>/office</code></td><td>Owner and Administrators</td><td><strong>Its own sign-in page</strong>, then the school console</td></tr>
     <tr><td><code>/admin/*</code></td><td>—</td><td>Kept as a redirect to the matching <code>/office/*</code> page, so existing bookmarks and anything already sent by email keeps working</td></tr>
     <tr><td><code>/api/*</code></td><td>—</td><td>Unchanged. One API, role-checked per endpoint as it is today</td></tr>
@@ -173,14 +173,10 @@
   them behind the door and loading them lazily is also the single biggest
   available cut to that 830&nbsp;kB bundle the build has been warning about.</p>
 
-  <h3>The Owner has two hats, and one account</h3>
-
-  <p>You teach <em>and</em> you run the school. That must not mean two accounts.
-  One account, both doors: a plain link in teacher Settings reading
-  <strong>"Open the school console"</strong>, and one in the console reading
-  <strong>"Open my teaching"</strong>. Same session, no second sign-in. An
-  Administrator sees only the first of those two links — and no "Open my teaching",
-  because the office has no classes of its own.</p>
+  <h3>The Owner uses the school office</h3>
+  <p>The signed-in Owner and Administrators go to the school office from either
+  sign-in page. The Teachers roster keeps its read-only View as action and the
+  office can still open approved cover materials.</p>
 
   <h2>4. What happens at the wrong door</h2>
 
@@ -210,8 +206,7 @@
     </tr>
     <tr>
       <td>The <strong>Owner</strong> signs in at either door</td>
-      <td>Whichever door they used is where they land. Both links are available
-      from inside.</td>
+      <td>Sent to the school office from either sign-in page.</td>
     </tr>
   </table>
 
@@ -315,7 +310,7 @@
     <li>Every existing test still passes. <code>npm run verify</code> is the gate
     (currently 820 tests), and I will say plainly what I could not verify.</li>
     <li>Then live, against the deployed Worker, with your account and viswa's:
-    both doors, both hats, and the wrong door.</li>
+    teacher sign-in, office sign-in, and wrong-door routing.</li>
   </ul>
 
   <h2>8. What this might break</h2>
@@ -359,14 +354,9 @@
     suggestion — it says who it is for in a word a school uses, and it is short to
     type. <code>/admin</code> is the alternative, but keeping that path means the
     redirects in §3 have nowhere to point.</li>
-    <li><strong>Should the console look different, or only be arranged
-    differently?</strong> A different accent colour and header make it obvious at
-    a glance which one you are in — useful when you hold both roles and have both
-    open. It is cheap. But it is your product and your taste.</li>
-    <li><strong>Does an Administrator ever teach?</strong> I have assumed no: the
-    office has no classes, so they get no teacher app. If a principal at your
-    school does take periods, say so now — they would then need both doors, like
-    you, and that changes §4's third row.</li>
+    <li>The office uses its own accent colour and a School office header.</li>
+    <li>Teaching is available to teacher accounts. Owners and Administrators
+    use the office.</li>
   </ol>
 </main>
 </body>

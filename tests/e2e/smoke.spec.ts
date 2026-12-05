@@ -23,12 +23,11 @@
 import { test, expect } from '@playwright/test';
 import type { Page } from '@playwright/test';
 
-const EMAIL = process.env.E2E_EMAIL ?? '';
-const PASSWORD = process.env.E2E_PASSWORD ?? '';
+import { TEACHER_STORAGE_STATE } from '../../playwright.config.js';
 
-test.skip(
-  !EMAIL || !PASSWORD,
-  'Set E2E_EMAIL and E2E_PASSWORD. They are not committed: this suite signs in as a real account.',
+const hasOfficeCredentials = Boolean(process.env.E2E_EMAIL && process.env.E2E_PASSWORD);
+const hasTeacherCredentials = Boolean(
+  process.env.E2E_TEACHER_EMAIL && process.env.E2E_TEACHER_PASSWORD,
 );
 
 /**
@@ -67,6 +66,9 @@ function watchConsole(page: Page): string[] {
 }
 
 test.describe('a teacher can reach every screen', () => {
+  test.use({ storageState: TEACHER_STORAGE_STATE });
+  test.skip(!hasTeacherCredentials, 'Set E2E_TEACHER_EMAIL and E2E_TEACHER_PASSWORD.');
+
   /*
    * One test per screen, each asserting a heading AND no console error. The
    * heading proves it rendered; the console proves it did not render by
@@ -104,6 +106,17 @@ test.describe('a teacher can reach every screen', () => {
 });
 
 test.describe('the school office screens', () => {
+  test.skip(!hasOfficeCredentials, 'Set E2E_EMAIL and E2E_PASSWORD.');
+
+  test('an owner opening Teaching goes directly to the office', async ({ page }) => {
+    for (const path of ['/', '/planner', '/more']) {
+      await page.goto(path);
+      await expect(page).toHaveURL(/\/office$/);
+      await expect(page.getByRole('heading', { level: 1 })).toHaveText(/teachers and school settings/i);
+      await expect(page.getByRole('link', { name: 'My teaching' })).toHaveCount(0);
+    }
+  });
+
   /*
    * These moved from `/admin/*` to `/office/*` when the two interfaces were
    * split. The old addresses still redirect -- `redirectForLegacyAdminPath` in
@@ -111,8 +124,7 @@ test.describe('the school office screens', () => {
    * because a redirect that silently stopped working would only show up as a
    * bookmark that lands on "Page not found".
    *
-   * These tests run as the OWNER (`signIn` uses the owner account), who is the
-   * one person who sees both interfaces.
+   * These tests run as the OWNER (`signIn` uses the owner account), who can manage the school.
    */
   const OFFICE: readonly { path: string; heading: RegExp }[] = [
     { path: '/office', heading: /teachers and school settings/i },
@@ -136,9 +148,7 @@ test.describe('the school office screens', () => {
     /*
      * A vacuous version of this test (an empty body) was written first and
      * would have passed forever. The assertion is the point: colour alone is
-     * not an accessible signal, the owner holds both roles and will have both
-     * open, and entering something in the SCHOOL timetable while believing you
-     * are editing your own is the mistake this label prevents.
+     * not an accessible signal.
      */
     await signIn(page);
     await page.goto('/office');
@@ -194,7 +204,7 @@ test.describe('the school office screens', () => {
   /*
    * The office's OWN sign-in page, signed out.
    *
-   * Everything above runs as the owner, who can see both doors, so none of it
+   * Everything above runs as the signed-in owner, so none of it
    * can tell the office's sign-in screen apart from the teacher one. This is
    * the one place that distinction actually lives: `src/screens/SignIn.tsx`
    * keys a whole second set of copy off the door, and it has never been
@@ -225,6 +235,9 @@ test.describe('the school office screens', () => {
 });
 
 test.describe('the controls that were reported added and were not reachable', () => {
+  test.use({ storageState: TEACHER_STORAGE_STATE });
+  test.skip(!hasTeacherCredentials, 'Set E2E_TEACHER_EMAIL and E2E_TEACHER_PASSWORD.');
+
   /*
    * Each of these is a button whose absence was once claimed to be a fix. They
    * are asserted to EXIST and to open what they say, which is the check that
@@ -257,6 +270,11 @@ test.describe('the controls that were reported added and were not reachable', ()
     await page.getByRole('button', { name: /add a one-off period/i }).first().click();
     await expect(page.getByRole('dialog')).toBeVisible();
   });
+
+});
+
+test.describe('school office controls', () => {
+  test.skip(!hasOfficeCredentials, 'Set E2E_EMAIL and E2E_PASSWORD.');
 
   test('Administration has a Terms tab that lists the school year', async ({ page }) => {
     await signIn(page);
@@ -295,6 +313,9 @@ test.describe('the controls that were reported added and were not reachable', ()
 });
 
 test.describe('the approval rule, in the browser', () => {
+  test.use({ storageState: TEACHER_STORAGE_STATE });
+  test.skip(!hasTeacherCredentials, 'Set E2E_TEACHER_EMAIL and E2E_TEACHER_PASSWORD.');
+
   /*
    * PRD §3: "nothing reaches a class until the teacher approves it." The
    * endpoint enforces it; this asserts the INTERFACE does not offer the
@@ -348,6 +369,9 @@ test.describe('the approval rule, in the browser', () => {
 });
 
 test.describe('navigation', () => {
+  test.use({ storageState: TEACHER_STORAGE_STATE });
+  test.skip(!hasTeacherCredentials, 'Set E2E_TEACHER_EMAIL and E2E_TEACHER_PASSWORD.');
+
   test('every sidebar link resolves to a screen, not a 404', async ({ page }) => {
     /*
      * The check that would have caught the dead "add those in Administration
@@ -379,6 +403,9 @@ test.describe('navigation', () => {
 });
 
 test.describe('the trash, in the browser', () => {
+  test.use({ storageState: TEACHER_STORAGE_STATE });
+  test.skip(!hasTeacherCredentials, 'Set E2E_TEACHER_EMAIL and E2E_TEACHER_PASSWORD.');
+
   /*
    * BOTH client defects an adversarial review found in this feature were
    * invisible to the server tests -- a trashed lesson still projecting from
@@ -386,7 +413,7 @@ test.describe('the trash, in the browser', () => {
    * server was correct in both cases. So the browser is where the trash has to
    * be checked, and these run against a real Worker and the real database.
    *
-   * They use the OWNER's account, like the rest of this file, and clean up
+   * They use the teacher's account and clean up
    * after themselves so the school's own lessons are never disturbed.
    */
   test('a deleted lesson leaves My lessons, appears in the trash, and comes back', async ({

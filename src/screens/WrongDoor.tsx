@@ -137,9 +137,6 @@ export class OfficeBoundary extends Component<{ children: ReactNode }, { failed:
           >
             Reload
           </button>
-          <a className="btn btn-ghost" href="/">
-            Go to my classes
-          </a>
         </div>
       </div>
     );

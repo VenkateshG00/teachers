@@ -47,7 +47,6 @@ import { TrashScreen } from './screens/Trash.js';
 import { Chatbot } from './components/Chatbot.js';
 import { OfficeBoundary, WrongDoorScreen, OfficeLoadingScreen } from './screens/WrongDoor.js';
 import {
-  OFFICE_PREFIX,
   destinationFor,
   doorFor,
   redirectForLegacyAdminPath,
@@ -131,21 +130,12 @@ export function App(): ReactNode {
    * projector.
    */
 
-  /*
-   * An Administrator at the teacher door.
-   *
-   * By decision, the office does not teach: a principal has no classes, no
-   * lessons and no syllabus, so the teacher app would be five screens of empty
-   * states. They are sent to their own interface instead. The OWNER is excluded
-   * -- they genuinely do both, and whichever door they used is the one they
-   * meant.
-   */
   const destination = destinationFor(route.path, role);
 
   /*
    * Derived from the DESTINATION, not the path.
    *
-   * An Administrator arriving at `/` is on a teacher path for the one frame
+   * An Owner or Administrator arriving at `/` is on a teacher path for the one frame
    * before the redirect lands, so keying this off the path flashed the teacher
    * app's green before turning blue. The destination already knows where they
    * are going.
@@ -166,7 +156,11 @@ export function App(): ReactNode {
       .querySelector('meta[name="theme-color"]')
       ?.setAttribute('content', shownDoor === 'office' ? '#2c3e6b' : '#1f5f4f');
   }, [destination.kind, shownDoor]);
-  const redirectTo = phase === 'ready' && destination.kind === 'redirect' ? destination.to : null;
+  const redirectTo =
+    !legacyRedirect && (phase === 'ready' || phase === 'needs_onboarding') &&
+    destination.kind === 'redirect'
+      ? destination.to
+      : null;
   useEffect(() => {
     if (redirectTo) navigate(redirectTo, { replace: true });
   }, [redirectTo, navigate]);
@@ -327,7 +321,7 @@ function SignOutButton(): ReactNode {
 }
 
 function AppHeader(): ReactNode {
-  const { me, config } = useAppState();
+  const { config } = useAppState();
   const appName = config?.appName ?? 'LessonWell';
 
   return (
@@ -342,30 +336,6 @@ function AppHeader(): ReactNode {
         </span>
       </Link>
       <div className="row">
-        {/*
-         * One link, not an area.
-         *
-         * Only the OWNER sees it: they are the only person who both teaches and
-         * runs the school, so they are the only one who needs to cross. An
-         * Administrator never reaches this shell -- App sends them to the office
-         * -- and a teacher has nothing on the other side.
-         */}
-        {/*
-         * A Link, not a Button, and full size.
-         *
-         * src/lib/router.tsx exists partly so that "middle-click, ctrl-click and
-         * open-in-new-tab behave as a teacher expects" -- and a `<button>`
-         * supports none of them. The office's own palette is justified by the
-         * Owner having "both doors open at once", which a button made
-         * impossible. Full size because `btn-sm` is 36px and the design system
-         * sets a 44px floor for anything a person taps with a thumb in a hurry;
-         * this is the control the Owner uses to change jobs several times a day.
-         */}
-        {me?.membership.role === 'super_admin' ? (
-          <Link to={OFFICE_PREFIX} className="btn btn-ghost">
-            School office
-          </Link>
-        ) : null}
         <Link to="/settings" className="btn btn-ghost">
           Settings
         </Link>
@@ -467,7 +437,7 @@ function Sidebar(): ReactNode {
        * It was four links at the bottom of a sidebar that only renders at 900px
        * and up, which made the administration area unreachable on a phone for
        * the person whose entire job it is. It is now its own interface with its
-       * own navigation. The Owner crosses by the header link above.
+       * own navigation.
        */}
     </nav>
   );

@@ -97,23 +97,12 @@ describe('the old /admin addresses', () => {
 });
 
 describe('what each role gets at each door', () => {
-  it('sends the owner wherever they knocked, because they do both jobs', () => {
-    expect(destinationFor('/', 'super_admin')).toEqual({ kind: 'teacher' });
-    expect(destinationFor(OFFICE_PREFIX, 'super_admin')).toEqual({ kind: 'office' });
-  });
-
-  it('sends an administrator to the office from either door', () => {
-    /*
-     * By decision the office does not teach. A principal has no classes, no
-     * lessons and no syllabus, so the teacher app would be five screens of
-     * empty states — and this codebase's second most repeated defect is
-     * offering a control that cannot work.
-     */
-    expect(destinationFor(OFFICE_PREFIX, 'admin')).toEqual({ kind: 'office' });
-    expect(destinationFor('/', 'admin')).toEqual({
-      kind: 'redirect',
-      to: OFFICE_PREFIX,
-    });
+  it.each(['admin', 'super_admin'] as const)('keeps %s in the school office', (role) => {
+    expect(destinationFor(OFFICE_PREFIX, role)).toEqual({ kind: 'office' });
+    expect(destinationFor('/office/timetable', role)).toEqual({ kind: 'office' });
+    for (const path of ['/', '/planner', '/lessons/example', '/settings', '/more']) {
+      expect(destinationFor(path, role)).toEqual({ kind: 'redirect', to: OFFICE_PREFIX });
+    }
   });
 
   it('gives a teacher their classes, and the wrong-door message at the office', () => {

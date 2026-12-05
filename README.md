@@ -18,11 +18,11 @@ provider limit is reached, teachers can continue planning and editing manually.
 
 | Workspace | Who uses it | What they do |
 | --- | --- | --- |
-| Teaching (`/`) | Teachers and the Owner | Plan periods, prepare lessons, teach, and review class work |
+| Teaching (`/`) | Teachers | Plan periods, prepare lessons, teach, and review class work |
 | School office (`/office`) | Administrators and the Owner | Manage staff, the school timetable, cover, and term reporting |
 
-Each workspace has its own sign-in page. The Owner can switch between workspaces
-from the header. On desktop both workspaces fill the available width. On phones
+Each workspace has its own sign-in page. Owners and Administrators land in the
+School office after signing in, even if they started from the Teaching page. On desktop both workspaces fill the available width. On phones
 the primary navigation sits in the bottom tab bar. [Design system and layouts](docs/DESIGN_SYSTEM.md)
 
 ## What it does

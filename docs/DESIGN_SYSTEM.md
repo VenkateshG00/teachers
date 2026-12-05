@@ -586,9 +586,8 @@ using as many day columns as fit at a readable width, and the toast region moves
 ### The header
 
 The sticky header uses the shared surface and a minimum height of 56px. It identifies
-the current workspace next to the LessonWell mark and groups switching and account
-actions on the right. The Owner sees the switch between teaching and the school
-office. On desktops, the header links align with the shared content width.
+the current workspace next to the LessonWell mark and puts account settings on
+the right. On desktops, the header links align with the shared content width.
 
 ### Body layout
 

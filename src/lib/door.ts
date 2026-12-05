@@ -133,13 +133,8 @@ export function isDoorlessPath(path: string): boolean {
  *   teacher is told where their classes are or left to conclude their password
  *   is broken. See src/screens/WrongDoor.tsx.
  *
- *   ADMINISTRATOR at the teacher door -> sent to the office. By decision the
- *   office does not teach, so a principal has no classes, no lessons and no
- *   syllabus; the teacher app would be five screens of empty states.
- *
- *   OWNER at either door -> whichever they used. They are the only person who
- *   genuinely does both jobs, so neither door is a mistake, and they cross by
- *   the link in the header.
+ *   ADMINISTRATOR or OWNER at the teacher door -> sent to the office.
+ *   Both roles use the school office for their signed-in workspace.
  *
  *   Anyone else -> the teacher app, which is the product.
  */
@@ -162,6 +157,6 @@ export function destinationFor(path: string, role: Role | undefined | null): Des
   if (doorFor(path) === 'office') {
     return canAdminister(role) ? { kind: 'office' } : { kind: 'wrong_door' };
   }
-  if (role === 'admin') return { kind: 'redirect', to: OFFICE_PREFIX };
+  if (canAdminister(role)) return { kind: 'redirect', to: OFFICE_PREFIX };
   return { kind: 'teacher' };
 }

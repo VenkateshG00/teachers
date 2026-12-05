@@ -18,7 +18,6 @@ import { Card } from '../components/ui.js';
 import { Link } from '../lib/router.js';
 import { useAppState } from '../lib/app-state.js';
 import { ROLE_LABELS } from '../../shared/constants.js';
-import { OFFICE_PREFIX } from '../lib/door.js';
 
 interface Destination {
   readonly to: string;
@@ -127,36 +126,6 @@ export function MoreScreen(): ReactNode {
           ))}
         </nav>
       </Card>
-
-      {/*
-       * One door, not four links.
-       *
-       * This card used to list Administration, Cover, Term report and School
-       * timetable -- the only way to reach any of them on a phone, because the
-       * sidebar that held them renders at 900px and up. They now have their own
-       * interface at /office with its own phone navigation, so what belongs here
-       * is the way in, and only for the Owner: an Administrator never sees this
-       * screen (App.tsx sends them to the office) and a teacher has nothing on
-       * the other side.
-       */}
-      {me?.membership.role === 'super_admin' ? (
-        <Card title="School">
-          <nav className="stack-sm" aria-label="School office">
-            <Link to={OFFICE_PREFIX} className="more-row">
-              <span className="more-icon" aria-hidden="true">
-                ⚙
-              </span>
-              <span>
-                <span className="more-label">School office</span>
-                <span className="more-description">
-                  Staff and invitations, the school timetable, cover for absence, and term
-                  reports.
-                </span>
-              </span>
-            </Link>
-          </nav>
-        </Card>
-      ) : null}
 
       <Card title="Account">
         <p className="text-sm text-muted">

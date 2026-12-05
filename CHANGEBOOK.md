@@ -14,6 +14,13 @@ if it were finished; [docs/STATUS.md](docs/STATUS.md) holds the full picture.
 
 ## [Unreleased]
 
+### Changed — Owners and Administrators use the school office
+
+Both roles land in the school office after sign-in. Teaching workspace links
+redirect them to the office, and the office header no longer offers My teaching.
+The Teachers roster still offers its permitted read-only View as action.
+Approved cover materials remain available through Class Mode and print.
+
 ### Added — a password reset reachable from inside the account, on both sides
 
 Two gaps closed together, because they are the same problem from opposite ends.

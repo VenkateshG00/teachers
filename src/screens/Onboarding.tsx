@@ -33,7 +33,7 @@ import { api } from '../lib/api.js';
 import { setPassword } from '../lib/auth.js';
 import { useAppState } from '../lib/app-state.js';
 import { Button, Callout, Card, SelectField, TextField } from '../components/ui.js';
-import { LANGUAGES, LANGUAGE_LABELS, WEEKDAYS, WEEKDAY_LABELS } from '../../shared/constants.js';
+import { canAdminister, LANGUAGES, LANGUAGE_LABELS, WEEKDAYS, WEEKDAY_LABELS } from '../../shared/constants.js';
 import type { Language, Weekday } from '../../shared/constants.js';
 
 interface Subject {
@@ -58,12 +58,7 @@ const MIN_PASSWORD_LENGTH = 8;
 
 export function OnboardingScreen(): ReactNode {
   const { me, refresh } = useAppState();
-  /*
-   * `admin` only, not `canAdminister`. The OWNER teaches as well as runs the
-   * school, so they need the classes and the timetable like any other teacher;
-   * it is the office that has neither.
-   */
-  const officeOnly = me?.membership.role === 'admin';
+  const officeOnly = canAdminister(me?.membership.role);
   const steps: readonly string[] = officeOnly ? OFFICE_STEPS : TEACHER_STEPS;
   // `me` is nullable here on purpose: onboarding can render before the profile
   // call settles, and every read below already has a fallback.

@@ -10,12 +10,6 @@
  * primitives, would put a conditional in every component and go stale the first
  * time somebody added one.
  *
- * WHY THE OFFICE LOOKS DIFFERENT AT ALL. The Owner is both a teacher and the
- * head of the school and will have both doors open at once. "Which one am I in?"
- * must be answerable from the corner of the eye, before reading. It also stops a
- * subtler mistake: entering something in the school timetable while believing
- * you are editing your own.
- *
  * WHY THE HEADER ALSO SAYS IT. Colour alone is not an accessible signal — about
  * one man in twelve has a colour vision deficiency, and the office's slate blue
  * against the teacher app's green is exactly the axis most affected. So

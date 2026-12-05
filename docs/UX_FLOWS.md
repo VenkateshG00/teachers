@@ -29,13 +29,13 @@ vocabulary (`Loading`, `SkeletonLines`, `EmptyState`, `ErrorState`, `Callout`, `
 **Two doors.** LessonWell has two interfaces on one origin, each with its own sign-in page:
 the teacher app at `/` and the school office at `/office`. The door is decided by the path
 ([src/lib/door.ts](../src/lib/door.ts)) and decides what is DRAWN, never what is permitted —
-that stays with `requireAdmin` in the Worker and with row-level security. An Administrator who
-lands on a teacher path is sent to the office, because by decision the office does not teach; a
-teacher who opens `/office` gets one sentence and a button to their classes; the Owner, who does
-both jobs, crosses by a link in either header. `/admin/*` still redirects to `/office/*`.
+that stays with `requireAdmin` in the Worker and with row-level security. Owners
+and Administrators who open a teaching route are sent to the office. A teacher
+who opens `/office` gets a message and a link to their classes. `/admin/*` still
+redirects to `/office/*`.
 
 The ready teacher shell starts with `Skip to content`, which targets `#main`.
-The header shows the brand, `Settings`, and a `School office` link for the Owner.
+The header shows the brand and `Settings`.
 Both workspaces fill the viewport. A desktop sidebar sits at the left edge, and
 the primary links move to the bottom tab bar on phones.
 
@@ -90,8 +90,8 @@ app renders the `unconfigured` screen naming `SUPABASE_URL` and `SUPABASE_ANON_K
 
 [src/screens/Admin.tsx](../src/screens/Admin.tsx), `TeachersPanel`.
 
-1. Header `School office` link (the Owner only; an Administrator is already there) → `/office`
-   → the `Teachers` panel is selected by default. `/admin` still redirects here.
+1. Sign in at `/office` → the `Teachers` panel is selected by default.
+   `/admin` still redirects here.
 2. **Loading.** `SkeletonLines count={3}` inside the `Teachers` card while
    `GET /api/admin/teachers` runs.
 3. **Error.** A danger callout: "Could not load the roster." The panel keeps the invite button.

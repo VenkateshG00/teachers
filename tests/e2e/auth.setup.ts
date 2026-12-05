@@ -20,30 +20,39 @@
  */
 
 import { test as setup, expect } from '@playwright/test';
-import { STORAGE_STATE } from '../../playwright.config.js';
+import { STORAGE_STATE, TEACHER_STORAGE_STATE } from '../../playwright.config.js';
 
-const EMAIL = process.env.E2E_EMAIL ?? '';
-const PASSWORD = process.env.E2E_PASSWORD ?? '';
+const accounts = [
+  {
+    name: 'office',
+    email: process.env.E2E_EMAIL,
+    password: process.env.E2E_PASSWORD,
+    heading: /teachers and school settings/i,
+    state: STORAGE_STATE,
+  },
+  {
+    name: 'teacher',
+    email: process.env.E2E_TEACHER_EMAIL,
+    password: process.env.E2E_TEACHER_PASSWORD,
+    heading: /^today$/i,
+    state: TEACHER_STORAGE_STATE,
+  },
+];
 
-setup('sign in once', async ({ page }) => {
-  setup.skip(!EMAIL || !PASSWORD, 'Set E2E_EMAIL and E2E_PASSWORD.');
+for (const account of accounts) {
+  setup(`sign in once as ${account.name}`, async ({ page }) => {
+    if (!account.email || !account.password) {
+      setup.skip(true, `Set the ${account.name} browser test credentials.`);
+      return;
+    }
 
-  await page.goto('/');
-
-  const email = page.getByLabel('Email address');
-  await email.waitFor({ state: 'visible', timeout: 30_000 });
-  await email.fill(EMAIL);
-  await page.getByLabel('Password').fill(PASSWORD);
-  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-
-  /*
-   * The form disappearing is the only assertion that distinguishes "signed in"
-   * from "still looking at the sign-in card". Without it a wrong password would
-   * be saved as a perfectly valid logged-out session and every test would fail
-   * somewhere else — which is exactly how this suite behaved before.
-   */
-  await expect(email).toBeHidden({ timeout: 30_000 });
-  await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
-
-  await page.context().storageState({ path: STORAGE_STATE });
-});
+    await page.goto('/');
+    await page.getByLabel('Email address').fill(account.email);
+    await page.getByLabel('Password').fill(account.password);
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText(account.heading, {
+      timeout: 30_000,
+    });
+    await page.context().storageState({ path: account.state });
+  });
+}

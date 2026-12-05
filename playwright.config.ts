@@ -15,7 +15,8 @@
  *
  *     npm install -D @playwright/test
  *     npx playwright install chromium
- *     E2E_EMAIL=you@school.example E2E_PASSWORD=... npm run test:e2e
+ *     E2E_EMAIL=owner@school.example E2E_PASSWORD=... \
+ *     E2E_TEACHER_EMAIL=teacher@school.example E2E_TEACHER_PASSWORD=... npm run test:e2e
  *
  * They are deliberately NOT part of `npm run verify`: they need a browser, a
  * running Worker and real credentials, none of which belong in the check that
@@ -38,6 +39,8 @@ import { join } from 'node:path';
  * session token for a real account and must never be committed.
  */
 export const STORAGE_STATE = join(process.cwd(), 'test-results/.auth/owner.json');
+
+export const TEACHER_STORAGE_STATE = join(process.cwd(), 'test-results/.auth/teacher.json');
 
 const PORT = Number(process.env.E2E_PORT ?? 8787);
 

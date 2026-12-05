@@ -21,6 +21,19 @@ test, the test is named.
 
 ## 1. Verification actually performed
 
+### School office routing · 2026-12-05
+
+- **Verified locally.** Chromium used synthetic sessions to confirm that
+  Owners and Administrators go to the school office from Teaching URLs and
+  complete office onboarding there. The Teachers roster, Owner's read-only
+  View as control, approved cover in Class Mode, and bookmarked admin paths
+  remained reachable. A teacher session still opened Today and saw the
+  wrong-workspace message at the office URL.
+- **Verified locally.** `npm run verify` passed all 886 tests and the build.
+  Playwright discovered the updated role-specific browser suite.
+- **Pending.** The routing update has yet to be deployed or checked with
+  live accounts.
+
 ### Movable teaching assistant · 2026-12-04
 
 - **Verified locally.** Chromium checked mouse and keyboard movement, simulated
