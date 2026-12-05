@@ -259,8 +259,8 @@ export function ResourcesScreen(): ReactNode {
             restores the share as well.
           */}
           {removing?.shared
-            ? 'This is shared with the school, so it disappears for your colleagues too. It goes to your trash — restore it within 30 days and the sharing comes back with it.'
-            : 'This goes to your trash. You can restore it for 30 days, and anything it links to is not affected.'}
+            ? 'This is shared with the school, so it disappears for your colleagues too. It goes to your trash — restore it within 7 days and the sharing comes back with it.'
+            : 'This goes to your trash. You can restore it for 7 days, and anything it links to is not affected.'}
         </p>
       </Dialog>
 

@@ -300,7 +300,7 @@ export function LessonsScreen(): ReactNode {
           <div className="row-between">
             <span>
               Lesson moved to trash. <strong>{trashed.title}</strong> can be restored for the next
-              30 days.
+              7 days.
             </span>
             <Button
               size="sm"
@@ -801,7 +801,7 @@ function CopyLessonDialog({
  *
  * `DELETE /api/lessons/:id` IS NO LONGER A HARD DELETE. Migration 0030 made it
  * set `deleted_at`, so the lesson leaves every screen but stays recoverable for
- * 30 days, and nothing cascades until the purge runs — which is why this dialog
+ * 7 days, and nothing cascades until the purge runs — which is why this dialog
  * no longer lists what is destroyed alongside it. The previous copy said "this
  * cannot be undone, and there is no recycle bin" and that it deleted "its file
  * attachments"; all three sentences became false in the same change, and a
@@ -846,7 +846,7 @@ function DeleteLessonDialog({
 
       <p>
         <strong>{lesson.title}</strong> goes to your trash. It leaves this screen, Today and the
-        Planner straight away, and you can restore it from the trash for the next 30 days. After
+        Planner straight away, and you can restore it from the trash for the next 7 days. After
         that it is removed for good.
       </p>
       <p className="text-sm text-muted">

@@ -603,7 +603,7 @@ function TopicDialog({
             <>
               {/*
                 Both halves of the old warning stopped being true with the
-                trash (0030). The topic is recoverable for 30 days, and the
+                trash (0030). The topic is recoverable for 7 days, and the
                 `lessons.topic_id` ON DELETE SET NULL no longer fires -- nothing
                 is actually deleted -- so a restored topic comes back with its
                 lessons still attached to it.

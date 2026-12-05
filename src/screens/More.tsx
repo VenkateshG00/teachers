@@ -101,7 +101,7 @@ const WORK: readonly Destination[] = [
     icon: '⊘',
     label: 'Trash',
     description:
-      'Lessons, quizzes, topics and library entries you deleted. You have 30 days to put one back.',
+      'Lessons, quizzes, topics and library entries you deleted. You have 7 days to put one back.',
   },
 ];
 

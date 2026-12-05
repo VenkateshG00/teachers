@@ -227,7 +227,7 @@ Workspace-wide academic calendar, managed by the Super Admin.
 | `sequence`                 | `integer`      | not null, default 0, 0–999                                                    |
 | `status`                   | `topic_status` | not null, default `'not_started'`                                             |
 | `created_at`, `updated_at` | `timestamptz`  | not null, default `now()`                                                     |
-| `deleted_at`               | `timestamptz`  | nullable — null means live; set means in the trash, purged 30 days later (§9) |
+| `deleted_at`               | `timestamptz`  | nullable — null means live; set means in the trash, purged 7 days later (§9) |
 
 ### 4.3 Schedule — [0003_schedule.sql](../supabase/migrations/0003_schedule.sql)
 
@@ -359,7 +359,7 @@ unrepresentable rather than being a policy mistake waiting to happen.
 | `status`                   | `content_status` | not null, default `'draft'`                                                   |
 | `version`                  | `integer`        | not null, default 0 — optimistic concurrency, maintained by trigger           |
 | `created_at`, `updated_at` | `timestamptz`    | not null, default `now()`                                                     |
-| `deleted_at`               | `timestamptz`    | nullable — null means live; set means in the trash, purged 30 days later (§9) |
+| `deleted_at`               | `timestamptz`    | nullable — null means live; set means in the trash, purged 7 days later (§9) |
 
 #### `quizzes`
 
@@ -378,7 +378,7 @@ unrepresentable rather than being a policy mistake waiting to happen.
 | `status`                   | `content_status` | not null, default `'draft'`                                                   |
 | `version`                  | `integer`        | not null, default 0                                                           |
 | `created_at`, `updated_at` | `timestamptz`    | not null, default `now()`                                                     |
-| `deleted_at`               | `timestamptz`    | nullable — null means live; set means in the trash, purged 30 days later (§9) |
+| `deleted_at`               | `timestamptz`    | nullable — null means live; set means in the trash, purged 7 days later (§9) |
 
 The answer key is never served to a student-facing view: `toPresentationQuiz` in
 [shared/present.ts](../shared/present.ts) builds the projector payload without it, and
@@ -487,7 +487,7 @@ is stored where it is known and left empty otherwise, rather than guessed.
 | `language`                 | `output_language` | not null, default `'en'`                                                      |
 | `notes`                    | `text`            | not null, default `''`, max 5000                                              |
 | `created_at`, `updated_at` | `timestamptz`     | not null, default `now()`                                                     |
-| `deleted_at`               | `timestamptz`     | nullable — null means live; set means in the trash, purged 30 days later (§9) |
+| `deleted_at`               | `timestamptz`     | nullable — null means live; set means in the trash, purged 7 days later (§9) |
 
 `attachment_id` is declared as a plain `uuid` with no `references attachments (id)`.
 `resources` is created before `attachments` in the same migration, so a forward
@@ -1028,13 +1028,16 @@ its `version`.
 audit trail, and takes effect immediately because every RLS policy re-evaluates
 `app_is_active_member`.
 
-**A 30-day trash.** `deleted_at timestamptz`, nullable, null meaning live, exists on
+**A 7-day trash.** `deleted_at timestamptz`, nullable, null meaning live, exists on
 exactly four tables — `lessons`, `quizzes`, `syllabus_topics` and `resources`
-([0030_trash.sql](../supabase/migrations/0030_trash.sql)). `DELETE /api/lessons/:id`,
-`/api/quizzes/:id`, `/api/topics/:id` and `/api/resources/:id` set it instead of removing
-the row. The row stays, invisible, for 30 days — `app_trash_retention_days()`, one number
-in one place — and the 15-minute cron then purges it for good. A teacher may restore an
-item or empty the trash early (§12.8, and `GET /api/trash` in [docs/API.md](API.md)).
+([0030_trash.sql](../supabase/migrations/0030_trash.sql), retention changed to 7 days by
+[0031_trash_retention_seven_days.sql](../supabase/migrations/0031_trash_retention_seven_days.sql)).
+`DELETE /api/lessons/:id`, `/api/quizzes/:id`, `/api/topics/:id` and `/api/resources/:id`
+set it instead of removing the row. The row stays, invisible, for 7 days —
+`app_trash_retention_days()`, one number in one place, fixed for every workspace and not
+a Super Admin setting — and the 15-minute cron then purges it for good. A teacher may
+restore an item or empty the trash early (§12.8, and `GET /api/trash` in
+[docs/API.md](API.md)).
 
 `classes` and `subjects` are deliberately **not** part of this. They already archive
 reversibly, and two recovery systems for one idea is how a teacher ends up looking in the
@@ -1339,7 +1342,7 @@ deletes the objects, and only then tells the database to remove the rows
 ([worker/scheduled.ts](../worker/scheduled.ts)). The order is not a detail: rows first
 would lose the storage paths and recreate the orphaned-file bug the lesson delete route
 was written to fix. Objects first means a failure leaves the row in the trash, and the
-purge is therefore **self-healing** — "deleted more than 30 days ago" is still true on
+purge is therefore **self-healing** — "deleted more than 7 days ago" is still true on
 the next tick. No claim table, no retry queue, no bookkeeping.
 
 ---

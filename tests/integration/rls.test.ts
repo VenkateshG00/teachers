@@ -2018,13 +2018,13 @@ describe('the trash (0030)', () => {
     const id = await makeLesson('Stuck on a phantom file');
     await trash('lessons', id);
 
-    await db.asService(`update lessons set deleted_at = now() - interval '31 days' where id = $1`, [id]);
+    await db.asService(`update lessons set deleted_at = now() - interval '8 days' where id = $1`, [id]);
     const normal = await db.asService<{ id: string; force: boolean }>(
       'select id, force from app_trash_due(100)',
     );
     expect(normal.find((r) => r.id === id)?.force, 'not yet past the grace period').toBe(false);
 
-    await db.asService(`update lessons set deleted_at = now() - interval '38 days' where id = $1`, [id]);
+    await db.asService(`update lessons set deleted_at = now() - interval '15 days' where id = $1`, [id]);
     const forced = await db.asService<{ id: string; force: boolean }>(
       'select id, force from app_trash_due(100)',
     );

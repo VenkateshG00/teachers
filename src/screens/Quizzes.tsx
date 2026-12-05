@@ -372,11 +372,11 @@ export function QuizzesScreen(): ReactNode {
           hard delete took the class results with it and Review quietly stopped
           counting them. Since the trash (0030) the server REFUSES to delete a
           quiz that has results at all -- they are the school's record of a
-          sitting that really happened, and a 30-day timer is no way to lose
+          sitting that really happened, and a 7-day timer is no way to lose
           them. A quiz without results goes to the trash like anything else.
         */}
         <Callout tone="info">
-          This quiz goes to your trash, and you can restore it for 30 days. If you have recorded
+          This quiz goes to your trash, and you can restore it for 7 days. If you have recorded
           class results against it, it cannot be deleted at all &mdash; archive it instead, and
           the results stay accurate in Review and the term report.
         </Callout>

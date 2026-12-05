@@ -40,6 +40,13 @@
       directions are <code>security definer</code> functions.</li>
       <li><strong>§6, limit 2</strong> — trashed attachments do <em>not</em> count toward
       the upload quota. Reversed by the owner.</li>
+      <li><strong>Retention, every mention of "30 days" below</strong> — changed to
+      <strong>7 days</strong> by <a
+      href="../supabase/migrations/0031_trash_retention_seven_days.sql">migration
+      0031</a>, 5 December 2026, by owner decision: one fixed number for every
+      workspace, not a Super Admin setting. The title and the reasoning below are left
+      as written for 30 days; <code>app_trash_retention_days()</code> is the single
+      place the real number lives, so nothing past this note needed to change.</li>
     </ul>
     <p>For the shipped behaviour, read <a href="DATABASE.md">docs/DATABASE.md</a> §9 and
     §12.8 and <a href="API.md">docs/API.md</a> §3.</p>

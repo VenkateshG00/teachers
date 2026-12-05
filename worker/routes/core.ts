@@ -510,7 +510,7 @@ export function registerMeRoutes(router: Router<AuthedContext>): void {
   /* -------------------------------------------------------- trash */
 
   /**
-   * What the teacher has thrown away in the last 30 days.
+   * What the teacher has thrown away, within the retention window.
    *
    * Through an RPC rather than four selects, and that is forced rather than
    * stylistic: migration 0030 puts `deleted_at is null` into the SELECT
@@ -526,15 +526,29 @@ export function registerMeRoutes(router: Router<AuthedContext>): void {
    */
   router.get('/api/trash', async (ctx) => {
     const db = userClient(ctx.principal, ctx.env);
-    const rows = await db.rpc<
-      { kind: string; id: string; title: string; deleted_at: string }[]
-    >('app_trash_list', {});
+    const [rows, retentionDays] = await Promise.all([
+      db.rpc<{ kind: string; id: string; title: string; deleted_at: string }[]>(
+        'app_trash_list',
+        {},
+      ),
+      /*
+       * Read from the database, not retyped here as a literal.
+       *
+       * This used to be a hand-written `const retentionDays = 30`, a second
+       * copy of the number `app_trash_retention_days()` already holds (0030,
+       * then changed to 7 by 0031). Two copies of one number is exactly the
+       * shape of bug this codebase keeps finding in review: nothing stopped
+       * them disagreeing, and the day they did, this endpoint would have shown
+       * a countdown that did not match when the purge actually ran. One
+       * function, one caller, now.
+       */
+      db.rpc<number>('app_trash_retention_days', {}),
+    ]);
 
     /*
      * The countdown is computed here rather than in SQL so the screen can say
      * "4 days left" instead of showing a date a teacher has to subtract from.
      */
-    const retentionDays = 30;
     const items = (rows ?? []).map((row) => {
       const deletedAt = new Date(row.deleted_at);
       const elapsed = (Date.now() - deletedAt.getTime()) / 86_400_000;

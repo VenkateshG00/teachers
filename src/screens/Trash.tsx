@@ -1,5 +1,5 @@
 /**
- * The trash: the last 30 days of what this teacher threw away.
+ * The trash: what this teacher threw away, within the retention window.
  *
  * One list across all four kinds rather than a tab per kind. A teacher coming
  * here is looking for one thing they deleted a few minutes ago and does not
@@ -76,7 +76,7 @@ export function TrashScreen(): ReactNode {
   const today = todayInZone(timezone);
 
   const [items, setItems] = useState<TrashItem[]>([]);
-  const [retentionDays, setRetentionDays] = useState(30);
+  const [retentionDays, setRetentionDays] = useState(7);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -114,7 +114,7 @@ export function TrashScreen(): ReactNode {
    */
   const explain = (caught: unknown, fallback: string): string => {
     if (caught instanceof ApiClientError && caught.code === 'not_found') {
-      return 'That is not in your trash any more. It may already have been put back on another device, or its 30 days may have run out. The list below is now up to date.';
+      return 'That is not in your trash any more. It may already have been put back on another device, or its retention window may have run out. The list below is now up to date.';
     }
     return caught instanceof Error ? caught.message : fallback;
   };

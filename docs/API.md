@@ -435,7 +435,7 @@ last_success_at, created_at }] }`, capped at 10 rows. The `endpoint`, `p256dh` a
 
 ### `GET /api/trash`
 
-- **Purpose.** What the caller has thrown away in the last 30 days, across all four
+- **Purpose.** What the caller has thrown away in the last 7 days, across all four
   trashable kinds.
 - **Permission.** Owner, and **only** the owner. The handler calls `app_trash_list`,
   which takes no parameter for whose trash to read: there is no `?scope=`, no
@@ -890,7 +890,7 @@ periodKey?, periodDate?, durationMinutes?, expectedVersion: integer >= 0 }`,
   connection, or the offline queue replaying, is a no-op rather than a `404` about a
   lesson the teacher has already thrown away.
 - **Side effects.** A **soft delete** (migration 0030). `app_trash_item` sets
-  `deleted_at`; the row stays, invisible to every query, for 30 days and is then purged
+  `deleted_at`; the row stays, invisible to every query, for 7 days and is then purged
   for good by the 15-minute cron. **No cascade fires** — the `resources`, `attachments`,
   `quizzes`, `class_logs` and `tasks` rows that reference the lesson are all left exactly
   as they are, because they are what a restore needs. The lesson's `period_key` slot is
@@ -1047,7 +1047,7 @@ integer >= 0 }`, `.strict()`.
 - **Response `204`.** Always, whether or not a row matched.
 - **Side effects.** A **soft delete** (migration 0030), through `app_trash_item`. No
   cascade fires: `quiz_results`, `quiz_question_results` and the `resources` rows naming
-  the quiz all survive until the purge, 30 days later, on a quiz that by then has no
+  the quiz all survive until the purge, 7 days later, on a quiz that by then has no
   results at all.
 - **Errors.** `409 quiz_has_results` — **the one delete in the product that can be
   refused.** A quiz that has even one recorded `quiz_results` row cannot be trashed:

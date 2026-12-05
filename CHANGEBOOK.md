@@ -50,6 +50,28 @@ reachable caught it immediately; a unit test or a code review would not have,
 because the mismatch is only visible to anything that reads the accessible name
 rather than the JSX.
 
+### Changed — the trash now empties after 7 days, not 30
+
+The owner decided against a Super-Admin-configurable retention (7, 14 or 30
+days, chosen per school), which had been proposed and nearly built: one fixed
+number, 7 days, for every workspace, with no setting to build or explain and no
+risk of two schools disagreeing about what "the trash" means. On the 8th day a
+trashed item is purged for good, same as before — only the number changed.
+
+`app_trash_retention_days()` was already the single place every caller reads
+the day count from — `app_trash_due`, `app_empty_trash`, and the four SELECT
+policies' purge-window checks — so [migration
+0031](supabase/migrations/0031_trash_retention_seven_days.sql) changes one
+function's body and nothing else needed to move. The grace period
+(`app_trash_due`'s force-purge window) and the early-empty back-date
+(`app_empty_trash`) are both relative to this number, so they followed
+automatically: a week past the window, now 14 days total instead of 37.
+
+Caught while making this change, not reported by anyone: `GET /api/trash`'s
+handler held its own hardcoded `const retentionDays = 30`, a second copy of the
+number the database already owned, with nothing to stop the two disagreeing.
+It now reads the same `app_trash_retention_days()` the database uses.
+
 ### Added — a 30-day trash, because deleting was permanent
 
 Deleting a **lesson, quiz, syllabus topic or library entry** now moves it to a

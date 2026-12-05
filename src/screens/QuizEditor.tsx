@@ -596,7 +596,7 @@ export function QuizEditorScreen({ quizId }: { quizId: string }): ReactNode {
 
       <Card title="Delete">
         <p className="text-muted">
-          Deleting moves the quiz to your trash, where you can restore it for 30 days. A quiz with
+          Deleting moves the quiz to your trash, where you can restore it for 7 days. A quiz with
           class results recorded against it cannot be deleted at all — it is part of the term&rsquo;s
           record.
         </p>
@@ -638,11 +638,11 @@ export function QuizEditorScreen({ quizId }: { quizId: string }): ReactNode {
         onClose={() => setConfirmDelete(false)}
       >
         {/* `quiz_results.quiz_id` is ON DELETE CASCADE in migration 0004, and
-            the purge 30 days from now is what finally fires it — which is why
+            the purge 7 days from now is what finally fires it — which is why
             the server refuses to trash a quiz that has any, rather than
             leaving a timer pointed at the term's record. */}
         <Callout tone="warning">
-          “{title}” goes to your trash. You can restore it for 30 days; after that it is removed
+          “{title}” goes to your trash. You can restore it for 7 days; after that it is removed
           for good. If any class results are recorded against it, the delete is refused and you
           will be offered the archive instead.
         </Callout>
