@@ -44,6 +44,13 @@ the primary navigation sits in the bottom tab bar. [Design system and layouts](d
 - **Review** — syllabus coverage, class results and recurring misconceptions, each
   suggestion linked to the record it came from.
 - **Resources** — a searchable library with explicit, reversible sharing.
+- **Trash** — deleting a lesson, quiz, syllabus topic or library resource moves it
+  here instead of destroying it. Restore it or empty it early; otherwise it is
+  purged for good after a fixed **7 days**, the same for every workspace and not
+  a Super Admin setting (`app_trash_retention_days()`, one function, one caller).
+- **Password reset** — a signed-in teacher can email themselves a reset link from
+  Settings; an administrator can trigger one for a locked-out teacher from the
+  Staff roster.
 - **Administration** — invitations, suspension, school settings, AI limits and an
   audit log.
 
@@ -184,13 +191,16 @@ Artifacts.
 
 ## Status
 
-An earlier build was verified at the [LessonWell deployment](https://teachers.lessonwell.workers.dev).
-The dashboard, staff roster, full-width layout, and movable assistant updates
-have been verified locally. `npm run verify` passed 854 tests and the production build.
+Deployed and live at [teachers.lessonwell.workers.dev](https://teachers.lessonwell.workers.dev).
+The dashboard, staff roster, full-width layout, movable assistant, trash and
+password-reset updates have been verified locally. `npm run verify` passed 886
+tests and the production build.
 
 Reopening Downloads from a fresh offline launch is a known limitation. A
 classroom trial and verification on a phone with the installed PWA are still
-pending. [Verification and release status](docs/STATUS.md)
+pending. [Verification and release status](docs/STATUS.md) ·
+[CHANGEBOOK.md](CHANGEBOOK.md) has the full, dated history — read it for what
+changed most recently, since this README is not updated entry-by-entry.
 
 ## Licence
 
