@@ -165,7 +165,7 @@ export const UpdateTopicProgressSchema = z
 
 /* -------------------------------------------------------------------- schedule */
 
-export const CreateSlotSchema = z
+const SlotFields = z
   .object({
     /**
      * Whose period this is. Absent means the caller's own, which is every
@@ -190,9 +190,26 @@ export const CreateSlotSchema = z
     activeFrom: isoDate.nullable().default(null),
     activeUntil: isoDate.nullable().default(null),
   })
-  .strict()
+  .strict();
+
+export const CreateSlotSchema = SlotFields
   .refine((v) => v.startTime < v.endTime, {
     message: 'the period must not end before it starts',
+    path: ['endTime'],
+  });
+
+export const CreateSlotBatchSchema = SlotFields
+  .omit({ teacherId: true, weekday: true, activeFrom: true, activeUntil: true })
+  .extend({
+    weekdays: z.array(z.enum(WEEKDAYS)).min(1).max(WEEKDAYS.length),
+    activeFrom: isoDate,
+  })
+  .refine((v) => new Set(v.weekdays).size === v.weekdays.length, {
+    message: 'Select each weekday once',
+    path: ['weekdays'],
+  })
+  .refine((v) => v.startTime < v.endTime, {
+    message: 'The period must end after it starts',
     path: ['endTime'],
   });
 

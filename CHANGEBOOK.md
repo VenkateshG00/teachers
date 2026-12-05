@@ -14,6 +14,16 @@ if it were finished; [docs/STATUS.md](docs/STATUS.md) holds the full picture.
 
 ## [Unreleased]
 
+### Added — schedule a period across the school week
+
+The teacher Planner can add a recurring period on several weekdays in one save.
+Choose school days or select weekdays individually and confirm when the
+recurrence begins. A timetable clash leaves the form open with the conflicting
+day and time and saves no periods. The same form supports one-off periods.
+
+Period cards show a consistent subject colour and a lesson status. Today has
+its own highlight, empty days stay compact, and phones show one day at a time.
+
 ### Changed — Owners and Administrators use the school office
 
 Both roles land in the school office after sign-in. Teaching workspace links

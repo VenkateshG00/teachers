@@ -656,7 +656,23 @@ What a teacher can do today, on [src/screens/Review.tsx](../src/screens/Review.t
 
 ---
 
-## 10. Import a timetable spreadsheet: preview → confirm → idempotent commit
+## 10. Set up the timetable
+
+### Add a recurring period
+
+In Planner, select **Add a period → Repeat weekly**. Choose the subject and
+class and enter the time once. **Use school days** selects the workspace's
+configured teaching days, and the weekday checkboxes allow changes. Confirm
+the start date and preview before saving. For example, **Add 6 weekly periods**
+saves Monday–Saturday Maths at 9:00–9:45 am in one operation.
+
+If a selected weekday has a recurring clash, the form keeps its values, shows
+the conflicting day and time, and saves no rows. The teacher can adjust the
+time or deselect that day and try again. Individual occurrences still use
+**Change period** for moves or cancellations. **One-off** in the same
+form adds a single date, prefilled when opened from that day's panel.
+
+### Import a timetable spreadsheet
 
 [src/screens/Planner.tsx](../src/screens/Planner.tsx) plus
 [worker/routes/imports.ts](../worker/routes/imports.ts).

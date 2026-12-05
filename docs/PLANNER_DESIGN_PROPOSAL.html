@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LessonWell Planner · Design proposal</title>
+<style>
+:root { --ink: #172821; --muted: #465952; --green: #1f5f4f; --line: #d6dfd9; color-scheme: light; }
+* { box-sizing: border-box; }
+body { margin: 0; background: #f6f8f6; color: var(--ink); font: 1rem/1.5 system-ui, sans-serif; }
+main { max-width: 82rem; margin: auto; padding: clamp(1rem, 3vw, 3rem); }
+h1, h2, p { margin: 0; }
+h1 { font-size: clamp(2.2rem, 6vw, 4rem); letter-spacing: -.045em; line-height: 1.1; }
+h2 { font-size: 1.25rem; margin-bottom: .75rem; }
+p { color: var(--muted); }
+.kicker { margin-bottom: .45rem; color: var(--green); font-weight: 700; }
+header > p:last-child { margin-top: .45rem; }
+section { margin-top: 2rem; }
+.layout { display: grid; gap: 1rem; }
+.panel { background: white; border: 1px solid var(--line); border-radius: 1rem; padding: clamp(1rem, 2vw, 1.5rem); }
+.toolbar { display: flex; align-items: center; justify-content: space-between; gap: .75rem; flex-wrap: wrap; margin-bottom: 1.1rem; }
+.primary { display: inline-block; border-radius: .65rem; background: var(--green); color: white; padding: .6rem .8rem; font-weight: 650; }
+.layout > .panel:last-child { width: min(100%, 38rem); }
+.days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: .65rem; }
+.day { display: grid; align-content: start; gap: .5rem; min-width: 0; }
+.day > strong { padding: .35rem .45rem; font-size: .9rem; }
+.today { color: var(--green); background: #e6f2ec; border-radius: .5rem; }
+.period { border: 1px solid var(--accent); border-inline-start: 4px solid var(--accent); border-radius: .6rem; padding: .6rem .65rem; background: var(--fill); }
+.period span, small { display: block; font-size: .82rem; color: var(--muted); }
+.maths { --accent: #46729a; --fill: #eff5fb; }
+.science { --accent: #437f63; --fill: #edf6ef; }
+.english { --accent: #835c99; --fill: #f6eff9; }
+.fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .65rem; margin: 1rem 0; }
+.field { border: 1px solid var(--line); padding: .6rem .65rem; border-radius: .55rem; }
+.weekdays { display: flex; gap: .3rem; flex-wrap: wrap; margin: .5rem 0 .75rem; }
+.weekdays span { border: 1px solid var(--line); border-radius: .45rem; padding: .28rem .4rem; font-size: .83rem; }
+.weekdays .chosen { color: var(--green); background: #e6f2ec; border-color: #5a8273; font-weight: 650; }
+.summary { margin: 1rem 0; padding: .75rem; background: #eef5f0; border-radius: .6rem; color: var(--ink); }
+@media (max-width: 1000px) { .days { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 500px) { .days { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<main>
+<header>
+<p class="kicker">LessonWell · Design proposal</p>
+<h1>Planner</h1>
+<p>See the teaching week and set a recurring period in one step. Static preview with example data.</p>
+</header>
+<section class="layout" aria-label="Proposed Planner and add period form">
+  <div class="panel">
+    <div class="toolbar">
+      <div><strong>7–13 December</strong><small>‹ Previous · This week · Next ›</small></div>
+      <span class="primary">+ Add a period</span>
+    </div>
+    <div class="days">
+      <div class="day"><strong class="today">Mon 7 · Today</strong>
+        <div class="period maths"><span>9:00–9:45 am</span><strong>Maths</strong><span>Grade 6A · Ready</span></div>
+        <div class="period science"><span>10:15–11:00 am</span><strong>Science</strong><span>Grade 6A · Plan lesson</span></div>
+      </div>
+      <div class="day"><strong>Tue 8</strong>
+        <div class="period maths"><span>9:00–9:45 am</span><strong>Maths</strong><span>Grade 6A · Plan lesson</span></div>
+      </div>
+      <div class="day"><strong>Wed 9</strong>
+        <div class="period maths"><span>9:00–9:45 am</span><strong>Maths</strong><span>Grade 6A · Draft</span></div>
+        <div class="period english"><span>11:00–11:45 am</span><strong>English</strong><span>Grade 6A · Ready</span></div>
+      </div>
+      <div class="day"><strong>Thu 10</strong>
+        <div class="period maths"><span>9:00–9:45 am</span><strong>Maths</strong><span>Grade 6A · Plan lesson</span></div>
+      </div>
+      <div class="day"><strong>Fri 11</strong>
+        <div class="period maths"><span>9:00–9:45 am</span><strong>Maths</strong><span>Grade 6A · Plan lesson</span></div>
+      </div>
+      <div class="day"><strong>Sat 12</strong>
+        <div class="period maths"><span>9:00–9:45 am</span><strong>Maths</strong><span>Grade 6A · Plan lesson</span></div>
+      </div>
+      <div class="day"><strong>Sun 13</strong><small>No school</small></div>
+    </div>
+  </div>
+  <div class="panel">
+    <h2>Add a period</h2>
+    <p>Repeat weekly <span aria-hidden="true">·</span> One-off</p>
+    <div class="fields">
+      <div class="field"><small>Subject</small>Maths</div>
+      <div class="field"><small>Class</small>Grade 6A</div>
+      <div class="field"><small>Start</small>9:00 am</div>
+      <div class="field"><small>End</small>9:45 am</div>
+    </div>
+    <strong>Repeat on</strong>
+    <p>Use school days · Choose days</p>
+    <div class="weekdays" aria-label="Monday to Saturday selected">
+      <span class="chosen">✓ Mon</span><span class="chosen">✓ Tue</span><span class="chosen">✓ Wed</span><span class="chosen">✓ Thu</span><span class="chosen">✓ Fri</span><span class="chosen">✓ Sat</span><span>Sun</span>
+    </div>
+    <div class="field"><small>Start repeating</small>Mon 7 Dec</div>
+    <p class="summary">Maths · Grade 6A<br>Monday–Saturday, 9:00–9:45 am<br><small>6 periods each week, starting 7 December</small></p>
+    <span class="primary">Add 6 weekly periods</span>
+  </div>
+</section>
+</main>
+</body>
+</html>

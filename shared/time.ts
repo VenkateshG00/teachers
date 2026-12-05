@@ -147,6 +147,10 @@ function wallClockAsUtc(date: IsoDate, time: LocalTime): number {
   return Date.UTC(y, mo - 1, d, h, mi);
 }
 
+export function formatWeekdayLabel(day: Weekday): string {
+  return day.charAt(0).toUpperCase() + day.slice(1);
+}
+
 /** `08:05` -> `8:05 am`. Used in the UI only; storage always keeps `HH:MM`. */
 export function formatTimeLabel(time: LocalTime): string {
   if (!isLocalTime(time)) return time;

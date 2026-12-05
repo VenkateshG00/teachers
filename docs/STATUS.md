@@ -21,6 +21,19 @@ test, the test is named.
 
 ## 1. Verification actually performed
 
+### Multi-day teacher Planner · 2026-12-05
+
+- **Verified locally.** Chromium at 320, 390 and 1440 CSS pixels checked
+  school-day selection, one save for six periods, conflict feedback with the
+  form preserved, subject colours, the phone day selector, one-off creation,
+  and access to individual period changes using synthetic data.
+- **Verified locally.** A PostgreSQL integration test confirmed a clash on
+  one weekday rolls back the entire insert. Route tests checked caller
+  ownership, invalid days and the conflict response. `npm run verify`
+  passed all 892 tests and the production build.
+- **Pending.** The Planner changes have yet to be deployed or tested with a
+  live teacher account.
+
 ### School office routing · 2026-12-05
 
 - **Verified locally.** Chromium used synthetic sessions to confirm that

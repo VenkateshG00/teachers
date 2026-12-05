@@ -1393,6 +1393,23 @@ describe('the office entering a teacher timetable', () => {
     ).rejects.toThrow();
   });
 
+  it('rolls back the whole recurring batch if one weekday clashes', async () => {
+    await expect(db.asUser(
+      USERS.teacherA,
+      `insert into schedule_slots
+         (workspace_id, owner_id, class_id, subject_id, weekday, start_time, end_time, period_label)
+       select $1, auth.uid(), $2, (select subject_id from classes where id = $2),
+              day, '14:20', '15:00', 'Batch rollback fixture'
+       from unnest(array['monday','tuesday','wednesday','thursday','friday','saturday']::weekday[]) day`,
+      [ws.id, ws.teacherAClassId],
+    )).rejects.toThrow(/already has a period/i);
+    const rows = await db.asUser(
+      USERS.teacherA,
+      "select id from schedule_slots where period_label = 'Batch rollback fixture'",
+    );
+    expect(rows).toHaveLength(0);
+  });
+
   it('allows a period that merely touches another at the boundary', async () => {
     // Must NOT be refused, or a normal back-to-back timetable is unbuildable.
     await db.asUser(

@@ -267,8 +267,9 @@ test.describe('the controls that were reported added and were not reachable', ()
   test('the Planner offers a one-off period, and the dialog opens', async ({ page }) => {
     await signIn(page);
     await page.goto('/planner');
-    await page.getByRole('button', { name: /add a one-off period/i }).first().click();
-    await expect(page.getByRole('dialog')).toBeVisible();
+    await page.getByRole('button', { name: 'Add a period', exact: true }).first().click();
+    await page.getByRole('radio', { name: 'One-off', exact: true }).check();
+    await expect(page.getByRole('button', { name: 'Add one-off period', exact: true })).toBeVisible();
   });
 
 });

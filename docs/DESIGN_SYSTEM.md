@@ -682,9 +682,14 @@ The navigation switches at 900px. Bilingual text columns have their own 760px br
 }
 ```
 
-Phones show a single column of planner days and reserve room for the tab bar. The desktop
-grid uses the available width for as many day columns as will fit, with all seven in one row
-on wider screens.
+The teacher Planner shows one selected day on phones and reserves space for the
+tab bar. On desktop, the grid shows as many day columns as fit, with all seven
+in one row on wider screens. Empty day panels stay compact.
+
+Period cards use the colour chosen in Classes & subjects. The border mixes
+that colour with the text token so it remains visible even when the catalogue
+colour is very light. The card surface uses a light tint of the same accent.
+Subject and lesson status stay visible as text.
 
 ### 760px — bilingual pairs
 

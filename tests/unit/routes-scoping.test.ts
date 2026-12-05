@@ -384,3 +384,52 @@ describe('GET /api/review is one teacher week, for every role', () => {
     });
   }
 });
+
+
+describe('weekly period batches', () => {
+  const body = {
+    weekdays: ['saturday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday'],
+    startTime: '09:00', endTime: '09:45', activeFrom: '2026-12-07',
+    classId: IDS.classRow, subjectId: IDS.subject,
+  };
+
+  it('sends one ordered insert for all six weekdays under the caller', async () => {
+    const result = await callRoute({ path: '/api/slots/batch', method: 'POST', body });
+    expect(result.status).toBe(201);
+    expect(result.calls).toHaveLength(1);
+    const insert = result.one('schedule_slots');
+    expect(insert.method).toBe('POST');
+    expect(insert.body).toEqual(
+      ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'].map((weekday) =>
+        ({ weekday, owner_id: IDS.caller, workspace_id: IDS.workspace,
+          class_id: body.classId, subject_id: body.subjectId, period_label: '', room: null,
+          active_from: body.activeFrom, start_time: '09:00', end_time: '09:45' }),
+      ),
+    );
+  });
+
+  it.each([{ weekdays: ['monday', 'monday'] }, { owner_id: IDS.teacher }, { teacherId: IDS.teacher }])(
+    'rejects invalid selection or ownership fields before writing',
+    async (invalid) => {
+      const result = await callRoute({ path: '/api/slots/batch', method: 'POST', body: { ...body, ...invalid } });
+      expect(result.status).toBe(400);
+      expect(result.calls).toHaveLength(0);
+    },
+  );
+
+  it('identifies a conflicting weekday using the caller-scoped timetable', async () => {
+    const result = await callRoute({
+      path: '/api/slots/batch', method: 'POST', body,
+      reply: (call) => call.method === 'POST'
+        ? { status: 409, rows: { message: 'database detail' } }
+        : { rows: [{ weekday: 'wednesday', start_time: '09:15:00', end_time: '10:00:00',
+          class_id: IDS.classRow, active_until: null }] },
+    });
+    expect(result.status).toBe(409);
+    const resultBody = result.json as { error: { fields: { weekdays: string } } };
+    expect(resultBody.error.fields.weekdays).toContain('Wednesday 9:15 am–10:00 am');
+    const read = result.calls[1]!;
+    expect(filterValue(read, 'owner_id')).toBe(`eq.${IDS.caller}`);
+    expect(filterValue(read, 'weekday')).toBe('in.(monday,tuesday,wednesday,thursday,friday,saturday)');
+  });
+});

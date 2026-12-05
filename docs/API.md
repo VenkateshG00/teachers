@@ -737,6 +737,18 @@ activeFrom?: date|null, activeUntil?: date|null }`, `.strict()`, refined so
 - **Validation.** Three layers: the Zod regex on the time format, the Zod refinement on
   ordering, and `slots_time_order` plus `slots_active_order` in the database.
 
+### `POST /api/slots/batch`
+
+- **Request body.** `CreateSlotBatchSchema` takes one class, subject, start and
+  end time, an effective date `activeFrom`, and one to seven distinct
+  `weekdays`. Period label and room are optional.
+- **Scope.** The authenticated session supplies the workspace and teacher.
+  The Worker sends one insert under the caller's row-level security policies.
+- **Response `201`.** `{ slots: [...] }`, one recurring slot for each selected
+  weekday. Existing date exceptions and school holidays still apply.
+- **Conflict `409`.** The insert rolls back as a whole. When the overlapping
+  slots are still present, the response identifies their days and times.
+
 ### `DELETE /api/slots/:id`
 
 - **Permission.** Owner — `schedule_slots_delete_own`.

@@ -13,6 +13,7 @@ import {
   CreateExceptionSchema,
   CreateExtraPeriodSchema,
   CreateSlotSchema,
+  CreateSlotBatchSchema,
   DateRangeQuerySchema,
   ScheduleScopeQuerySchema,
   TeacherScopeQuerySchema,
@@ -33,7 +34,8 @@ import type {
   ScheduleSlot,
   TeachingDay,
 } from '../../shared/day.js';
-import { addDays, daysBetween, todayInZone } from '../../shared/time.js';
+import { WEEKDAYS } from '../../shared/constants.js';
+import { addDays, daysBetween, formatTimeLabel, formatWeekdayLabel, todayInZone } from '../../shared/time.js';
 import type { IsoDate } from '../../shared/time.js';
 
 // `owner_id` is included so a response says WHOSE period each row is.
@@ -420,6 +422,61 @@ export function registerScheduleRoutes(router: Router<AuthedContext>): void {
       { select: SLOT_FIELDS },
     );
     return json({ slot: row }, 201);
+  });
+
+  router.post('/api/slots/batch', async (ctx) => {
+    const input = await readJson(ctx.request, CreateSlotBatchSchema);
+    const db = userClient(ctx.principal, ctx.env);
+    const workspaceId = ctx.principal.membership.workspaceId;
+    const ownerId = ctx.principal.user.userId;
+    // The overlap trigger locks by teacher and weekday. Consistent ordering
+    // keeps overlapping batch requests from taking those locks in reverse.
+    const weekdays = WEEKDAYS.filter((weekday) => input.weekdays.includes(weekday));
+    const rows = weekdays.map((weekday) => ({
+      workspace_id: workspaceId,
+      owner_id: ownerId,
+      weekday,
+      class_id: input.classId,
+      subject_id: input.subjectId,
+      start_time: input.startTime,
+      end_time: input.endTime,
+      period_label: input.periodLabel,
+      room: input.room,
+      active_from: input.activeFrom,
+    }));
+    try {
+      // One PostgREST insert runs in one transaction under the caller's RLS.
+      const slots = await db.insert<SlotRow>('schedule_slots', rows, { select: SLOT_FIELDS });
+      return json({ slots }, 201);
+    } catch (caught) {
+      if (!(caught instanceof ApiError) || caught.code !== 'already_exists') throw caught;
+      // Read the teacher's own timetable after the transaction rejects. Never
+      // send raw PostgREST or SQL error details to the browser.
+      const conflicts = await db.select<SlotRow>('schedule_slots', {
+        select: 'weekday,start_time,end_time,class_id,active_until',
+        filters: [
+          ['workspace_id', 'eq', workspaceId],
+          ['owner_id', 'eq', ownerId],
+          ['weekday', 'raw', `in.(${weekdays.join(',')})`],
+          ['start_time', 'lt', input.endTime],
+          ['end_time', 'gt', input.startTime],
+        ],
+        order: 'start_time.asc',
+      });
+      const clashes = weekdays.flatMap((day) => {
+        const slot = conflicts.find((row) => row.weekday === day &&
+          (row.active_until === null || row.active_until > input.activeFrom ||
+           (row.class_id === input.classId && toLocalTime(row.start_time) === input.startTime)));
+        return slot ? [`${formatWeekdayLabel(day)} ${formatTimeLabel(toLocalTime(slot.start_time))}–${formatTimeLabel(toLocalTime(slot.end_time))}`] : [];
+      });
+      throw new ApiError('already_exists', {
+        fields: {
+          weekdays: clashes.length
+            ? `Nothing was added. Already scheduled: ${clashes.join(', ')}. Adjust the time or weekdays and try again.`
+            : 'Nothing was added. Refresh the timetable and check for a conflicting period.',
+        },
+      });
+    }
   });
 
   router.patch('/api/slots/:id', async (ctx, params) => {
