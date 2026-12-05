@@ -28,6 +28,16 @@
  */
 
 import { defineConfig, devices } from '@playwright/test';
+import { join } from 'node:path';
+
+/*
+ * Where the one signed-in session is kept for the run. Written by
+ * `tests/e2e/auth.setup.ts`, read by every other project.
+ *
+ * Under `test-results/`, which is git-ignored: the file contains a live
+ * session token for a real account and must never be committed.
+ */
+export const STORAGE_STATE = join(process.cwd(), 'test-results/.auth/owner.json');
 
 const PORT = Number(process.env.E2E_PORT ?? 8787);
 
@@ -50,7 +60,23 @@ export default defineConfig({
     // tab bar replaces the sidebar, so both navigations get exercised.
     viewport: { width: 1280, height: 900 },
   },
-  projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
+  /*
+   * `setup` runs first and signs in once; `chromium` loads that session.
+   *
+   * Before this, every test signed in for itself -- several hundred requests
+   * in under two minutes -- and the app's own rate limiter (240/minute on the
+   * `api` bucket) began refusing them, failing an unrelated test with "Too
+   * many requests". The suite was attacking the product, and it would have
+   * worsened with every test added.
+   */
+  projects: [
+    { name: 'setup', testMatch: /auth\.setup\.ts/ },
+    {
+      name: 'chromium',
+      use: { ...devices['Desktop Chrome'], storageState: STORAGE_STATE },
+      dependencies: ['setup'],
+    },
+  ],
   webServer: {
     command: 'npm run build && npx wrangler dev --local --port ' + PORT,
     url: `http://127.0.0.1:${PORT}/api/health`,

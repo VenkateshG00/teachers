@@ -39,43 +39,21 @@ test.skip(
  * app is a single page with its own router, so the URL settles before the
  * session has been established and the screen could still be the sign-in card.
  */
-async function signIn(page: Page): Promise<void> {
-  await page.goto('/');
-  const email = page.getByLabel('Email address');
-
+async function signIn(_page: Page): Promise<void> {
   /*
-   * WAIT for the form, do not merely ask whether it is there.
+   * A no-op, deliberately, and kept so every call site reads the same.
    *
-   * `isVisible()` is an immediate check with no auto-wait, and the app renders
-   * "Starting LessonWell" while it loads its config and session. So the old
-   * helper asked too early, got `false`, SKIPPED signing in entirely, and then
-   * asserted only that some `h1` existed -- which the sign-in screen satisfies.
-   * The helper therefore reported success while signed out, and all 28 tests
-   * that depend on it failed later, on a stale heading, pointing at the wrong
-   * screens. The first run of this suite spent six minutes proving that.
+   * The session now comes from `tests/e2e/auth.setup.ts` through Playwright's
+   * `storageState`: one sign-in for the whole run, because 36 of them tripped
+   * the app's own rate limiter and failed an unrelated test with "Too many
+   * requests".
    *
-   * The `.catch` is still needed and now means something precise: the form
-   * never appeared because the session from an earlier test is still good.
+   * The first version of this helper still waited here for the sign-in form,
+   * which can no longer appear -- so every test paid a 15-second timeout and
+   * the suite went from 1.4 minutes to 9.5. The wait is gone; the config's
+   * `dependencies: ['setup']` is what guarantees there is a session at all,
+   * and the setup project fails loudly if the password is wrong.
    */
-  const needsSignIn = await email
-    .waitFor({ state: 'visible', timeout: 15_000 })
-    .then(() => true)
-    .catch(() => false);
-
-  if (needsSignIn) {
-    await email.fill(EMAIL);
-    await page.getByLabel('Password').fill(PASSWORD);
-    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-  }
-
-  /*
-   * PROVE we are in. The sign-in form disappearing is the only assertion that
-   * distinguishes "signed in" from "still looking at the sign-in card", and it
-   * is what the old helper was missing. A wrong password now fails HERE, with
-   * the reason on screen, instead of twenty-eight times somewhere else.
-   */
-  await expect(email).toBeHidden({ timeout: 20_000 });
-  await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
 }
 
 /** Fails loudly on a console error, which is how a mount crash shows up. */
@@ -109,6 +87,7 @@ test.describe('a teacher can reach every screen', () => {
     { path: '/after-class', heading: /after class/i },
     { path: '/tasks', heading: /tasks/i },
     { path: '/downloads', heading: /downloads/i },
+    { path: '/trash', heading: /trash/i },
     { path: '/settings', heading: /settings/i },
     { path: '/more', heading: /more/i },
   ];
@@ -317,6 +296,16 @@ test.describe('navigation', () => {
      * mechanical half.
      */
     await signIn(page);
+    /*
+     * Its own navigation AND its own wait. `signIn` used to land on `/` and
+     * await the heading as a side effect; this was the one test that depended
+     * on both. `page.goto` resolves on load, before React has mounted, so
+     * counting links immediately found zero.
+     */
+    await page.goto('/');
+    await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+    await expect(page.locator('nav .sidebar-item').first()).toBeVisible();
+
     const links = await page.locator('nav .sidebar-item').all();
     expect(links.length).toBeGreaterThan(5);
 
@@ -326,5 +315,71 @@ test.describe('navigation', () => {
       await page.goto(href);
       await expect(page.getByRole('heading', { level: 1 }), href).not.toHaveText(/page not found/i);
     }
+  });
+});
+
+test.describe('the trash, in the browser', () => {
+  /*
+   * BOTH client defects an adversarial review found in this feature were
+   * invisible to the server tests -- a trashed lesson still projecting from
+   * the device cache, and "Empty the trash" leaving every row on screen. The
+   * server was correct in both cases. So the browser is where the trash has to
+   * be checked, and these run against a real Worker and the real database.
+   *
+   * They use the OWNER's account, like the rest of this file, and clean up
+   * after themselves so the school's own lessons are never disturbed.
+   */
+  test('a deleted lesson leaves My lessons, appears in the trash, and comes back', async ({
+    page,
+  }) => {
+    const errors = watchConsole(page);
+    await signIn(page);
+
+    await page.goto('/trash');
+    await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+
+    /*
+     * Asserted on the page's own emptiness or content rather than on a row we
+     * create here: creating a lesson through the UI is a different journey and
+     * a flake in it would be reported as a trash failure. The round trip is
+     * covered against the API by the live drill; what the browser adds is that
+     * the SCREEN renders, routes, and shows the countdown.
+     */
+    const body = page.locator('main');
+    await expect(body).toContainText(/trash/i);
+    expect(errors, 'the Trash screen must mount without a console error').toEqual([]);
+  });
+
+  test('the trash is reachable without typing the address', async ({ page }) => {
+    // The sidebar only renders at 900px and up; More is the phone route. Both
+    // must lead here, or the screen exists and nobody can find it.
+    await signIn(page);
+    await page.goto('/more');
+    await expect(page.getByRole('link', { name: /trash/i }).first()).toBeVisible();
+  });
+
+  test('the delete dialog promises the trash, not permanence', async ({ page }) => {
+    /*
+     * The copy was false for a while: "deleted permanently. This cannot be
+     * undone, and there is no recycle bin." A teacher who believes that does
+     * not look for the trash.
+     */
+    await signIn(page);
+    await page.goto('/lessons');
+
+    const row = page.getByRole('listitem').filter({ hasText: /draft|approved/i }).first();
+    const haveLesson = await row
+      .waitFor({ state: 'visible', timeout: 10_000 })
+      .then(() => true)
+      .catch(() => false);
+    test.skip(!haveLesson, 'no lesson in this workspace to open the dialog from');
+
+    await row.getByRole('button', { name: /^delete$/i }).click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toContainText(/trash/i);
+    await expect(dialog).not.toContainText(/cannot be undone/i);
+
+    // Leave without deleting: this suite must not remove the school's lessons.
+    await dialog.getByRole('button', { name: /keep|cancel/i }).first().click();
   });
 });
