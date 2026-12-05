@@ -5,7 +5,12 @@
 
 import { z } from 'zod';
 import { ApiError } from '../../shared/errors.js';
-import { PushSubscribeSchema, SetAiKeySchema } from '../../shared/api.js';
+import {
+  EmptyTrashSchema,
+  PushSubscribeSchema,
+  RestoreFromTrashSchema,
+  SetAiKeySchema,
+} from '../../shared/api.js';
 import { LANGUAGES } from '../../shared/constants.js';
 import { json, noContent, readJson, Router } from '../http.js';
 import { userClient, preMembershipClient } from '../supabase.js';
@@ -500,6 +505,123 @@ export function registerMeRoutes(router: Router<AuthedContext>): void {
     });
     ctx.log.info({ code: 'ai.teacher_key_cleared', note: 'removed' });
     return noContent();
+  });
+
+  /* -------------------------------------------------------- trash */
+
+  /**
+   * What the teacher has thrown away in the last 30 days.
+   *
+   * Through an RPC rather than four selects, and that is forced rather than
+   * stylistic: migration 0030 puts `deleted_at is null` into the SELECT
+   * policies, so a trashed row is invisible to its own owner through an
+   * ordinary query. `app_trash_list` is `security definer` and re-asserts the
+   * membership check inside its body, exactly as `app_shared_lesson` does --
+   * the same pattern, for the same reason.
+   *
+   * It takes no parameters. There is no `?scope=`, no administrator path and
+   * no way to read anybody else's: a trash is the most private thing in the
+   * product, which is also why 0030 narrowed the Super Admin's widened read to
+   * exclude it.
+   */
+  router.get('/api/trash', async (ctx) => {
+    const db = userClient(ctx.principal, ctx.env);
+    const rows = await db.rpc<
+      { kind: string; id: string; title: string; deleted_at: string }[]
+    >('app_trash_list', {});
+
+    /*
+     * The countdown is computed here rather than in SQL so the screen can say
+     * "4 days left" instead of showing a date a teacher has to subtract from.
+     */
+    const retentionDays = 30;
+    const items = (rows ?? []).map((row) => {
+      const deletedAt = new Date(row.deleted_at);
+      const elapsed = (Date.now() - deletedAt.getTime()) / 86_400_000;
+      return {
+        kind: row.kind,
+        id: row.id,
+        title: row.title,
+        deletedAt: row.deleted_at,
+        daysLeft: Math.max(0, Math.ceil(retentionDays - elapsed)),
+      };
+    });
+
+    return json({ items, retentionDays });
+  });
+
+  /**
+   * Put something back.
+   *
+   * Also an RPC, and for a sharper reason than the list: 0030's UPDATE policy
+   * refuses a trashed row in its USING clause, so restore cannot be an
+   * ordinary PATCH. That is deliberate -- it makes restore one audited path
+   * rather than any client that can write a column.
+   *
+   * `app_restore_item` does not touch `status`, so a lesson that was archived
+   * when it was thrown away comes back archived rather than as a draft.
+   */
+  router.post('/api/trash/restore', async (ctx) => {
+    const input = await readJson(ctx.request, RestoreFromTrashSchema);
+    const db = userClient(ctx.principal, ctx.env);
+
+    const outcome = await db.rpc<string>('app_restore_item', {
+      p_kind: input.kind,
+      p_id: input.id,
+    });
+
+    /*
+     * `slot_taken` is the one a teacher actually hits, and it needs its own
+     * sentence. Trashing frees the period deliberately so a replacement can be
+     * written; restoring then collides with that replacement. Without this the
+     * teacher saw "That already exists." about a lesson they could not see,
+     * with nothing to do about it.
+     */
+    if (outcome === 'slot_taken') {
+      throw new ApiError('already_exists', {
+        fields: {
+          id:
+            input.kind === 'topic'
+              ? 'A topic with the same unit and title is back in your syllabus, so this one cannot be restored on top of it. Delete or rename that one first.'
+              : 'You have written another lesson for that period since this one went to the trash. Move or delete that lesson first, and this one can come back.',
+        },
+      });
+    }
+
+    /*
+     * `not_found` covers already restored, already purged, and never the
+     * caller's. One answer for all three: distinguishing them would tell a
+     * caller whether somebody else's id exists.
+     */
+    if (outcome !== 'restored') throw new ApiError('not_found');
+
+    ctx.log.info({ code: 'trash.restored', note: input.kind });
+    return json({ restored: true });
+  });
+
+  /**
+   * Empty it early, for one item or for everything.
+   *
+   * This does NOT delete. It back-dates `deleted_at` past the retention window
+   * so the ordinary scheduled purge collects the rows on its next tick --
+   * including their storage objects, which no Postgres function can remove.
+   * One code path owns destruction, so "empty now" can never become the route
+   * that leaks files into a 1 GB bucket.
+   *
+   * The teacher is therefore told the truth: the items are gone from their
+   * trash immediately, and the files follow shortly.
+   */
+  router.post('/api/trash/empty', async (ctx) => {
+    const input = await readJson(ctx.request, EmptyTrashSchema);
+    const db = userClient(ctx.principal, ctx.env);
+
+    const emptied = await db.rpc<number>('app_empty_trash', {
+      p_kind: input.kind,
+      p_id: input.id,
+    });
+
+    ctx.log.info({ code: 'trash.emptied', count: emptied ?? 0 });
+    return json({ emptied: emptied ?? 0 });
   });
 
   /* --------------------------------------------------------- push */

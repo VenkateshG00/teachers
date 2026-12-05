@@ -22,7 +22,6 @@ import {
   ResolveCarryForwardSchema,
   UpdateLessonSchema,
 } from '../../shared/api.js';
-import { LIMITS } from '../../shared/constants.js';
 import { LessonBodySchema } from '../../shared/lesson.js';
 import type { LessonBody } from '../../shared/lesson.js';
 import { toPresentation, assertNoTeacherContent } from '../../shared/present.js';
@@ -138,11 +137,27 @@ export function registerLessonRoutes(router: Router<AuthedContext>): void {
   router.get('/api/lessons/:id/presentation', async (ctx, params) => {
     const id = requireUuid(params, 'id');
     const db = userClient(ctx.principal, ctx.env);
+    /*
+     * `deleted_at is null` is asked for HERE as well as in the policy, and
+     * that duplication is deliberate.
+     *
+     * Migration 0030 already covers both arms of this route -- the SELECT
+     * policy hides a trashed lesson from its owner, and `app_shared_lesson`
+     * tests `deleted_at` inside the definer function. This is not a doubt
+     * about either. It is the one boundary CLAUDE.md rule 3 names: the single
+     * door into Class Mode, the pupil worksheet and the offline download. The
+     * cost of being wrong here is a trashed lesson on a projector in front of
+     * a class, so the condition is stated in the code a reviewer reads as well
+     * as in the policy they have to go and look up. Everywhere else in the
+     * Worker the policy is left to do it alone, which is 0030's argument and
+     * is not weakened by one explicit test at the sharpest edge.
+     */
     const [row] = await db.select<LessonRow>('lessons', {
       select: 'id,title,body,status',
       filters: [
         ['id', 'eq', id],
         ['workspace_id', 'eq', ctx.principal.membership.workspaceId],
+        ['deleted_at', 'is', null],
       ],
       limit: 1,
     });
@@ -178,6 +193,13 @@ export function registerLessonRoutes(router: Router<AuthedContext>): void {
      * already had the teacher-only sections removed inside the database, and
      * toPresentation() removes them again from its own allowlist, so the two
      * agree regardless of which path produced the body.
+     *
+     * This arm CANNOT carry the explicit `deleted_at` test the owned arm
+     * above does: the function is `security definer` and returns no
+     * `deleted_at` to filter on, so its liveness test is necessarily the one
+     * inside its own body (0030 adds it there, for the lesson and for the
+     * joined library entry). Nothing in this file can second-guess it, which
+     * is worth saying rather than leaving as an apparent omission.
      */
     const source =
       row ??
@@ -271,67 +293,46 @@ export function registerLessonRoutes(router: Router<AuthedContext>): void {
     const db = userClient(ctx.principal, ctx.env);
 
     /*
-     * The attachment OBJECTS go first, because the rows are about to cascade.
+     * A SOFT delete: the row stays, invisible, for 30 days (migration 0030).
      *
-     * `attachments.lesson_id` is `on delete cascade` (0004), so deleting the
-     * lesson removes the metadata rows -- and the only code that ever removed
-     * the stored object was `DELETE /api/attachments/:id`. So every file a
-     * deleted lesson held stayed in the private bucket with nothing pointing at
-     * it: unlistable, unreferenced and unremovable through any interface, on a
-     * 1 GB free-tier bucket that only ever grows. The Lessons screen was
-     * meanwhile telling the teacher "deleted with it: ... its file
-     * attachments".
+     * THE STORAGE DELETION USED TO BE HERE, AND HAS MOVED TO THE PURGE.
      *
-     * Read with the caller's token, so RLS decides which rows they may see;
-     * the Storage call needs the service role, which is why it is not simply
-     * the same client.
+     * It existed because `attachments.lesson_id` is `on delete cascade`
+     * (0004), so the metadata rows went with the lesson while the stored
+     * objects did not -- every file a deleted lesson held stayed in the private
+     * bucket with nothing pointing at it, on a 1 GB free-tier bucket that only
+     * ever grows. That problem has not gone away; it has moved to the end of
+     * the retention window, where `app_trash_due` hands the Worker the storage
+     * paths and the sweep deletes the objects BEFORE calling
+     * `app_purge_trash`.
+     *
+     * Leaving the call here would have been worse than having no trash at all:
+     * a soft delete fires no cascade, so the attachment rows survive, and
+     * destroying their bytes now means a restored lesson comes back listing
+     * files that no longer exist -- a recovery that LOOKS like it worked. For
+     * the same reason the attachment rows themselves are deliberately not
+     * touched: they are what restore needs.
      */
-    const files = await db.select<{ id: string; storage_path: string }>('attachments', {
-      select: 'id,storage_path',
-      filters: [
-        ['lesson_id', 'eq', id],
-        ['workspace_id', 'eq', ctx.principal.membership.workspaceId],
-      ],
-      limit: LIMITS.attachmentsPerLesson,
-    });
+    /*
+     * Through `app_trash_item`, not a direct update of the column.
+     *
+     * An ordinary UPDATE cannot set `deleted_at`: Postgres requires the NEW
+     * row to satisfy the SELECT policy, and that policy is exactly what
+     * `deleted_at` switches off -- so the statement is refused with "new row
+     * violates row-level security policy". Migration 0030 explains it at
+     * length. The function is `security definer` and re-checks the owner and
+     * the membership itself.
+     */
+    const trashed = await db.rpc<boolean>('app_trash_item', { p_kind: 'lesson', p_id: id });
 
-    if (files.length > 0) {
-      /*
-       * One Storage request for all of them. Per-file DELETEs would cost a
-       * subrequest each, and the free plan allows 50 per request -- the same
-       * ceiling that made the timetable import fail.
-       *
-       * A failure here does NOT block the lesson delete. The alternative is
-       * refusing to delete a lesson because a storage call was briefly
-       * unavailable, which is worse for the teacher; the orphan is then
-       * findable through `GET /api/attachments`, which is why that endpoint
-       * exists.
-       */
-      try {
-        const response = await fetch(`${ctx.env.SUPABASE_URL}/storage/v1/object/attachments`, {
-          method: 'DELETE',
-          headers: {
-            apikey: ctx.env.SUPABASE_SERVICE_ROLE_KEY ?? '',
-            authorization: `Bearer ${ctx.env.SUPABASE_SERVICE_ROLE_KEY ?? ''}`,
-            'content-type': 'application/json',
-          },
-          body: JSON.stringify({ prefixes: files.map((f) => f.storage_path) }),
-          signal: AbortSignal.timeout(8000),
-        });
-        if (!response.ok && response.status !== 404) {
-          ctx.log.warn({ code: 'attachment.orphaned', count: files.length, status: response.status });
-        }
-      } catch (error) {
-        ctx.log.exception({ code: 'attachment.orphaned', count: files.length }, error);
-      }
-    }
-
-    await db.delete('lessons', {
-      filters: [
-        ['id', 'eq', id],
-        ['workspace_id', 'eq', ctx.principal.membership.workspaceId],
-      ],
-    });
+    /*
+     * Still 204 when nothing matched, as the hard delete was. "Delete
+     * something that is already gone" is the teacher tapping twice on a slow
+     * connection, or the offline queue replaying; answering 404 to that turns
+     * a no-op into an error message about a lesson they have already thrown
+     * away.
+     */
+    if (!trashed) ctx.log.info({ code: 'trash.lesson.noop' });
     return noContent();
   });
 
@@ -349,6 +350,17 @@ export function registerLessonRoutes(router: Router<AuthedContext>): void {
       ],
       limit: 1,
     });
+    /*
+     * A trashed source cannot be copied, and no filter is needed to stop it.
+     *
+     * The select above goes through `lessons_select_own`, which since 0030
+     * requires `deleted_at is null`, so a trashed lesson returns no row and
+     * this is the 404 -- the same answer the teacher gets for an id that was
+     * never theirs. Checked rather than assumed, because the alternative is
+     * silent: a copy of a trashed lesson would be a LIVE row with a live
+     * `period_key`, which is the one way a thrown-away lesson could come back
+     * into a timetable slot without anyone restoring anything.
+     */
     if (!source) throw new ApiError('not_found');
 
     // A copy starts as a draft even when the source was approved: the teacher is

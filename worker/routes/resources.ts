@@ -205,19 +205,40 @@ export function registerResourceRoutes(router: Router<AuthedContext>): void {
     const db = userClient(ctx.principal, ctx.env);
 
     /*
-     * The shares go with it automatically: `resource_shares.resource_id` is
-     * `references resources (id) on delete cascade`
-     * (0004_content.sql:210), so deleting them here first would be a second
-     * statement doing nothing. Said explicitly because the opposite assumption
-     * is the natural one to make.
+     * A SOFT delete since 0030: the row is marked, not destroyed, and the
+     * teacher has 30 days to restore it before the scheduled purge removes it.
+     *
+     * THE CASCADE NO LONGER FIRES, AND THAT WAS NEARLY A BUG. The comment this
+     * replaces was right about the old behaviour -- `resource_shares.resource_id`
+     * is `references resources (id) on delete cascade` (0004_content.sql:210),
+     * so a hard delete revoked a colleague's access as a side effect. An UPDATE
+     * fires neither that cascade nor the one from `resources` to its shares, so
+     * on its own this change would have left a trashed library entry sitting in
+     * the school library for every active member to open.
+     *
+     * It does not, because 0030 added `deleted_at is null` to
+     * `resources_select_shared` and to both `app_shared_lesson` and
+     * `app_shared_quiz` -- the `security definer` functions that read past RLS
+     * to serve `GET /api/lessons/:id/presentation`. Trashing a library entry is
+     * exactly what un-sharing means, so the entry stops making its lesson
+     * visible even when the lesson itself is live. That is the boundary in
+     * CLAUDE.md rule 3: what can reach a projector in front of a class.
+     *
+     * Still no DELETE of `resource_shares` here. The share rows survive by
+     * design: restoring the entry restores the sharing with it, which is what a
+     * teacher who undid a mistake expects.
      */
-    await db.delete('resources', {
-      filters: [
-        ['id', 'eq', id],
-        ['workspace_id', 'eq', ctx.principal.membership.workspaceId],
-        ['owner_id', 'eq', ctx.principal.user.userId],
-      ],
-    });
+    /*
+     * Through `app_trash_item`, not a direct update of the column.
+     *
+     * An ordinary UPDATE cannot set `deleted_at`: Postgres requires the NEW
+     * row to satisfy the SELECT policy, and that policy is exactly what
+     * `deleted_at` switches off -- so the statement is refused with "new row
+     * violates row-level security policy". Migration 0030 explains it at
+     * length. The function is `security definer` and re-checks the owner and
+     * the membership itself.
+     */
+    await db.rpc<boolean>('app_trash_item', { p_kind: 'resource', p_id: id });
 
     /*
      * NOT audited. Removing your own saved link is ordinary housekeeping, and
@@ -260,16 +281,78 @@ export function registerResourceRoutes(router: Router<AuthedContext>): void {
     const owner = ctx.principal.user.userId;
     const db = userClient(ctx.principal, ctx.env);
 
-    const existing = await db.select<{ id: string }>('attachments', {
-      select: 'id',
-      filters: [
-        ['workspace_id', 'eq', ws],
-        ['owner_id', 'eq', owner],
-      ],
-      limit: LIMITS.attachmentsPerLesson * 50,
-    });
-    if (existing.length >= LIMITS.attachmentsPerLesson * 50) {
-      throw new ApiError('payload_too_large', { detail: 'attachment quota reached' });
+    /*
+     * The per-teacher ceiling on attachments across the whole workspace.
+     * Unchanged at 500; named because it is now referenced three times.
+     */
+    const quota = LIMITS.attachmentsPerLesson * 50;
+
+    /*
+     * FILES IN THE TRASH DO NOT COUNT TOWARDS THE QUOTA, by the owner's
+     * decision, and that is why this is two reads where it used to be one.
+     *
+     * `attachments` has no `deleted_at` of its own: 0030 put the trash on the
+     * LESSON. So "is this file in the trash?" is a question about the row's
+     * parent, and these are the only two kinds of file a teacher can have that
+     * are NOT in the trash:
+     *
+     *   1. files hanging on no lesson at all -- nothing can have trashed them;
+     *   2. files on a lesson that is still live.
+     *
+     * The second read uses PostgREST's `!inner` embed, so an attachment
+     * survives the join only if its lesson does. The embedded
+     * `deleted_at is null` is stated explicitly rather than left to
+     * `lessons_select_own`: this read goes through `userClient`, so RLS really
+     * is applying the same predicate, but nobody should have to know that to
+     * see why the number is right. It is also the shape that fails loudly --
+     * a wrong embed name makes PostgREST answer 400, which surfaces as a 500,
+     * instead of quietly counting rows that should not be there.
+     *
+     * Two reads rather than one left embed on purpose. A left embed would
+     * return `lessons: null` both for a trashed lesson and for no lesson at
+     * all, leaving the Worker to re-implement the join in JavaScript off a
+     * value whose shape (`null` or `[]`) decides the answer -- and the wrong
+     * guess there is silently permissive. One extra subrequest out of the free
+     * plan's 50 is the cheaper half of that trade.
+     *
+     * Each read is capped at the ceiling, which keeps the sum bounded without
+     * changing the comparison: if either part alone reaches the ceiling the
+     * total does too, and otherwise both parts are exact.
+     */
+    const [looseFiles, filesOnLiveLessons] = await Promise.all([
+      db.select<{ id: string }>('attachments', {
+        select: 'id',
+        filters: [
+          ['workspace_id', 'eq', ws],
+          ['owner_id', 'eq', owner],
+          // The precedent for an IS NULL filter is `['resolved_at', 'is', null]`
+          // in worker/routes/work.ts; `encodeFilterValue` renders it as `is.null`.
+          ['lesson_id', 'is', null],
+        ],
+        limit: quota,
+      }),
+      db.select<{ id: string }>('attachments', {
+        select: 'id,lessons!inner(id)',
+        filters: [
+          ['workspace_id', 'eq', ws],
+          ['owner_id', 'eq', owner],
+          ['lessons.deleted_at', 'is', null],
+        ],
+        limit: quota,
+      }),
+    ]);
+
+    if (looseFiles.length + filesOnLiveLessons.length >= quota) {
+      /*
+       * `detail` never reaches the client (shared/errors.ts), so this sentence
+       * is for whoever reads the log. The teacher's wording lives in
+       * `uploadMessage` in src/components/Attachments.tsx, and it already says
+       * the right thing -- remove a file you no longer need -- which stays true
+       * now that trashing one frees the allowance immediately.
+       */
+      throw new ApiError('payload_too_large', {
+        detail: `attachment quota reached: ${quota} live files; trashed files are excluded`,
+      });
     }
 
     /*

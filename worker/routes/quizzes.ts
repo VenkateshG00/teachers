@@ -108,11 +108,24 @@ export function registerQuizRoutes(router: Router<AuthedContext>): void {
   router.get('/api/quizzes/:id/presentation', async (ctx, params) => {
     const id = requireUuid(params, 'id');
     const db = userClient(ctx.principal, ctx.env);
+    /*
+     * `deleted_at is null` is asked for here as well as in the policy, and the
+     * duplication is deliberate -- the same reasoning as the lesson
+     * presentation route.
+     *
+     * 0030 already covers this arm through `quizzes_select_own`. This is not a
+     * doubt about the policy; it is the boundary CLAUDE.md rule 3 names, the
+     * only door into Class Mode and the printed sheet, where the cost of
+     * being wrong is a trashed quiz in front of a class. The condition is
+     * therefore visible in the code a reviewer reads, not only in a policy
+     * they must go and look up.
+     */
     const [row] = await db.select<QuizRow>('quizzes', {
       select: 'id,title,body',
       filters: [
         ['id', 'eq', id],
         ['workspace_id', 'eq', ctx.principal.membership.workspaceId],
+        ['deleted_at', 'is', null],
       ],
       limit: 1,
     });
@@ -120,6 +133,11 @@ export function registerQuizRoutes(router: Router<AuthedContext>): void {
     // owner-only since migration 0009, and a colleague must still be able to
     // project a quiz that was shared with them. The sanitised copy already has
     // every `answer` stripped in SQL.
+    //
+    // As there, this arm cannot carry the explicit test: `app_shared_quiz` is
+    // `security definer` and returns no `deleted_at`, so its liveness check is
+    // necessarily the one 0030 put inside the function body, for the quiz and
+    // for the joined library entry.
     const source =
       row ??
       (
@@ -245,15 +263,85 @@ export function registerQuizRoutes(router: Router<AuthedContext>): void {
     return json({ quiz: rows[0] });
   });
 
+  /**
+   * A SOFT delete (migration 0030) -- and the one delete in the product that
+   * can be REFUSED.
+   */
   router.delete('/api/quizzes/:id', async (ctx, params) => {
     const id = requireUuid(params, 'id');
     const db = userClient(ctx.principal, ctx.env);
-    await db.delete('quizzes', {
+
+    /*
+     * A quiz that has recorded results is part of the term's record, and
+     * cannot be trashed.
+     *
+     * `quiz_results` rows are not hidden by anything 0030 does -- they are
+     * their own rows, with their own policy, and they feed the weekly review,
+     * the term report's weighted average and the CSV export. Trash the quiz
+     * and every sitting still counts towards those numbers, but the quiz's
+     * title can no longer be read: the export prints a BLANK quiz name in the
+     * school's record of the term, and the average it contributes to can no
+     * longer be explained to anybody. A hard delete at least cascaded the
+     * results away honestly; a soft delete would leave a figure with no name
+     * behind it.
+     *
+     * So the refusal points at `archived`, which already does exactly what
+     * the teacher wants -- the quiz leaves their lists, the results stay
+     * intact. Same reasoning as classes and subjects: where a downstream
+     * record exists, archiving is right and deleting is not.
+     *
+     * Existence, not a true count: one row is enough to refuse, and there is
+     * no cheaper question to ask of PostgREST through this client.
+     */
+    const [recorded] = await db.select<{ id: string }>('quiz_results', {
+      select: 'id',
       filters: [
-        ['id', 'eq', id],
+        ['quiz_id', 'eq', id],
         ['workspace_id', 'eq', ctx.principal.membership.workspaceId],
       ],
+      limit: 1,
     });
+
+    if (recorded) {
+      /*
+       * Its own code, so every client can show the sentence without digging
+       * through `fields`.
+       *
+       * This was `conflict` with the copy in `fields.quiz` while
+       * `shared/errors.ts` was outside the change that introduced the refusal.
+       * `conflict`'s own message talks about reloading a stale version, which
+       * is the wrong advice: nothing here is stale, and the quiz editor's
+       * conflict branch would have offered "Reopen it" to a teacher whose
+       * problem is that the quiz is part of the term's record.
+       */
+      throw new ApiError('quiz_has_results', {
+        detail: `quiz ${id} has recorded results`,
+      });
+    }
+
+    /*
+     * id + workspace only: the update policy's USING clause requires
+     * `owner_id = auth.uid()`, an active membership and `deleted_at is null`,
+     * so a colleague's quiz and an already-trashed one match nothing. Nothing
+     * cascades, by design -- `quiz_results` survives until `app_purge_trash`
+     * runs, 30 days later, on a quiz that by then has none.
+     */
+    /*
+     * Through `app_trash_item`, not a direct update of the column.
+     *
+     * An ordinary UPDATE cannot set `deleted_at`: Postgres requires the NEW
+     * row to satisfy the SELECT policy, and that policy is exactly what
+     * `deleted_at` switches off -- so the statement is refused with "new row
+     * violates row-level security policy". Migration 0030 explains it at
+     * length. The function is `security definer` and re-checks the owner and
+     * the membership itself.
+     */
+    const trashed = await db.rpc<boolean>('app_trash_item', { p_kind: 'quiz', p_id: id });
+
+    // Still 204 when nothing matched, as the hard delete was: a second tap on
+    // a slow connection, or the offline queue replaying, is a no-op and not an
+    // error about a quiz the teacher has already thrown away.
+    if (!trashed) ctx.log.info({ code: 'trash.quiz.noop' });
     return noContent();
   });
 

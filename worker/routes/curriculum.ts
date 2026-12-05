@@ -404,20 +404,46 @@ export function registerCurriculumRoutes(router: Router<AuthedContext>): void {
     const id = requireUuid(params, 'id');
     const db = userClient(ctx.principal, ctx.env);
     /*
+     * A SOFT delete since 0030: the row is marked, not destroyed, and the
+     * teacher has 30 days to restore it before the scheduled purge removes it.
+     *
+     * Why an UPDATE is enough to hide it. 0030 added `deleted_at is null` to
+     * `syllabus_topics_select_own` (and to the Super Admin's widened read), so
+     * the row vanishes from every reader in the Worker without one of them
+     * being touched. That is deliberate: the previous reversible-removal
+     * feature in this file -- `archived` on classes, a few hundred lines up --
+     * is filtered in the handlers instead, there are three hand-written copies
+     * of that filter, and it has already failed twice. A trash has around
+     * thirty readers; remembering was never going to work.
+     *
+     * The predicate also went into the UPDATE policy's USING clause, which is
+     * why a trashed topic cannot be edited back to life through a direct
+     * PostgREST call -- restore is `app_restore_item`, one audited path.
+     *
      * Owner-scoped, not merely workspace-scoped: a syllabus topic is one
      * teacher's plan for their own class, and a colleague deleting it would
      * remove coverage history they cannot see the consequences of.
      *
-     * Lessons reference the topic with ON DELETE SET NULL, so a teacher's
-     * written work survives this -- it just stops being attached to a topic.
+     * Lessons keep their `topic_id`, because nothing is deleted and the ON
+     * DELETE SET NULL cascade therefore does not fire. A restored topic comes
+     * back with the lessons still attached to it, which is the point.
      */
-    await db.delete('syllabus_topics', {
-      filters: [
-        ['id', 'eq', id],
-        ['workspace_id', 'eq', ctx.principal.membership.workspaceId],
-        ['owner_id', 'eq', ctx.principal.user.userId],
-      ],
-    });
+    /*
+     * Through `app_trash_item`, not a direct update of the column.
+     *
+     * An ordinary UPDATE cannot set `deleted_at`: Postgres requires the NEW
+     * row to satisfy the SELECT policy, and that policy is exactly what
+     * `deleted_at` switches off -- so the statement is refused with "new row
+     * violates row-level security policy". Migration 0030 explains it at
+     * length. The function is `security definer` and re-checks the owner and
+     * the membership itself.
+     */
+    await db.rpc<boolean>('app_trash_item', { p_kind: 'topic', p_id: id });
+    /*
+     * Still 204, and still silent about whether a row matched. The route was
+     * idempotent before and stays so: deleting an id that is already in the
+     * trash is not an error a teacher can act on.
+     */
     return noContent();
   });
 

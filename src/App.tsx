@@ -42,6 +42,7 @@ import { QuizzesScreen } from './screens/Quizzes.js';
 import { QuizEditorScreen } from './screens/QuizEditor.js';
 import { ClassHistoryScreen } from './screens/ClassHistory.js';
 import { MoreScreen } from './screens/More.js';
+import { TrashScreen } from './screens/Trash.js';
 import { Chatbot } from './components/Chatbot.js';
 import { OfficeBoundary, WrongDoorScreen, OfficeLoadingScreen } from './screens/WrongDoor.js';
 import {
@@ -444,6 +445,18 @@ function Sidebar(): ReactNode {
       >
         <span aria-hidden="true">⬇</span> Downloads
       </Link>
+      {/*
+       * Last in the group, because it is the one a teacher only wants when
+       * something has already gone wrong. It is still in the sidebar: without
+       * it the only way in at 900px and up would be to type the address.
+       */}
+      <Link
+        to="/trash"
+        className="sidebar-item"
+        aria-current={isActive('/trash', route.path) ? 'page' : undefined}
+      >
+        <span aria-hidden="true">⊘</span> Trash
+      </Link>
 
       {/*
        * The "School" group that used to sit here has moved to /office.
@@ -501,6 +514,16 @@ function Routes(): ReactNode {
   if (route.path === '/quizzes') return <QuizzesScreen />;
   if (route.path === '/history') return <ClassHistoryScreen />;
   if (route.path === '/more') return <MoreScreen />;
+  /*
+   * The teacher door, not the office.
+   *
+   * A trash holds one teacher's own deleted work, and migration 0030 narrowed
+   * even the Owner's widened read to exclude it -- so there is nobody the
+   * office could show this to. Reached from More and from the sidebar rather
+   * than from the tab bar: five slots is the most a phone fits, and this is a
+   * screen a teacher opens when something has gone wrong, not every day.
+   */
+  if (route.path === '/trash') return <TrashScreen />;
 
   const lesson = matchPath('/lessons/:id', route.path);
   if (lesson) return <LessonEditorScreen lessonId={lesson.id!} />;

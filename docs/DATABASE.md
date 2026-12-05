@@ -212,21 +212,22 @@ Workspace-wide academic calendar, managed by the Super Admin.
 
 #### `syllabus_topics`
 
-| Column                     | Type           | Notes                                                            |
-| -------------------------- | -------------- | ---------------------------------------------------------------- |
-| `id`                       | `uuid`         | PK                                                               |
-| `workspace_id`             | `uuid`         | not null, FK → `workspaces` CASCADE                              |
-| `owner_id`                 | `uuid`         | not null, FK → `auth.users` CASCADE                              |
-| `subject_id`               | `uuid`         | not null, FK → `subjects` RESTRICT                               |
-| `class_id`                 | `uuid`         | nullable, FK → `classes` `ON DELETE SET NULL`                    |
-| `term_id`                  | `uuid`         | nullable, FK → `terms` SET NULL                                  |
-| `unit`                     | `text`         | not null, default `''`, max 120                                  |
-| `title`                    | `text`         | not null, trimmed 1–200                                          |
-| `title_te`                 | `text`         | not null, default `''`, max 200                                  |
-| `objectives`               | `jsonb`        | not null, default `'[]'`; must be an array of at most 10 entries |
-| `sequence`                 | `integer`      | not null, default 0, 0–999                                       |
-| `status`                   | `topic_status` | not null, default `'not_started'`                                |
-| `created_at`, `updated_at` | `timestamptz`  | not null, default `now()`                                        |
+| Column                     | Type           | Notes                                                                         |
+| -------------------------- | -------------- | ----------------------------------------------------------------------------- |
+| `id`                       | `uuid`         | PK                                                                            |
+| `workspace_id`             | `uuid`         | not null, FK → `workspaces` CASCADE                                           |
+| `owner_id`                 | `uuid`         | not null, FK → `auth.users` CASCADE                                           |
+| `subject_id`               | `uuid`         | not null, FK → `subjects` RESTRICT                                            |
+| `class_id`                 | `uuid`         | nullable, FK → `classes` `ON DELETE SET NULL`                                 |
+| `term_id`                  | `uuid`         | nullable, FK → `terms` SET NULL                                               |
+| `unit`                     | `text`         | not null, default `''`, max 120                                               |
+| `title`                    | `text`         | not null, trimmed 1–200                                                       |
+| `title_te`                 | `text`         | not null, default `''`, max 200                                               |
+| `objectives`               | `jsonb`        | not null, default `'[]'`; must be an array of at most 10 entries              |
+| `sequence`                 | `integer`      | not null, default 0, 0–999                                                    |
+| `status`                   | `topic_status` | not null, default `'not_started'`                                             |
+| `created_at`, `updated_at` | `timestamptz`  | not null, default `now()`                                                     |
+| `deleted_at`               | `timestamptz`  | nullable — null means live; set means in the trash, purged 30 days later (§9) |
 
 ### 4.3 Schedule — [0003_schedule.sql](../supabase/migrations/0003_schedule.sql)
 
@@ -341,41 +342,43 @@ unrepresentable rather than being a policy mistake waiting to happen.
 
 #### `lessons`
 
-| Column                     | Type             | Notes                                                               |
-| -------------------------- | ---------------- | ------------------------------------------------------------------- |
-| `id`                       | `uuid`           | PK                                                                  |
-| `workspace_id`             | `uuid`           | not null, FK → `workspaces` CASCADE                                 |
-| `owner_id`                 | `uuid`           | not null, FK → `auth.users` CASCADE                                 |
-| `subject_id`               | `uuid`           | not null, FK → `subjects` RESTRICT                                  |
-| `class_id`                 | `uuid`           | nullable, FK → `classes` SET NULL                                   |
-| `topic_id`                 | `uuid`           | nullable, FK → `syllabus_topics` SET NULL                           |
-| `term_id`                  | `uuid`           | nullable, FK → `terms` SET NULL                                     |
-| `title`                    | `text`           | not null, trimmed 1–200                                             |
-| `period_key`               | `text`           | nullable, max 120 — `slot:<uuid>:<date>` or `extra:<uuid>`          |
-| `period_date`              | `date`           | nullable                                                            |
-| `duration_minutes`         | `integer`        | not null, default 40, 5–240                                         |
-| `body`                     | `jsonb`          | not null — the section-keyed `LessonBody`                           |
-| `status`                   | `content_status` | not null, default `'draft'`                                         |
-| `version`                  | `integer`        | not null, default 0 — optimistic concurrency, maintained by trigger |
-| `created_at`, `updated_at` | `timestamptz`    | not null, default `now()`                                           |
+| Column                     | Type             | Notes                                                                         |
+| -------------------------- | ---------------- | ----------------------------------------------------------------------------- |
+| `id`                       | `uuid`           | PK                                                                            |
+| `workspace_id`             | `uuid`           | not null, FK → `workspaces` CASCADE                                           |
+| `owner_id`                 | `uuid`           | not null, FK → `auth.users` CASCADE                                           |
+| `subject_id`               | `uuid`           | not null, FK → `subjects` RESTRICT                                            |
+| `class_id`                 | `uuid`           | nullable, FK → `classes` SET NULL                                             |
+| `topic_id`                 | `uuid`           | nullable, FK → `syllabus_topics` SET NULL                                     |
+| `term_id`                  | `uuid`           | nullable, FK → `terms` SET NULL                                               |
+| `title`                    | `text`           | not null, trimmed 1–200                                                       |
+| `period_key`               | `text`           | nullable, max 120 — `slot:<uuid>:<date>` or `extra:<uuid>`                    |
+| `period_date`              | `date`           | nullable                                                                      |
+| `duration_minutes`         | `integer`        | not null, default 40, 5–240                                                   |
+| `body`                     | `jsonb`          | not null — the section-keyed `LessonBody`                                     |
+| `status`                   | `content_status` | not null, default `'draft'`                                                   |
+| `version`                  | `integer`        | not null, default 0 — optimistic concurrency, maintained by trigger           |
+| `created_at`, `updated_at` | `timestamptz`    | not null, default `now()`                                                     |
+| `deleted_at`               | `timestamptz`    | nullable — null means live; set means in the trash, purged 30 days later (§9) |
 
 #### `quizzes`
 
-| Column                     | Type             | Notes                                               |
-| -------------------------- | ---------------- | --------------------------------------------------- |
-| `id`                       | `uuid`           | PK                                                  |
-| `workspace_id`             | `uuid`           | not null, FK → `workspaces` CASCADE                 |
-| `owner_id`                 | `uuid`           | not null, FK → `auth.users` CASCADE                 |
-| `subject_id`               | `uuid`           | not null, FK → `subjects` RESTRICT                  |
-| `class_id`                 | `uuid`           | nullable, FK → `classes` SET NULL                   |
-| `topic_id`                 | `uuid`           | nullable, FK → `syllabus_topics` SET NULL           |
-| `term_id`                  | `uuid`           | nullable, FK → `terms` SET NULL                     |
-| `lesson_id`                | `uuid`           | nullable, FK → `lessons` SET NULL                   |
-| `title`                    | `text`           | not null, trimmed 1–200                             |
-| `body`                     | `jsonb`          | not null — `QuizBody`, **including the answer key** |
-| `status`                   | `content_status` | not null, default `'draft'`                         |
-| `version`                  | `integer`        | not null, default 0                                 |
-| `created_at`, `updated_at` | `timestamptz`    | not null, default `now()`                           |
+| Column                     | Type             | Notes                                                                         |
+| -------------------------- | ---------------- | ----------------------------------------------------------------------------- |
+| `id`                       | `uuid`           | PK                                                                            |
+| `workspace_id`             | `uuid`           | not null, FK → `workspaces` CASCADE                                           |
+| `owner_id`                 | `uuid`           | not null, FK → `auth.users` CASCADE                                           |
+| `subject_id`               | `uuid`           | not null, FK → `subjects` RESTRICT                                            |
+| `class_id`                 | `uuid`           | nullable, FK → `classes` SET NULL                                             |
+| `topic_id`                 | `uuid`           | nullable, FK → `syllabus_topics` SET NULL                                     |
+| `term_id`                  | `uuid`           | nullable, FK → `terms` SET NULL                                               |
+| `lesson_id`                | `uuid`           | nullable, FK → `lessons` SET NULL                                             |
+| `title`                    | `text`           | not null, trimmed 1–200                                                       |
+| `body`                     | `jsonb`          | not null — `QuizBody`, **including the answer key**                           |
+| `status`                   | `content_status` | not null, default `'draft'`                                                   |
+| `version`                  | `integer`        | not null, default 0                                                           |
+| `created_at`, `updated_at` | `timestamptz`    | not null, default `now()`                                                     |
+| `deleted_at`               | `timestamptz`    | nullable — null means live; set means in the trash, purged 30 days later (§9) |
 
 The answer key is never served to a student-facing view: `toPresentationQuiz` in
 [shared/present.ts](../shared/present.ts) builds the projector payload without it, and
@@ -468,22 +471,23 @@ is stored where it is known and left empty otherwise, rather than guessed.
 
 #### `resources`
 
-| Column                     | Type              | Notes                                                              |
-| -------------------------- | ----------------- | ------------------------------------------------------------------ |
-| `id`                       | `uuid`            | PK                                                                 |
-| `workspace_id`             | `uuid`            | not null, FK → `workspaces` CASCADE                                |
-| `owner_id`                 | `uuid`            | not null, FK → `auth.users` CASCADE                                |
-| `kind`                     | `text`            | not null, CHECK in (`lesson`, `quiz`, `worksheet`, `link`, `file`) |
-| `title`                    | `text`            | not null, trimmed 1–200                                            |
-| `url`                      | `text`            | nullable, max 2000                                                 |
-| `lesson_id`                | `uuid`            | nullable, FK → `lessons` CASCADE                                   |
-| `quiz_id`                  | `uuid`            | nullable, FK → `quizzes` CASCADE                                   |
-| `attachment_id`            | `uuid`            | nullable — **no foreign key**, see note below                      |
-| `subject_id`               | `uuid`            | nullable, FK → `subjects` SET NULL                                 |
-| `grade`                    | `text`            | not null, default `''`, max 20                                     |
-| `language`                 | `output_language` | not null, default `'en'`                                           |
-| `notes`                    | `text`            | not null, default `''`, max 5000                                   |
-| `created_at`, `updated_at` | `timestamptz`     | not null, default `now()`                                          |
+| Column                     | Type              | Notes                                                                         |
+| -------------------------- | ----------------- | ----------------------------------------------------------------------------- |
+| `id`                       | `uuid`            | PK                                                                            |
+| `workspace_id`             | `uuid`            | not null, FK → `workspaces` CASCADE                                           |
+| `owner_id`                 | `uuid`            | not null, FK → `auth.users` CASCADE                                           |
+| `kind`                     | `text`            | not null, CHECK in (`lesson`, `quiz`, `worksheet`, `link`, `file`)            |
+| `title`                    | `text`            | not null, trimmed 1–200                                                       |
+| `url`                      | `text`            | nullable, max 2000                                                            |
+| `lesson_id`                | `uuid`            | nullable, FK → `lessons` CASCADE                                              |
+| `quiz_id`                  | `uuid`            | nullable, FK → `quizzes` CASCADE                                              |
+| `attachment_id`            | `uuid`            | nullable — **no foreign key**, see note below                                 |
+| `subject_id`               | `uuid`            | nullable, FK → `subjects` SET NULL                                            |
+| `grade`                    | `text`            | not null, default `''`, max 20                                                |
+| `language`                 | `output_language` | not null, default `'en'`                                                      |
+| `notes`                    | `text`            | not null, default `''`, max 5000                                              |
+| `created_at`, `updated_at` | `timestamptz`     | not null, default `now()`                                                     |
+| `deleted_at`               | `timestamptz`     | nullable — null means live; set means in the trash, purged 30 days later (§9) |
 
 `attachment_id` is declared as a plain `uuid` with no `references attachments (id)`.
 `resources` is created before `attachments` in the same migration, so a forward
@@ -714,27 +718,28 @@ Delete semantics, stated deliberately:
 
 ### 6.1 Unique keys
 
-| Table                   | Constraint                                                                                                                  | What it guarantees                                                                                              |
-| ----------------------- | --------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| `memberships`           | `memberships_unique_user (workspace_id, user_id)`                                                                           | a person belongs to a workspace once                                                                            |
-| `memberships`           | `memberships_unique_invite (workspace_id, invited_email)`                                                                   | one outstanding invitation per address                                                                          |
-| `subjects`              | `subjects_code_unique (workspace_id, code)`                                                                                 | a subject code is unique per school                                                                             |
-| `classes`               | `classes_unique (workspace_id, owner_id, subject_id, grade, section)`                                                       | one teacher does not keep two identical class rows; makes the import idempotent                                 |
-| `terms`                 | `terms_unique (workspace_id, name)`                                                                                         | term names do not collide                                                                                       |
-| `schedule_slots`        | `slots_no_duplicate (workspace_id, owner_id, weekday, start_time, class_id)`                                                | one teacher cannot be in two places at the same moment on the same weekday; re-running an import writes nothing |
-| `period_exceptions`     | `exceptions_unique (slot_id, original_date)`                                                                                | one slot has at most one exception per date; a repeated submission is a `409`, not a stacked exception          |
-| `calendar_days`         | `calendar_days_unique (workspace_id, date)`                                                                                 | one calendar entry per date                                                                                     |
-| `extra_periods`         | `extra_unique (workspace_id, owner_id, date, start_time, class_id)`                                                         | no duplicate one-off period                                                                                     |
-| `carry_forwards`        | `carry_forward_unique (topic_id, from_period_date)`                                                                         | carrying the same topic from the same date twice is the same action                                             |
-| `lessons`               | `lessons_period_unique` — a **partial unique index** on `(workspace_id, owner_id, period_key) where period_key is not null` | one lesson per period per teacher, while still allowing many unattached lessons                                 |
-| `quiz_results`          | `quiz_results_unique (quiz_id, class_id, taken_on)`                                                                         | one result per quiz, class and date                                                                             |
-| `quiz_question_results` | `question_results_unique (result_id, question_id)`                                                                          | one aggregate per question per result                                                                           |
-| `resource_shares`       | `resource_shares_unique (resource_id)`                                                                                      | a resource is shared at most once; unsharing and re-sharing is a delete and an insert                           |
-| `attachments`           | `attachments_path_unique (storage_path)`                                                                                    | one metadata row per stored object                                                                              |
-| `ai_requests`           | `ai_requests_unique (workspace_id, user_id, idempotency_key)`                                                               | the idempotency guarantee itself                                                                                |
-| `push_subscriptions`    | `push_subscriptions_unique (endpoint)`                                                                                      | re-subscribing the same browser updates the row rather than duplicating it                                      |
-| `reminder_runs`         | `reminder_runs_unique (subscription_id, run_date)`                                                                          | one reminder per subscription per day, however many cron runs overlap                                           |
-| `rate_limits`           | primary key `(bucket, window_start)`                                                                                        | one counter row per bucket per window                                                                           |
+| Table                   | Constraint                                                                                                                                                                                                                                                                                                              | What it guarantees                                                                                                                                                                                                                                                |
+| ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `memberships`           | `memberships_unique_user (workspace_id, user_id)`                                                                                                                                                                                                                                                                       | a person belongs to a workspace once                                                                                                                                                                                                                              |
+| `memberships`           | `memberships_unique_invite (workspace_id, invited_email)`                                                                                                                                                                                                                                                               | one outstanding invitation per address                                                                                                                                                                                                                            |
+| `subjects`              | `subjects_code_unique (workspace_id, code)`                                                                                                                                                                                                                                                                             | a subject code is unique per school                                                                                                                                                                                                                               |
+| `classes`               | `classes_unique (workspace_id, owner_id, subject_id, grade, section)`                                                                                                                                                                                                                                                   | one teacher does not keep two identical class rows; makes the import idempotent                                                                                                                                                                                   |
+| `terms`                 | `terms_unique (workspace_id, name)`                                                                                                                                                                                                                                                                                     | term names do not collide                                                                                                                                                                                                                                         |
+| `syllabus_topics`       | `syllabus_topics_identity_idx` — a **partial unique index** on `(workspace_id, owner_id, subject_id, coalesce(class_id, …), lower(trim(unit)), lower(trim(title))) where deleted_at is null` ([0021](../supabase/migrations/0021_topic_identity.sql), predicate added by [0030](../supabase/migrations/0030_trash.sql)) | re-importing a syllabus does not duplicate a topic. The predicate is what stops a **trashed** topic counting as already present — without it the importer reports the row as a duplicate and silently skips the very topic the teacher is re-importing to recover |
+| `schedule_slots`        | `slots_no_duplicate (workspace_id, owner_id, weekday, start_time, class_id)`                                                                                                                                                                                                                                            | one teacher cannot be in two places at the same moment on the same weekday; re-running an import writes nothing                                                                                                                                                   |
+| `period_exceptions`     | `exceptions_unique (slot_id, original_date)`                                                                                                                                                                                                                                                                            | one slot has at most one exception per date; a repeated submission is a `409`, not a stacked exception                                                                                                                                                            |
+| `calendar_days`         | `calendar_days_unique (workspace_id, date)`                                                                                                                                                                                                                                                                             | one calendar entry per date                                                                                                                                                                                                                                       |
+| `extra_periods`         | `extra_unique (workspace_id, owner_id, date, start_time, class_id)`                                                                                                                                                                                                                                                     | no duplicate one-off period                                                                                                                                                                                                                                       |
+| `carry_forwards`        | `carry_forward_unique (topic_id, from_period_date)`                                                                                                                                                                                                                                                                     | carrying the same topic from the same date twice is the same action                                                                                                                                                                                               |
+| `lessons`               | `lessons_period_unique` — a **partial unique index** on `(workspace_id, owner_id, period_key) where period_key is not null and deleted_at is null` (the `deleted_at` half added by [0030](../supabase/migrations/0030_trash.sql))                                                                                       | one lesson per period per teacher, while still allowing many unattached lessons. Without `deleted_at is null` a trashed lesson keeps its period slot and blocks its own replacement with "That already exists." — about a lesson the teacher can no longer see    |
+| `quiz_results`          | `quiz_results_unique (quiz_id, class_id, taken_on)`                                                                                                                                                                                                                                                                     | one result per quiz, class and date                                                                                                                                                                                                                               |
+| `quiz_question_results` | `question_results_unique (result_id, question_id)`                                                                                                                                                                                                                                                                      | one aggregate per question per result                                                                                                                                                                                                                             |
+| `resource_shares`       | `resource_shares_unique (resource_id)`                                                                                                                                                                                                                                                                                  | a resource is shared at most once; unsharing and re-sharing is a delete and an insert                                                                                                                                                                             |
+| `attachments`           | `attachments_path_unique (storage_path)`                                                                                                                                                                                                                                                                                | one metadata row per stored object                                                                                                                                                                                                                                |
+| `ai_requests`           | `ai_requests_unique (workspace_id, user_id, idempotency_key)`                                                                                                                                                                                                                                                           | the idempotency guarantee itself                                                                                                                                                                                                                                  |
+| `push_subscriptions`    | `push_subscriptions_unique (endpoint)`                                                                                                                                                                                                                                                                                  | re-subscribing the same browser updates the row rather than duplicating it                                                                                                                                                                                        |
+| `reminder_runs`         | `reminder_runs_unique (subscription_id, run_date)`                                                                                                                                                                                                                                                                      | one reminder per subscription per day, however many cron runs overlap                                                                                                                                                                                             |
+| `rate_limits`           | primary key `(bucket, window_start)`                                                                                                                                                                                                                                                                                    | one counter row per bucket per window                                                                                                                                                                                                                             |
 
 ### 6.2 CHECK constraints
 
@@ -864,17 +869,18 @@ Every index below exists in the migrations. The reason given is the query it ser
 
 ### Curriculum
 
-| Index                                                           | Serves                                                                                               |
-| --------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| `subjects_workspace_idx (workspace_id) where not archived`      | `GET /api/subjects`, which excludes archived rows by default; partial, so archived rows cost nothing |
-| `subjects_owner_idx (owner_id) where owner_id is not null`      | the RLS predicate `owner_id = auth.uid()` for private subjects                                       |
-| `classes_owner_idx (workspace_id, owner_id) where not archived` | `GET /api/classes`, which always filters `archived = false`                                          |
-| `classes_subject_idx (subject_id)`                              | the subject filter, and the `RESTRICT` check on subject delete                                       |
-| `terms_range_idx (workspace_id, start_date, end_date)`          | finding the term containing a date                                                                   |
-| `topics_owner_idx (workspace_id, owner_id)`                     | the base topic list and the weekly review's 500-row read                                             |
-| `topics_subject_idx (subject_id, sequence)`                     | the syllabus view, which orders by `sequence` within a subject                                       |
-| `topics_class_idx (class_id) where class_id is not null`        | the `classId` filter on `GET /api/topics`                                                            |
-| `topics_status_idx (workspace_id, owner_id, status)`            | coverage counting, which groups on `status`                                                          |
+| Index                                                                             | Serves                                                                                               |
+| --------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `subjects_workspace_idx (workspace_id) where not archived`                        | `GET /api/subjects`, which excludes archived rows by default; partial, so archived rows cost nothing |
+| `subjects_owner_idx (owner_id) where owner_id is not null`                        | the RLS predicate `owner_id = auth.uid()` for private subjects                                       |
+| `classes_owner_idx (workspace_id, owner_id) where not archived`                   | `GET /api/classes`, which always filters `archived = false`                                          |
+| `classes_subject_idx (subject_id)`                                                | the subject filter, and the `RESTRICT` check on subject delete                                       |
+| `terms_range_idx (workspace_id, start_date, end_date)`                            | finding the term containing a date                                                                   |
+| `topics_owner_idx (workspace_id, owner_id)`                                       | the base topic list and the weekly review's 500-row read                                             |
+| `topics_subject_idx (subject_id, sequence)`                                       | the syllabus view, which orders by `sequence` within a subject                                       |
+| `topics_class_idx (class_id) where class_id is not null`                          | the `classId` filter on `GET /api/topics`                                                            |
+| `topics_status_idx (workspace_id, owner_id, status)`                              | coverage counting, which groups on `status`                                                          |
+| `syllabus_topics_trashed_idx (owner_id, deleted_at) where deleted_at is not null` | `app_trash_list` and `app_trash_due` ([0030](../supabase/migrations/0030_trash.sql))                 |
 
 ### Schedule
 
@@ -890,28 +896,31 @@ Every index below exists in the migrations. The reason given is the query it ser
 
 ### Content
 
-| Index                                                                                    | Serves                                                                                                                |
-| ---------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| `lessons_owner_idx (workspace_id, owner_id, updated_at desc)`                            | `GET /api/lessons`, which orders `updated_at.desc`; the descending column matches the sort so no extra sort is needed |
-| `lessons_period_idx (workspace_id, owner_id, period_date) where period_date is not null` | the lesson lookup inside `loadTeachingDays`                                                                           |
-| `lessons_subject_idx (subject_id)`                                                       | the subject filter and the `RESTRICT` check                                                                           |
-| `lessons_topic_idx (topic_id) where topic_id is not null`                                | joining a lesson to its topic for the review                                                                          |
-| `lessons_period_unique` (unique, partial)                                                | both the one-lesson-per-period rule and the `period_key` lookup                                                       |
-| `quizzes_owner_idx (workspace_id, owner_id, updated_at desc)`                            | `GET /api/quizzes` ordering                                                                                           |
-| `quizzes_subject_idx (subject_id)`                                                       | subject filter                                                                                                        |
-| `quizzes_lesson_idx (lesson_id) where lesson_id is not null`                             | finding the quiz attached to a lesson                                                                                 |
-| `quiz_results_owner_idx (workspace_id, owner_id, taken_on desc)`                         | `GET /api/quiz-results` ordering and the review's date window                                                         |
-| `quiz_results_class_idx (class_id, taken_on desc)`                                       | per-class result history                                                                                              |
-| `class_logs_owner_idx (workspace_id, owner_id, taught_on desc)`                          | `GET /api/class-logs` ordering                                                                                        |
-| `class_logs_class_idx (class_id, taught_on desc)`                                        | per-class log history                                                                                                 |
-| `class_logs_topic_idx (topic_id) where topic_id is not null`                             | grouping recurring mistakes by topic in the review                                                                    |
-| `tasks_owner_idx (workspace_id, owner_id, completed, due_date)`                          | the exact order `GET /api/tasks` requests (`completed.asc,due_date.asc`) and the due-task read on Today               |
-| `quotes_active_idx (workspace_id) where active`                                          | the board-quote read, which always filters `active = true`                                                            |
-| `resources_owner_idx (workspace_id, owner_id, updated_at desc)`                          | the library listing                                                                                                   |
-| `resources_subject_idx (subject_id) where subject_id is not null`                        | the subject filter on the library                                                                                     |
-| `resource_shares_ws_idx (workspace_id)`                                                  | the shared-id set the library listing builds, and the `EXISTS` sub-query in three RLS policies                        |
-| `attachments_owner_idx (workspace_id, owner_id)`                                         | the per-owner quota count before issuing an upload URL                                                                |
-| `attachments_lesson_idx (lesson_id) where lesson_id is not null`                         | a lesson's attachments                                                                                                |
+| Index                                                                                    | Serves                                                                                                                                                                                                  |
+| ---------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `lessons_owner_idx (workspace_id, owner_id, updated_at desc)`                            | `GET /api/lessons`, which orders `updated_at.desc`; the descending column matches the sort so no extra sort is needed                                                                                   |
+| `lessons_period_idx (workspace_id, owner_id, period_date) where period_date is not null` | the lesson lookup inside `loadTeachingDays`                                                                                                                                                             |
+| `lessons_subject_idx (subject_id)`                                                       | the subject filter and the `RESTRICT` check                                                                                                                                                             |
+| `lessons_topic_idx (topic_id) where topic_id is not null`                                | joining a lesson to its topic for the review                                                                                                                                                            |
+| `lessons_period_unique` (unique, partial)                                                | both the one-lesson-per-period rule and the `period_key` lookup, for live rows only (§6.1)                                                                                                              |
+| `quizzes_owner_idx (workspace_id, owner_id, updated_at desc)`                            | `GET /api/quizzes` ordering                                                                                                                                                                             |
+| `quizzes_subject_idx (subject_id)`                                                       | subject filter                                                                                                                                                                                          |
+| `quizzes_lesson_idx (lesson_id) where lesson_id is not null`                             | finding the quiz attached to a lesson                                                                                                                                                                   |
+| `quiz_results_owner_idx (workspace_id, owner_id, taken_on desc)`                         | `GET /api/quiz-results` ordering and the review's date window                                                                                                                                           |
+| `quiz_results_class_idx (class_id, taken_on desc)`                                       | per-class result history                                                                                                                                                                                |
+| `class_logs_owner_idx (workspace_id, owner_id, taught_on desc)`                          | `GET /api/class-logs` ordering                                                                                                                                                                          |
+| `class_logs_class_idx (class_id, taught_on desc)`                                        | per-class log history                                                                                                                                                                                   |
+| `class_logs_topic_idx (topic_id) where topic_id is not null`                             | grouping recurring mistakes by topic in the review                                                                                                                                                      |
+| `tasks_owner_idx (workspace_id, owner_id, completed, due_date)`                          | the exact order `GET /api/tasks` requests (`completed.asc,due_date.asc`) and the due-task read on Today                                                                                                 |
+| `quotes_active_idx (workspace_id) where active`                                          | the board-quote read, which always filters `active = true`                                                                                                                                              |
+| `resources_owner_idx (workspace_id, owner_id, updated_at desc)`                          | the library listing                                                                                                                                                                                     |
+| `resources_subject_idx (subject_id) where subject_id is not null`                        | the subject filter on the library                                                                                                                                                                       |
+| `resource_shares_ws_idx (workspace_id)`                                                  | the shared-id set the library listing builds, and the `EXISTS` sub-query in three RLS policies                                                                                                          |
+| `attachments_owner_idx (workspace_id, owner_id)`                                         | the per-owner quota count before issuing an upload URL                                                                                                                                                  |
+| `attachments_lesson_idx (lesson_id) where lesson_id is not null`                         | a lesson's attachments; the purge's storage-path lookup; and the upload-quota count, which uses it to exclude files whose lesson is in the trash                                                        |
+| `lessons_trashed_idx (owner_id, deleted_at) where deleted_at is not null`                | `app_trash_list` and `app_trash_due`. Partial on the **rare** side on purpose: every ordinary query now wants `deleted_at is null` and the trash wants the opposite, so neither path pays for the other |
+| `quizzes_trashed_idx (owner_id, deleted_at) where deleted_at is not null`                | the same, for quizzes                                                                                                                                                                                   |
+| `resources_trashed_idx (owner_id, deleted_at) where deleted_at is not null`              | the same, for library entries                                                                                                                                                                           |
 
 ### Operations
 
@@ -1019,15 +1028,79 @@ its `version`.
 audit trail, and takes effect immediately because every RLS policy re-evaluates
 `app_is_active_member`.
 
-**Hard delete everywhere else.** `DELETE /api/lessons/:id`,
-`/api/quizzes/:id`, `/api/tasks/:id`, `/api/slots/:id`, `/api/exceptions/:id`,
-`/api/attachments/:id`, `/api/push/subscribe`, `/api/admin/invites/:id` and
-`DELETE /api/resources/:id/share` all remove rows. `import_previews` is deleted after a
-commit so a preview is single-use. `ai_requests`, `import_previews`, old `rate_limits`
-and `reminder_runs` older than 90 days are deleted by `app_prune_ephemeral`.
+**A 30-day trash.** `deleted_at timestamptz`, nullable, null meaning live, exists on
+exactly four tables — `lessons`, `quizzes`, `syllabus_topics` and `resources`
+([0030_trash.sql](../supabase/migrations/0030_trash.sql)). `DELETE /api/lessons/:id`,
+`/api/quizzes/:id`, `/api/topics/:id` and `/api/resources/:id` set it instead of removing
+the row. The row stays, invisible, for 30 days — `app_trash_retention_days()`, one number
+in one place — and the 15-minute cron then purges it for good. A teacher may restore an
+item or empty the trash early (§12.8, and `GET /api/trash` in [docs/API.md](API.md)).
 
-There is no `deleted_at` column anywhere in the schema, and no recycle bin. A deleted
-lesson is gone; recovery is a restore from
+`classes` and `subjects` are deliberately **not** part of this. They already archive
+reversibly, and two recovery systems for one idea is how a teacher ends up looking in the
+wrong place. Tasks, timetable slots and holidays are out for a different reason: they take
+seconds to recreate, and a trash full of them is a trash nobody reads.
+
+A quiz that has recorded `quiz_results` **cannot be trashed at all.** Results are their
+own rows with their own policy, and they feed the weekly review, the term report's
+weighted average and the CSV export; hiding the quiz would leave a figure in the school's
+record of the term with a blank name against it. The refusal lives in
+[worker/routes/quizzes.ts](../worker/routes/quizzes.ts) and points at `archived`, which
+does what the teacher wanted anyway. Same reasoning as `classes`: where a downstream
+record exists, archiving is right and deleting is not.
+
+**"Invisible" is enforced in the SELECT policies, not in the handlers.** This is the
+decision the whole feature rests on. The `archived` flag above is filtered in the route —
+three hand-written copies of `['archived','eq',false]` — and that pattern has already
+failed twice here. A trash has around thirty readers across the Worker, so the predicate
+goes where no query written next year can forget it: CLAUDE.md rule 1 and
+[ADR-002](adr/ADR-002-rls-as-enforcement.md) applied rather than quoted.
+
+What 0030 amends, all of it keeping its `app_is_active_member(workspace_id)` clause:
+
+| Policy                                                                                           | Change                                                                                                                                                                                         |
+| ------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `lessons_select_own`, `quizzes_select_own`, `syllabus_topics_select_own`, `resources_select_own` | `and deleted_at is null`. A trashed row is invisible to its own owner, which is why reading the trash needs a function.                                                                        |
+| `lessons_update_own`, `quizzes_update_own`, `syllabus_topics_update_own`, `resources_update_own` | `and deleted_at is null` in `USING`, so a row nobody can see cannot be quietly edited through a direct PostgREST call. `WITH CHECK` is untouched — `resources` keeps its 0009 ownership tests. |
+| `lessons_select_super_admin`, `syllabus_topics_select_super_admin`                               | narrowed the same way. The Owner's widened read (0028) was about running the school, not about looking through a teacher's bin.                                                                |
+| `resources_select_shared`                                                                        | narrowed. A hard delete cascaded `resources` → `resource_shares` and revoked a colleague's access; a soft delete fires **neither** cascade, so without this a trashed entry stays shared.      |
+| `app_shared_lesson`, `app_shared_quiz`                                                           | not policies but `security definer` functions that read past RLS by design (§12.6). Both now require the content row **and** the joined `resources` row to be live — CLAUDE.md rule 3.         |
+| the DELETE policies                                                                              | untouched. The purge runs as the service role, and a teacher emptying their trash goes through `app_empty_trash`.                                                                              |
+
+**Four consequences, each worth knowing before writing a query here:**
+
+1. **An ordinary UPDATE can neither set nor clear `deleted_at`.** When a table has a
+   SELECT policy, PostgreSQL requires the NEW row to satisfy it too — so the instant a
+   teacher sets `deleted_at` on her own lesson the new row fails her own SELECT policy and
+   the statement is refused with `new row violates row-level security policy for table
+"lessons"`. Clearing it fails from the other side, on the UPDATE policy's `USING`. Both
+   directions therefore go through `security definer` functions, `app_trash_item` and
+   `app_restore_item` (§12.8) — which is the better shape anyway: one audited path each,
+   rather than any client that can write a column.
+2. **Two unique indexes had to be rebuilt** with `where … deleted_at is null`, or the
+   feature would have obstructed ordinary work: see `lessons_period_unique` and
+   `syllabus_topics_identity_idx` in §6.1.
+3. **The service role does not see the policy at all.** `viewAsClient` reads `lessons`
+   and `syllabus_topics` through the service role, so those two reads are filtered by hand
+   in [worker/routes/admin.ts](../worker/routes/admin.ts). Nothing in the database can do
+   it for them.
+4. **`attachments` has no `deleted_at` of its own.** The trash is on the lesson, so "is
+   this file in the trash?" is a question about `attachments.lesson_id`. Trashed files do
+   **not** count towards the 500-file upload allowance
+   ([worker/routes/resources.ts](../worker/routes/resources.ts)); the consequence is that
+   emptying the trash frees no quota, because the quota stopped counting those files when
+   they were trashed.
+
+**Hard delete everywhere else.** `DELETE /api/tasks/:id`, `/api/slots/:id`,
+`/api/exceptions/:id`, `/api/attachments/:id`, `/api/push/subscribe`,
+`/api/admin/invites/:id` and `DELETE /api/resources/:id/share` all remove rows
+immediately. `import_previews` is deleted after a commit so a preview is single-use.
+`ai_requests`, `import_previews`, old `rate_limits` and `reminder_runs` older than 90 days
+are deleted by `app_prune_ephemeral`.
+
+The trash is not a backup. It is a column in the same database, so if the project is lost
+so is the trash; and it is not an undo for edits — a teacher who rewrites a lesson and
+saves has no way back. Recovery from either is a restore from
 [scripts/backup.mjs](../scripts/backup.mjs) output.
 
 ---
@@ -1112,7 +1185,8 @@ actions. Which are actually written, and from where:
 
 ## 12. Postgres functions
 
-Thirteen `app_*` functions. Those marked SECURITY DEFINER run with the privileges of
+The `app_*` functions, grouped by the migration that creates them. Those marked
+SECURITY DEFINER run with the privileges of
 their owner rather than the caller, and every one of them pins
 `search_path = public, pg_catalog` — without that, a caller able to create objects could
 shadow `memberships` (or any other referenced table) in an earlier schema and defeat the
@@ -1212,6 +1286,12 @@ The same migration also tightens `resources_insert_own` and
 colleague's lesson id could publish it to the whole workspace — and adds the
 `resources_attachment_fk` foreign key that was missing.
 
+Both function bodies were **replaced by [0030](../supabase/migrations/0030_trash.sql)**
+to add `deleted_at is null` to the content row and to the joined `resources` row. Because
+they are SECURITY DEFINER they read past the amended SELECT policies, so without that a
+trashed lesson would have stayed readable — and projectable — by every active member
+through `GET /api/lessons/:id/presentation`. Nothing else in the bodies changed.
+
 ### 12.7 Seed functions — [supabase/seed](../supabase/seed)
 
 Both are SECURITY DEFINER with a pinned `search_path`, revoked from `public`,
@@ -1223,6 +1303,44 @@ fixtures, and so that re-running them is a no-op.
 | --------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `app_seed_catalog(p_workspace uuid)`                      | Inserts the five shared subjects, three terms, five board quotes and three sample calendar days described in §13. Every insert carries `on conflict … do nothing`, so the function is idempotent. SECURITY DEFINER because it writes workspace-wide reference tables that an ordinary member may only read.                                                                                  |
 | `app_seed_demo_teacher(p_workspace uuid, p_teacher uuid)` | Creates one demo teacher's classes, timetable, syllabus topics, a fully worked lesson, three tasks and one class log. It raises an exception if `app_seed_catalog` has not run (`'run app_seed_catalog() before app_seed_demo_teacher()'`). It takes the teacher's user id as a parameter because auth users are created through the Supabase Admin API by the bootstrap script, not by SQL. |
+
+### 12.8 The trash — [0030_trash.sql](../supabase/migrations/0030_trash.sql)
+
+Six functions. Five are SECURITY DEFINER with a pinned `search_path`, revoked from
+`public` and `anon` and then granted to exactly the one role that needs them; the sixth,
+`app_trash_retention_days()`, is `language sql`, `immutable` and touches no table, so
+there is nothing for a shadowed object to intercept.
+
+They exist because the SELECT policies hide a trashed row from its own owner (§9), so
+every operation on the trash needs to see more than the policy allows. That is the
+`app_shared_lesson` pattern of §12.6, and it carries the same obligation: the membership
+check RLS would have done is re-asserted **inside** each body, because RLS is no longer
+doing it.
+
+None of the four teacher-facing functions takes a workspace or an owner. Whose trash this
+is comes from `auth.uid()` inside the function — CLAUDE.md rule 2 enforced in the
+database rather than trusted from the Worker. `p_kind` is matched against a fixed list of
+four and never interpolated into SQL: these are definer functions, so a table name taken
+from a caller would be the whole database.
+
+| Function                   | Signature                                                                                                  | Execute granted to                                             | What it guarantees                                                                                                                                                                                                               |
+| -------------------------- | ---------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `app_trash_retention_days` | `() returns integer`                                                                                       | not re-granted                                                 | 30. One number, in one place, read by `app_trash_due` and `app_empty_trash`.                                                                                                                                                     |
+| `app_trash_list`           | `() returns table (kind text, id uuid, title text, deleted_at timestamptz)`                                | `authenticated`                                                | The caller's own trash across all four kinds, newest first, capped at 200. No parameter for whose trash to read: there is deliberately no administrator path, which is why 0030 also narrowed the Owner's widened read.          |
+| `app_trash_item`           | `(p_kind text, p_id uuid) returns boolean`                                                                 | `authenticated`                                                | Sets `deleted_at = now()` on the caller's own live row. Idempotent — trashing something already trashed returns false and changes nothing, so a double tap or a replayed offline request is a no-op, not a second expiry date.   |
+| `app_restore_item`         | `(p_kind text, p_id uuid) returns boolean`                                                                 | `authenticated`                                                | Clears `deleted_at` on the caller's own trashed row. Does **not** touch `status`: a lesson that was archived when it was trashed comes back archived, so archive and trash compose rather than collapse.                         |
+| `app_empty_trash`          | `(p_kind text default null, p_id uuid default null) returns integer`                                       | `authenticated`                                                | Both arguments null means everything. It does not delete: it back-dates `deleted_at` past the retention window so the ordinary purge collects the rows, and their storage objects, on the next tick. Returns how many it marked. |
+| `app_trash_due`            | `(p_limit integer default 50) returns table (kind text, id uuid, workspace_id uuid, storage_paths text[])` | **`service_role` only** (revoked from `authenticated` as well) | What is past the retention window, with the attachment paths the Worker must delete **before** removing rows. `p_limit` bounds the tick against the Workers free plan's 50 subrequests.                                          |
+| `app_purge_trash`          | `(p_kind text, p_ids uuid[]) returns integer`                                                              | **`service_role` only**                                        | The hard delete, called only once the objects are gone. It re-checks `deleted_at is not null` rather than trusting the caller's id list, so a live row cannot be destroyed by passing its id over the wire.                      |
+
+**Why the purge is two functions.** Postgres cannot make the HTTP call that deletes a
+file from Supabase Storage — there is no `pg_net` here — so the Worker asks what is due,
+deletes the objects, and only then tells the database to remove the rows
+([worker/scheduled.ts](../worker/scheduled.ts)). The order is not a detail: rows first
+would lose the storage paths and recreate the orphaned-file bug the lesson delete route
+was written to fix. Objects first means a failure leaves the row in the trash, and the
+purge is therefore **self-healing** — "deleted more than 30 days ago" is still true on
+the next tick. No claim table, no retry queue, no bookkeeping.
 
 ---
 

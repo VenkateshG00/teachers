@@ -743,6 +743,42 @@ export const ImportCommitSchema = z
  */
 export const ResolveCarryForwardSchema = z.object({ resolved: z.boolean() }).strict();
 
+/* ----------------------------------------------------------------- trash */
+
+/**
+ * The four kinds of thing that can be thrown away.
+ *
+ * Classes and subjects are deliberately absent: they already archive
+ * reversibly, and two recovery systems for one idea is how a teacher ends up
+ * looking in the wrong place. Tasks, timetable slots and holidays are absent
+ * because they take seconds to recreate, and a trash full of them is a trash
+ * nobody reads.
+ */
+export const TRASH_KINDS = ['lesson', 'quiz', 'topic', 'resource'] as const;
+export type TrashKind = (typeof TRASH_KINDS)[number];
+
+export const RestoreFromTrashSchema = z
+  .object({
+    kind: z.enum(TRASH_KINDS),
+    id: uuid,
+  })
+  .strict();
+
+/**
+ * Emptying the trash. Both fields absent means everything.
+ *
+ * `.strict()` as everywhere: the two ids that decide WHOSE trash this is --
+ * the workspace and the owner -- are never in the body. They come from the
+ * session, and the Postgres function re-reads them from `auth.uid()` rather
+ * than trusting the Worker (CLAUDE.md rule 2).
+ */
+export const EmptyTrashSchema = z
+  .object({
+    kind: z.enum(TRASH_KINDS).nullable().default(null),
+    id: uuid.nullable().default(null),
+  })
+  .strict();
+
 export const ListQuerySchema = z
   .object({
     limit: z.coerce.number().int().min(1).max(LIMITS.pageSize).default(50),

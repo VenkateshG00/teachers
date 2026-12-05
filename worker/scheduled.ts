@@ -31,6 +31,180 @@ import type { Weekday } from '../shared/constants.js';
 /** How close to the requested time a 15-minute cron counts as "now". */
 const WINDOW_MINUTES = 15;
 
+/**
+ * How many trashed rows one tick will try to purge.
+ *
+ * The tick runs under `ctx.waitUntil`, so nothing learns whether it finished,
+ * and the Workers free plan allows 50 subrequests per REQUEST -- a ceiling the
+ * reminder sweep below already spends several of. So the purge is bounded to a
+ * batch and deliberately does not loop: whatever is left is still "deleted more
+ * than 30 days ago" on the next tick, fifteen minutes later.
+ */
+const PURGE_BATCH = 50;
+
+/** One row of `app_trash_due`. `storage_paths` is `'{}'` for every kind but a lesson. */
+interface TrashDueRow {
+  kind: string;
+  id: string;
+  workspace_id: string;
+  storage_paths: string[] | null;
+  /**
+   * Seven days past the window, which means this row's files could never be
+   * confirmed. See the note on `app_trash_due` in migration 0030: Storage does
+   * not name back an object that is already absent, and an attachment row whose
+   * upload never finished is routine on a weak phone connection -- so without
+   * this the row would wait in the purge queue for ever, and the teacher who
+   * pressed "Delete permanently" would never see it go.
+   */
+  force: boolean;
+}
+
+/**
+ * Which of the requested objects Supabase Storage actually deleted.
+ *
+ * WHY THIS FUNCTION EXISTS. The bulk `DELETE /storage/v1/object/:bucket` is a
+ * BATCH: it answers 200 with a per-object result list, and an object can fail
+ * individually inside a successful response. `worker/routes/lessons.ts` only
+ * ever inspected `response.ok`, which was tolerable there -- the failure mode
+ * was an orphaned file, findable through `GET /api/attachments`. Here the same
+ * assumption is destructive in the other direction: treating a 200 as "all
+ * files gone" would hard-delete the attachment rows that hold the only paths to
+ * those objects, which is precisely the orphan bug the storage call was written
+ * to fix, re-created by the code meant to prevent it.
+ *
+ * So only the paths Storage NAMES back are treated as gone. Returns null when
+ * the body cannot be understood at all, which the caller treats as "nothing
+ * confirmed" -- a row left in the trash costs a retry, a row purged in error
+ * costs the file forever, and those are not comparable.
+ */
+function confirmedDeletions(body: unknown): Set<string> | null {
+  if (!Array.isArray(body)) return null;
+  const gone = new Set<string>();
+  for (const entry of body) {
+    if (typeof entry !== 'object' || entry === null) return null;
+    const record = entry as Record<string, unknown>;
+    // An entry carrying an error is a per-object failure, not a deletion.
+    if (record.error !== undefined && record.error !== null) continue;
+    // `name` is what storage-api returns; `Key` is the older shape. Either is
+    // the object's path within the bucket, which is what we asked by.
+    const name = typeof record.name === 'string' ? record.name
+      : typeof record.Key === 'string' ? record.Key
+        : null;
+    if (name === null) return null;
+    gone.add(name);
+  }
+  return gone;
+}
+
+/**
+ * The 30-day purge: ask what is due, delete the OBJECTS, then the rows.
+ *
+ * The order is the whole design (see `supabase/migrations/0030_trash.sql`).
+ * Rows first would lose the storage paths and leave unlistable, unreferenced
+ * objects on a 1 GB bucket that only grows. Objects first means a failure
+ * leaves the row in the trash, so the purge is SELF-HEALING -- no claim table,
+ * no retry queue. That is why every uncertain case below simply declines to
+ * purge rather than compensating for itself.
+ */
+async function runTrashPurge(env: Env, log: Logger): Promise<void> {
+  const db = serviceClient(env);
+
+  const due = await db.rpc<TrashDueRow[] | null>('app_trash_due', { p_limit: PURGE_BATCH });
+  if (!due || due.length === 0) return;
+
+  const paths = due.flatMap((row) => row.storage_paths ?? []);
+
+  // Nothing confirmed yet. With no files to delete this stays empty and every
+  // row is eligible, which is the common case: only lessons carry attachments.
+  let gone: Set<string> = new Set();
+
+  if (paths.length > 0) {
+    /*
+     * One Storage request for every file in the batch, matching
+     * `worker/routes/lessons.ts`: per-file DELETEs would cost a subrequest each
+     * against the 50-per-request ceiling, and this tick also runs the reminder
+     * sweep.
+     *
+     * The service role is required -- Storage has no RLS path for this -- and a
+     * failure here is not an error for the feature: the rows stay trashed and
+     * the next tick tries again.
+     */
+    try {
+      const response = await fetch(`${env.SUPABASE_URL}/storage/v1/object/attachments`, {
+        method: 'DELETE',
+        headers: {
+          apikey: env.SUPABASE_SERVICE_ROLE_KEY ?? '',
+          authorization: `Bearer ${env.SUPABASE_SERVICE_ROLE_KEY ?? ''}`,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ prefixes: paths }),
+        signal: AbortSignal.timeout(8000),
+      });
+
+      const parsed = response.ok ? confirmedDeletions(await response.json()) : null;
+      gone = parsed ?? new Set();
+
+      if (gone.size < paths.length) {
+        /*
+         * Some object was not confirmed gone. Its row stays in the trash on
+         * purpose, and is retried every tick.
+         *
+         * The honest limit, recorded here because it is invisible otherwise: an
+         * object ALREADY absent from the bucket is not named in the response
+         * either, so its row can never be confirmed and will be retried
+         * forever, consuming part of each batch. It is still only a bounded
+         * number of rows at the head of a 50-row batch, and the alternative --
+         * assuming absence means success -- is the destructive guess this whole
+         * function exists to avoid. This log line is how it surfaces.
+         */
+        log.warn({
+          code: 'trash.files_unconfirmed',
+          count: paths.length - gone.size,
+          status: response.status,
+        });
+      }
+    } catch (error) {
+      log.exception({ code: 'trash.files_unconfirmed', count: paths.length }, error);
+    }
+  }
+
+  // A row is purgeable only when EVERY one of its files is confirmed gone.
+  // Partial success must not destroy the metadata for the surviving objects.
+  const purgeable = new Map<string, string[]>();
+  let skipped = 0;
+  let forced = 0;
+  for (const row of due) {
+    const unconfirmed = (row.storage_paths ?? []).some((path) => !gone.has(path));
+    if (unconfirmed && !row.force) {
+      skipped += 1;
+      continue;
+    }
+    if (unconfirmed) {
+      /*
+       * Past the grace period. Either the objects are already gone or they
+       * cannot be reached, and holding the row for ever is the worse failure:
+       * the teacher asked for this to be destroyed a month and a week ago.
+       * Logged, because a rising count here means uploads are failing silently
+       * somewhere upstream.
+       */
+      forced += 1;
+    }
+    const ids = purgeable.get(row.kind) ?? [];
+    ids.push(row.id);
+    purgeable.set(row.kind, ids);
+  }
+
+  // One call per kind, because `app_purge_trash` takes a single table's ids.
+  // The kind is not logged: `worker/log.ts` has no allowlisted field for it,
+  // and an unlisted field is silently dropped.
+  let purged = 0;
+  for (const [kind, ids] of purgeable) {
+    purged += await db.rpc<number>('app_purge_trash', { p_kind: kind, p_ids: ids }) ?? 0;
+  }
+
+  log.info({ code: 'trash.purged', count: purged, skipped, failed: forced });
+}
+
 interface WorkspaceRow {
   id: string;
   name: string;
@@ -61,6 +235,19 @@ export async function runReminderSweep(
     await db.rpc('app_prune_ephemeral', {});
   } catch (error) {
     log.exception({ note: 'prune failed' }, error);
+  }
+
+  /*
+   * The 30-day trash purge, in its own try/catch for the same reason the prune
+   * has one: this is housekeeping sharing a tick with the reminders, and a
+   * teacher must not miss their morning notification because a Storage call
+   * timed out. It also runs before the `capabilities.push` return below, so the
+   * trash is still emptied on a deployment where push was never configured.
+   */
+  try {
+    await runTrashPurge(env, log);
+  } catch (error) {
+    log.exception({ code: 'trash.purge_failed' }, error);
   }
 
   if (!config.capabilities.push) {

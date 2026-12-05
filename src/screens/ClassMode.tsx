@@ -27,6 +27,7 @@ import {
   getOfflinePresentation,
   getOfflineQuizForLesson,
   getOfflineAnswers,
+  removeDownload,
 } from '../lib/offline.js';
 import type { PresentationLesson, PresentationQuiz, PresentationQuestion } from '../../shared/present.js';
 import type { QuizAnswer } from '../../shared/quiz.js';
@@ -94,10 +95,29 @@ export function ClassModeScreen({ lessonId }: { lessonId: string }): ReactNode {
        * lesson downloaded while approved and since returned to draft should
        * not vanish from a device mid-lesson.
        *
-       * But "not approved" is not a connection problem, and the generic
-       * message sent the teacher looking for a network fault. If there is no
-       * cached copy, say the real reason, which names the fix.
+       * EXCEPT when the server says the lesson is GONE. `not_found` from this
+       * endpoint means the lesson is in the trash, and the cached copy must
+       * NOT be shown: the server refused on purpose, and falling back would
+       * project a deleted lesson in front of a class with a live connection --
+       * the exact outcome this endpoint's own header and migration 0030 exist
+       * to prevent, defeated in the client. Found by an adversarial review,
+       * which is the only way this kind of thing is found: every layer was
+       * individually correct.
+       *
+       * The device copy is dropped at the same time, so Downloads stops
+       * offering it and a second tap cannot reach it either.
        */
+      const gone = caught instanceof ApiClientError && caught.code === 'not_found';
+      if (gone) {
+        await removeDownload(me.user.id, lessonId).catch(() => {
+          /* Best effort: the refusal above is what actually protects the class. */
+        });
+        setError(
+          'This lesson is in your trash. Restore it from Trash to teach from it again.',
+        );
+        return;
+      }
+
       const cached = await getOfflinePresentation(me.user.id, lessonId);
       if (cached) {
         setLesson(cached);

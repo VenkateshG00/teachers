@@ -14,6 +14,141 @@ if it were finished; [docs/STATUS.md](docs/STATUS.md) holds the full picture.
 
 ## [Unreleased]
 
+### Added — a 30-day trash, because deleting was permanent
+
+Deleting a **lesson, quiz, syllabus topic or library entry** now moves it to a
+trash. It disappears from every screen, can be restored for 30 days, and is then
+purged for good. A teacher can empty it early, and the Lessons screen offers
+**Undo** immediately after a delete, because most mistakes are noticed within
+seconds.
+
+Until now every delete was permanent. `DELETE /api/lessons/:id` removed the row,
+cascaded to its attachments and deleted the files from storage, and the only
+recovery was `scripts/restore.mjs` — which clears every table and reloads a
+backup, rolling the whole school back to recover one lesson. The commonest
+accident in the product had the least proportionate remedy.
+
+**Classes and subjects are deliberately not included**: they already archive
+reversibly, and two recovery systems for one idea is how a teacher ends up
+looking in the wrong place. Class logs have no delete endpoint at all. Tasks,
+timetable slots and holidays take seconds to recreate.
+
+**A quiz with recorded class results cannot be trashed.** Its results feed the
+weekly review, the term report's weighted average and the CSV export; hiding the
+quiz would leave the school's record of the term printing a blank name against a
+real sitting. The refusal says to archive it instead, which keeps the results
+accurate. Same reasoning as classes: where a downstream record exists, deletion
+is the wrong verb.
+
+### Fixed — four things found while building it, three before they shipped
+
+**An ordinary UPDATE cannot set `deleted_at`, and the design assumed it could.**
+PostgreSQL requires the NEW row to satisfy the SELECT policy on an update — and
+`deleted_at` is exactly what that policy tests. So the moment a teacher trashed
+her own lesson, the row failed her own policy and Postgres refused:
+
+    new row violates row-level security policy for table "lessons"
+
+Every trash test failed this way while `set title = '...'` on the same row in the
+same breath succeeded, which is what made it legible. Both trashing and restoring
+now go through `security definer` functions — the better shape anyway, since each
+is one audited path rather than any client that can write a column. It also
+closed a hole on the way past: trashing a library entry whose lesson was already
+trashed was predicted to fail, because the policy's `EXISTS` subquery would no
+longer see the lesson. Inside a definer function the policies do not apply, so it
+works, and a test pins it.
+
+**A trashed lesson would have blocked its own replacement.**
+`lessons_period_unique` kept the period slot, so a teacher deleting Monday's
+lesson and writing a new one for the same period was told *"That already exists"*
+about a lesson she could no longer see. `syllabus_topics_identity_idx` failed the
+same way and worse: the syllabus importer builds its duplicate set from a plain
+read, so re-importing to recover a trashed topic would have reported it as
+already present and **silently skipped it**. Both indexes now carry
+`where ... deleted_at is null`.
+
+**A trashed lesson could have reached a colleague's projector.** Hard deleting
+cascaded `resources` → `resource_shares` and revoked the share; a soft delete
+fires neither cascade. And the sharing path does not go through the policies at
+all — `app_shared_lesson` and `app_shared_quiz` are `security definer` and read
+past RLS by design. Both were replaced to require the content row **and** the
+joined library entry to be live. That is CLAUDE.md rule 3, and the one failure
+mode that would have put a deleted lesson in front of somebody else's class.
+
+**Deleting the files at delete time would have destroyed them.** The storage
+deletion has moved out of the lesson route and into the purge. Left where it was,
+a restored lesson would have come back with attachment rows pointing at objects
+that no longer existed — worse than having no trash, because it looks like it
+worked. The purge deletes objects **before** rows and only removes rows whose
+files Storage confirmed by name, so a failure leaves the row in the trash and the
+next tick retries. "Deleted more than 30 days ago" is still true tomorrow, so the
+purge is self-healing without a claim table or a retry queue.
+
+### Fixed — three more, found by an adversarial review of the finished feature
+
+The feature passed 877 tests, lint and both typecheckers. A reviewer who had
+built none of it found three defects anyway, all in the places a database
+policy cannot reach.
+
+**A trashed lesson still projected in Class Mode, online.** The server refused
+it correctly — but the screen falls back to the device's cached copy on *any*
+error, and nobody considered that a 404 now means "this is in the trash".
+Downloads still listed it with a working Open button. Delete the wrong lesson
+between periods, tap Open, and project it in front of the class — the exact
+outcome the feature exists to prevent, defeated in the client. It now refuses a
+`not_found` and drops the device copy.
+
+**"Empty the trash" left every row listed.** `app_empty_trash` back-dates
+`deleted_at` so the ordinary purge collects the row, and the list returned
+everything non-null — so the screen said "Trash emptied, 7 items removed" and
+listed the same seven underneath, each with a working Restore. Three separate
+pieces of copy asserted the opposite of what the SQL did. The list now shows
+only what is still inside the window. A row whose file can never be confirmed —
+an attachment whose upload never finished, which is routine on a weak phone
+connection — is force-purged seven days past the window rather than waiting for
+ever.
+
+**Restore failed with "That already exists."** Trashing frees the period slot
+deliberately, so a replacement can be written; restoring then collides with
+that replacement. The teacher saw a sentence about a lesson they could not see,
+with nothing to do about it. `app_restore_item` now reports `slot_taken`
+separately and the route explains which lesson is in the way.
+
+And one the review called the only genuine cascade surprise: **trashing a
+lesson left its library entry live and listed**, for the owner and for
+colleagues, while opening it returned 404 — and the delete dialog promised the
+opposite. The entry now goes with the lesson and comes back with it. It is the
+only soft delete that cascades, deliberately: a class log stays because it
+records a class that really happened, but a library entry exists only to point
+at the lesson.
+
+**And a guarantee that was not one.** The migration claimed a quiz with recorded
+results "cannot reach this function at all — `worker/routes/quizzes.ts` refuses
+to trash one". That was a route guard protecting a database function granted to
+`authenticated`, and this codebase already writes the rule it broke:
+*"a route check alone is optional: the browser holds the public anon key and can
+PATCH PostgREST directly."* Thirty days later the cascade would have destroyed
+the school's record of a sitting. The guard is now inside the function, with a
+second check in the purge.
+
+Six one-line mutations to shipped source survived the whole suite, including
+that `quizzes` was never trashed in any test — the word appeared only as dead
+code in a lookup table. Those are covered now, and two were verified by applying
+the mutation and watching exactly one test fail.
+
+### Changed — delete wording that had quietly become false
+
+Three confirmations promised permanence the code no longer delivers. Quizzes
+warned that class results "are deleted too… This cannot be undone", which can no
+longer happen at all. Syllabus said lessons "will no longer be attached to a
+topic" — the `SET NULL` cascade does not fire under a soft delete, so a restored
+topic comes back with its lessons attached. The library's removal is now
+reversible, and trashing an entry is how a teacher un-shares.
+
+Deleting a single **attachment** is still permanent, and still says so:
+attachments are not in the trash's scope.
+
+
 ### Added — the teacher-facing backlog, cleared
 
 Nine fixes, built in parallel and verified together. Every one of them was a

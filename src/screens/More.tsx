@@ -89,6 +89,20 @@ const WORK: readonly Destination[] = [
     label: 'Downloads',
     description: 'Lessons saved on this device, for a classroom with no signal.',
   },
+  /*
+   * Last in the list, and the one destination here that a teacher reaches in a
+   * hurry. On a phone this is the only way in, because the tab bar has five
+   * slots and none of them can be a screen you hope never to need -- so the
+   * description says the thing they need to know before they open it: there is
+   * still time.
+   */
+  {
+    to: '/trash',
+    icon: '⊘',
+    label: 'Trash',
+    description:
+      'Lessons, quizzes, topics and library entries you deleted. You have 30 days to put one back.',
+  },
 ];
 
 export function MoreScreen(): ReactNode {

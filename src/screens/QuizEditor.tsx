@@ -90,6 +90,14 @@ export function QuizEditorScreen({ quizId }: { quizId: string }): ReactNode {
   const [serverProblems, setServerProblems] = useState<string[]>([]);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  /**
+   * The server's own reason for refusing a delete, which is not a save error.
+   *
+   * Kept apart from `saveError` because that Callout is tied to `conflicted`
+   * and its "Reopen it" button, and reopening is precisely the wrong advice
+   * here: nothing is stale.
+   */
+  const [deleteRefusal, setDeleteRefusal] = useState<string | null>(null);
 
   // A ref, so the unload guard always sees the latest value without re-binding.
   const dirtyRef = useRef(false);
@@ -207,6 +215,12 @@ export function QuizEditorScreen({ quizId }: { quizId: string }): ReactNode {
           setNotice(
             'Approved. You can project this quiz in class, and record how the class did on After class.',
           );
+        } else if (nextStatus === 'archived') {
+          // Offered as the way out of the "has results" refusal below, so the
+          // thing it protects is what the confirmation says.
+          setNotice(
+            'Archived. It is out of your lists and off After class, and every result recorded against it stays exactly as it is.',
+          );
         } else if (nextStatus === 'draft') {
           setNotice('Back to a draft. It will not appear on After class until you approve it again.');
         }
@@ -244,15 +258,47 @@ export function QuizEditorScreen({ quizId }: { quizId: string }): ReactNode {
   const remove = async (): Promise<void> => {
     setDeleting(true);
     setSaveError(undefined);
+    setDeleteRefusal(null);
     try {
       await api.delete(`/api/quizzes/${quizId}`);
-      // Nothing is left to come back to, so leave the editor rather than
-      // showing an empty one.
+      // The quiz is in the trash now, not destroyed, but it is out of every
+      // list -- so leave the editor rather than showing one for a quiz that
+      // no longer appears anywhere.
       dirtyRef.current = false;
       navigate('/quizzes');
     } catch (caught) {
-      setSaveState('error');
-      setSaveError(caught instanceof Error ? caught.message : 'Could not delete this quiz.');
+      /*
+       * THE SERVER'S OWN SENTENCE FIRST, THE STATUS CODE SECOND.
+       *
+       * `DELETE /api/quizzes/:id` refuses a quiz that has recorded class
+       * results, because trashing it would leave the term report and the CSV
+       * export with a weighted average whose quiz has no readable title. The
+       * refusal is a 409 with its own code, `quiz_has_results`, whose message
+       * IS the sentence the teacher needs -- it tells them to archive instead.
+       *
+       * It briefly travelled as `conflict` with the copy in `fields.quiz`,
+       * while shared/errors.ts was outside that change. Showing
+       * `ERROR_MESSAGES.conflict` here was both false and a dead end: "that
+       * change conflicts with the current version, reload and try again" --
+       * nothing is stale, and reloading changes nothing. `fields.quiz` is still
+       * read as a fallback so a Worker deployed before the code existed does
+       * not regress to the generic message mid-rollout.
+       *
+       * Tested BEFORE any `code === 'conflict'` branch, here and in `save`
+       * above, or the stale-version message swallows it again.
+       */
+      const refusal =
+        caught instanceof ApiClientError
+          ? caught.code === 'quiz_has_results'
+            ? caught.message
+            : caught.fields.quiz
+          : undefined;
+      if (refusal) {
+        setDeleteRefusal(refusal);
+      } else {
+        setSaveState('error');
+        setSaveError(caught instanceof Error ? caught.message : 'Could not delete this quiz.');
+      }
       setDeleting(false);
       setConfirmDelete(false);
     }
@@ -550,23 +596,59 @@ export function QuizEditorScreen({ quizId }: { quizId: string }): ReactNode {
 
       <Card title="Delete">
         <p className="text-muted">
-          Deleting removes the quiz and every class result recorded against it. Review will no
-          longer count those results.
+          Deleting moves the quiz to your trash, where you can restore it for 30 days. A quiz with
+          class results recorded against it cannot be deleted at all — it is part of the term&rsquo;s
+          record.
         </p>
+
+        {/*
+         * The refusal, with the way out beside it.
+         *
+         * `fields.quiz` says to archive instead, so the button that archives is
+         * here rather than leaving the teacher to find it in the Save card
+         * above — the same reasoning as "Archive it instead" on the lesson
+         * delete dialog.
+         */}
+        {deleteRefusal ? (
+          <Callout tone="warning">
+            <div className="stack-sm">
+              <span>{deleteRefusal}</span>
+              <Button
+                size="sm"
+                loading={saveState === 'saving'}
+                onClick={() => {
+                  setDeleteRefusal(null);
+                  void save('archived');
+                }}
+              >
+                Archive it instead
+              </Button>
+            </div>
+          </Callout>
+        ) : null}
+
         <Button variant="ghost" onClick={() => setConfirmDelete(true)}>
           Delete this quiz
         </Button>
       </Card>
 
-      <Dialog title="Delete this quiz?" open={confirmDelete} onClose={() => setConfirmDelete(false)}>
-        {/* `quiz_results.quiz_id` is ON DELETE CASCADE in migration 0004, so
-            this is not only about the questions. */}
-        <Callout tone="danger">
-          “{title}” and any class results recorded against it are deleted. This cannot be undone.
+      <Dialog
+        title="Move this quiz to the trash?"
+        open={confirmDelete}
+        onClose={() => setConfirmDelete(false)}
+      >
+        {/* `quiz_results.quiz_id` is ON DELETE CASCADE in migration 0004, and
+            the purge 30 days from now is what finally fires it — which is why
+            the server refuses to trash a quiz that has any, rather than
+            leaving a timer pointed at the term's record. */}
+        <Callout tone="warning">
+          “{title}” goes to your trash. You can restore it for 30 days; after that it is removed
+          for good. If any class results are recorded against it, the delete is refused and you
+          will be offered the archive instead.
         </Callout>
         <div className="row-wrap">
           <Button variant="danger" loading={deleting} onClick={() => void remove()}>
-            Yes, delete it
+            Move to trash
           </Button>
           <Button variant="ghost" onClick={() => setConfirmDelete(false)}>
             Keep it

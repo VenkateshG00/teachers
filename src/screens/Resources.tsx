@@ -226,7 +226,7 @@ export function ResourcesScreen(): ReactNode {
       )}
 
       <Dialog
-        title="Remove from the library?"
+        title="Move this out of the library?"
         open={removing !== null}
         onClose={() => setRemoving(null)}
         footer={
@@ -252,9 +252,15 @@ export function ResourcesScreen(): ReactNode {
         }
       >
         <p>
+          {/*
+            Since the trash (0030) this is reversible, and the sharing line is
+            still true but for a new reason: trashing the library entry is how
+            a teacher un-shares. The resource row survives, so restoring it
+            restores the share as well.
+          */}
           {removing?.shared
-            ? 'This is shared with the school, so it will disappear for your colleagues too.'
-            : 'This removes it from your library. Anything it links to is not affected.'}
+            ? 'This is shared with the school, so it disappears for your colleagues too. It goes to your trash — restore it within 30 days and the sharing comes back with it.'
+            : 'This goes to your trash. You can restore it for 30 days, and anything it links to is not affected.'}
         </p>
       </Dialog>
 

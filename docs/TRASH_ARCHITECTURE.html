@@ -1,0 +1,394 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>A 30-day trash: architecture</title>
+  <style>
+    body { max-width: 54rem; margin: 3rem auto; padding: 0 1.25rem; font: 1rem/1.65 system-ui, sans-serif; color: #172725; }
+    h1, h2, h3 { line-height: 1.25; }
+    h1 { margin-bottom: .25rem; }
+    h2 { margin-top: 2.75rem; padding-bottom: .3rem; border-bottom: 1px solid #d6e3df; }
+    h3 { margin-top: 1.9rem; font-size: 1.05rem; }
+    li { margin-block: .5rem; }
+    a { color: #12634f; }
+    code { background: #eef4f2; padding: .1rem .3rem; border-radius: 3px; font-size: .92em; }
+    pre { background: #f6faf8; border-left: 3px solid #12634f; padding: .8rem 1rem; overflow-x: auto; font-size: .88rem; }
+    table { border-collapse: collapse; width: 100%; margin: 1.1rem 0; font-size: .95rem; }
+    th, td { border: 1px solid #d6e3df; padding: .5rem .6rem; text-align: left; vertical-align: top; }
+    th { background: #eef4f2; font-weight: 600; }
+    .lede { font-size: 1.08rem; color: #30423e; }
+    .danger { background: #fdf2f0; border-left: 3px solid #a3301f; padding: .85rem 1rem; margin: 1.3rem 0; }
+    .note { background: #f6faf8; border-left: 3px solid #12634f; padding: .85rem 1rem; margin: 1.3rem 0; }
+    .meta { color: #5c6f6a; font-size: .9rem; }
+    .no { color: #a3301f; font-weight: 600; }
+    .yes { color: #12634f; font-weight: 600; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>A 30-day trash</h1>
+  <p class="meta">Architecture, for approval before any code is written · 5 December 2026</p>
+
+  <div class="note">
+    <p><strong>Status: built</strong>, as <a href="../supabase/migrations/0030_trash.sql">migration
+    0030</a> and the routes around it. This remains the design record and is <em>not</em>
+    rewritten to match the result; two places where the result differs are corrected in
+    place and marked, and the original reasoning is left beside the correction:</p>
+    <ul>
+      <li><strong>§2</strong> — trashing cannot be an ordinary UPDATE either. Both
+      directions are <code>security definer</code> functions.</li>
+      <li><strong>§6, limit 2</strong> — trashed attachments do <em>not</em> count toward
+      the upload quota. Reversed by the owner.</li>
+    </ul>
+    <p>For the shipped behaviour, read <a href="DATABASE.md">docs/DATABASE.md</a> §9 and
+    §12.8 and <a href="API.md">docs/API.md</a> §3.</p>
+  </div>
+
+  <p class="lede">Deleting a lesson, quiz, syllabus topic or library resource will mark it
+  instead of destroying it. It disappears from every screen, can be restored for 30 days,
+  and is then purged for good. Classes and subjects keep their existing
+  <strong>archive</strong>; they are not part of this.</p>
+
+  <p>Three researchers read the codebase for this document. They found four things that
+  would have shipped as bugs, and two of those changed the design rather than merely
+  adding a task. Those are in §2 and §3, before the pleasant parts.</p>
+
+  <h2>1. What goes in the trash</h2>
+
+  <table>
+    <tr><th>Table</th><th>Today</th><th>After</th></tr>
+    <tr><td><code>lessons</code></td><td>hard delete, files removed from storage</td><td><strong>Trash</strong></td></tr>
+    <tr><td><code>quizzes</code></td><td>hard delete</td><td><strong>Trash</strong>, unless it has recorded results — see §3.3</td></tr>
+    <tr><td><code>syllabus_topics</code></td><td>hard delete</td><td><strong>Trash</strong></td></tr>
+    <tr><td><code>resources</code> (library)</td><td>hard delete</td><td><strong>Trash</strong></td></tr>
+    <tr><td><code>classes</code>, <code>subjects</code></td><td class="yes">already archived, reversible</td><td>unchanged</td></tr>
+    <tr><td><code>class_logs</code></td><td class="yes">no delete endpoint exists</td><td>unchanged</td></tr>
+    <tr><td>tasks, timetable slots, holidays</td><td>hard delete</td><td>unchanged, by your decision</td></tr>
+  </table>
+
+  <p>One column does the work: <code>deleted_at timestamptz</code>, null when live. No
+  separate trash table, so nothing can drift out of step with the row it describes, and
+  <code>scripts/lib/tables.mjs</code> already lists all four so the backup keeps working
+  untouched.</p>
+
+  <h2>2. The decision everything rests on: where "hidden" is enforced</h2>
+
+  <p>This codebase already has a reversible-removal feature — <code>archived</code> — and
+  it is enforced <strong>in the route handlers</strong>. Three independent copies of
+  <code>['archived','eq',false]</code> exist, and the pattern has already failed twice:
+  <a href="../worker/routes/curriculum.ts">curriculum.ts:196</a> records that an archived
+  class "could never appear in any list, so nothing could ever bring it back", and three
+  screens had to start asking for archived rows again because a missing class name "reads
+  as data loss".</p>
+
+  <p>A trash has <strong>far more</strong> readers to remember — the inventory found
+  around thirty across the Worker, plus two SQL functions. Relying on everyone to
+  remember is how a deleted lesson ends up on a screen.</p>
+
+  <div class="note">
+    <p><strong>So: the predicate goes in the row-level security policy.</strong> A trashed
+    row becomes invisible to every query that exists today <em>and every query written
+    next year</em>, without anybody remembering anything. That is CLAUDE.md rule 1 and
+    ADR-002 applied — access control lives in the database.</p>
+  </div>
+
+  <p>Policies that gain <code>and deleted_at is null</code>:</p>
+
+  <pre>lessons_select_own              quizzes_select_own
+lessons_select_super_admin      syllabus_topics_select_own
+resources_select_own            syllabus_topics_select_super_admin
+resources_select_shared</pre>
+
+  <p>Each keeps its existing <code>app_is_active_member(workspace_id)</code> clause.</p>
+
+  <h3>The UPDATE policies, which are subtler than they look</h3>
+
+  <div class="danger">
+    <p><strong>Corrected after implementation.</strong> What this section proposed did not
+    survive contact with PostgreSQL. The paragraph below is what was designed; the
+    paragraph after it is what migration 0030 actually does, and why. The original is kept
+    because the mistake is the useful part of the record.</p>
+  </div>
+
+  <p><em>As designed:</em> <code>USING</code> gains the predicate; <code>WITH CHECK</code>
+  does <strong>not</strong>. The asymmetry is the whole mechanism:</p>
+
+  <ul>
+    <li><strong>Trashing</strong> is an update of a row that is still live, so
+    <code>USING</code> passes; the new state has <code>deleted_at</code> set, which
+    <code>WITH CHECK</code> must allow. It works.</li>
+    <li><strong>Editing a trashed row</strong> fails <code>USING</code>. Good — a row
+    nobody can see should not be quietly editable through a direct PostgREST call, and
+    <a href="../supabase/migrations/0009_shared_content_sanitised.sql">0009</a> is explicit
+    that the browser holding the anon key makes that a real surface, not a theoretical
+    one.</li>
+    <li><strong>Restoring</strong> therefore cannot be an ordinary update either — which
+    is correct, because restore should be one audited path rather than any client that
+    can write a column.</li>
+  </ul>
+
+  <h3>What actually happens: neither direction can be an ordinary update</h3>
+
+  <p>The first bullet is wrong, and the reason is a PostgreSQL behaviour that is easy to
+  design straight past: <strong>when a table has a SELECT policy, an UPDATE requires the
+  NEW row to satisfy that policy as well</strong> — not just <code>WITH CHECK</code>. So
+  the instant a teacher sets <code>deleted_at</code> on her own lesson, the resulting row
+  fails her own <code>lessons_select_own</code> policy, which is exactly the policy
+  <code>deleted_at</code> switches off, and Postgres refuses the statement:</p>
+
+  <pre>new row violates row-level security policy for table "lessons"</pre>
+
+  <p>Relaxing <code>WITH CHECK</code> cannot help, because it is not <code>WITH CHECK</code>
+  that is failing. The integration tests found this by refusing to trash anything;
+  <code>set title = …</code> succeeded on the same row in the same breath, which is what
+  made it legible.</p>
+
+  <p><strong>So both directions go through <code>security definer</code> functions</strong>
+  — <code>app_trash_item</code> and <code>app_restore_item</code> in
+  <a href="../supabase/migrations/0030_trash.sql">0030</a>, each matching
+  <code>p_kind</code> against a fixed list of four and re-checking the owner and the
+  membership inside its body. The policies still gain the predicate in
+  <code>USING</code>, so the second bullet above stands: a trashed row cannot be quietly
+  edited through a direct PostgREST call. Only the mechanism for getting into and out of
+  the trash changed.</p>
+
+  <p>This is the better shape anyway, and it is the shape the third bullet already argued
+  for — it simply applies to trashing as well as to restoring. Trash and restore are each
+  one audited path, rather than any client that can write a column.</p>
+
+  <h2>3. The four findings that changed the design</h2>
+
+  <h3>3.1 A trashed lesson would block its own replacement <span class="no">(showstopper)</span></h3>
+
+  <pre>create unique index lessons_period_unique
+  on lessons (workspace_id, owner_id, period_key)
+  where period_key is not null;        -- 0004_content.sql:45</pre>
+
+  <p>A trashed lesson keeps its <code>period_key</code>, so it keeps the slot. The teacher
+  deletes Monday's lesson, writes a replacement for the same period, and PostgREST returns
+  409, which this codebase maps to <strong>"That already exists."</strong> — about a lesson
+  they can no longer see anywhere.</p>
+
+  <p><code>syllabus_topics_identity_idx</code>
+  (<a href="../supabase/migrations/0021_topic_identity.sql">0021</a>) has no predicate at
+  all, so it fails the same way <em>and</em> a second way: the syllabus importer builds its
+  duplicate set without a deleted filter, so re-importing to recover a trashed topic would
+  report it as already present and <strong>silently skip it</strong>.</p>
+
+  <p><strong>Fix:</strong> both indexes are recreated with <code>and deleted_at is null</code>
+  in the predicate. Without this the feature actively obstructs ordinary work.</p>
+
+  <h3>3.2 A trashed lesson could reach a colleague's projector <span class="no">(showstopper)</span></h3>
+
+  <p>Today, hard-deleting a lesson cascades to its <code>resources</code> row, which
+  cascades to <code>resource_shares</code>, which revokes a colleague's access. Under a
+  soft delete <strong>neither cascade fires</strong>, and the sharing path does not go
+  through the policies at all: <code>app_shared_lesson</code> and
+  <code>app_shared_quiz</code> are <code>security definer</code> functions that read past
+  RLS by design — the integration tests prove it, because that is their purpose.</p>
+
+  <p>So a policy change alone would leave a trashed lesson readable by every active member
+  of the workspace, including through the presentation endpoint. That is
+  <strong>CLAUDE.md rule 3</strong>: the boundary that decides what reaches a projector.</p>
+
+  <p><strong>Fix:</strong> both functions are replaced, adding <code>deleted_at is null</code>
+  to the content row <em>and</em> to the joined <code>resources</code> row — a trashed
+  library entry must stop making its lesson visible even if the lesson itself is live.</p>
+
+  <h3>3.3 A trashed quiz would corrupt the term's record</h3>
+
+  <p>Quiz results do not reference the quiz through anything RLS hides — they are their own
+  rows, and they feed the weekly review, the term report's weighted average, and the CSV
+  export. Trash the quiz and the sitting still counts, but its title cannot be read, so the
+  export would print a <strong>blank quiz name</strong> in the school's record of the term.</p>
+
+  <p><strong>Fix, and it is a product decision rather than a technical one:</strong> a quiz
+  that has recorded results <strong>cannot be trashed</strong>. The refusal says so and
+  points at the existing archive:</p>
+
+  <blockquote><em>"This quiz has recorded class results, so it is part of the term's record.
+  Archive it instead — it stays out of your way and the results stay accurate."</em></blockquote>
+
+  <p>This is the same reasoning that keeps classes on <code>archived</code>: where a
+  downstream record exists, archiving is right and deletion is not. It also removes the
+  whole family of "trashed row inflates a number" problems for the one table where those
+  numbers are the school's official record.</p>
+
+  <h3>3.4 Deleting the files at delete time destroys them</h3>
+
+  <p><a href="../worker/routes/lessons.ts">lessons.ts:289–327</a> deletes a lesson's
+  attachment objects from storage <em>before</em> the row goes, deliberately, to stop
+  orphaned files accumulating on a 1 GB bucket. If the route becomes a soft delete and that
+  code stays where it is, <strong>the bytes are destroyed while the metadata survives</strong>
+  — a restored lesson comes back with attachment rows pointing at nothing. Worse than having
+  no trash, because it looks like it worked.</p>
+
+  <p><strong>Fix:</strong> the storage deletion moves out of the route and into the purge.</p>
+
+  <h2>4. How the purge works</h2>
+
+  <p>Postgres cannot make an HTTP call — there is no <code>pg_net</code> in this project —
+  so the purge is necessarily split, and both halves already exist in the codebase.</p>
+
+  <ol>
+    <li><strong>Ask</strong> the database for what is due: a <code>security definer</code>
+    function returns the rows older than 30 days together with their attachment storage
+    paths. Service role only, like <code>app_prune_ephemeral</code>.</li>
+    <li><strong>Delete the objects</strong> over HTTP, batched into one request — the
+    pattern at <a href="../worker/routes/lessons.ts">lessons.ts:311</a>, which exists
+    because the Workers free plan allows 50 subrequests per request.</li>
+    <li><strong>Then delete the rows</strong>, and only for the objects that actually went.</li>
+  </ol>
+
+  <p>That order matters and is the opposite of a detail. Rows first would lose the paths
+  and recreate the orphaned-file bug the current code was written to fix. Objects first
+  means a failure leaves the row in the trash — and <strong>the purge is self-healing</strong>,
+  because "deleted more than 30 days ago" is still true on the next tick. No claim table,
+  no retry queue, no bookkeeping.</p>
+
+  <div class="note">
+    <p>One caution the research surfaced: the bulk storage delete is checked only for
+    <code>response.ok</code> today. A purge that treated a 200 as "all files gone" could
+    delete metadata for objects that individually failed. The purge inspects the per-object
+    results.</p>
+  </div>
+
+  <p>It runs in the existing 15-minute cron, beside <code>app_prune_ephemeral</code> in
+  <a href="../worker/scheduled.ts">scheduled.ts:61</a>. Nothing new is scheduled.</p>
+
+  <h2>5. What a teacher sees</h2>
+
+  <table>
+    <tr><th>Moment</th><th>Behaviour</th></tr>
+    <tr>
+      <td>Deleting</td>
+      <td>The item disappears and a toast says <em>"Lesson moved to trash. <strong>Undo</strong>"</em>.
+      Most mistakes are noticed within seconds, and this makes the trash the safety net
+      rather than the first stop.</td>
+    </tr>
+    <tr>
+      <td>Trash screen</td>
+      <td>Reached from More and from the office. One list across all four kinds, newest
+      first, each row saying what it was and <strong>how many days are left</strong>.
+      Restore, or delete permanently.</td>
+    </tr>
+    <tr>
+      <td>Restoring</td>
+      <td>Returns exactly as it was. A lesson that was <code>archived</code> when trashed
+      comes back archived, not as a draft — archive and trash are different states and must
+      compose.</td>
+    </tr>
+    <tr>
+      <td>Emptying early</td>
+      <td>Per item or all at once. Runs the same two-step purge, so the files go too.</td>
+    </tr>
+    <tr>
+      <td>Nothing to show</td>
+      <td><em>"Nothing in the trash. Deleted lessons, quizzes, topics and library entries
+      wait here for 30 days before they are removed for good."</em></td>
+    </tr>
+  </table>
+
+  <p>The trash is <strong>per teacher</strong>. Yours holds your work. The Owner can
+  already read any teacher's lessons (migration 0028) and that line is inherited exactly as
+  it stands — an ordinary Administrator cannot, and this feature invents no new visibility.</p>
+
+  <h2>6. Three honest limits</h2>
+
+  <ol>
+    <li><strong>A lesson already downloaded to a phone stays openable offline.</strong>
+    Class Mode reads it from IndexedDB, which no server-side change can reach. Trashing will
+    remove the download on the device that did the trashing; another teacher's phone, or
+    your own second device, keeps its copy until it next connects. This is the one leak the
+    design cannot close, and it is better stated than discovered.</li>
+    <li><strong>Trashed attachments do not count toward the upload quota</strong> — and
+    so emptying the trash frees no space.
+    <div class="note">
+      <p><strong>Reversed by the owner, after this document was approved.</strong> The
+      proposal here was the opposite: that trashed files <em>should</em> count, because the
+      bytes are genuinely still in the bucket, and that the quota message should say
+      <em>"including files in your trash — emptying it frees space."</em> The decision went
+      the other way.</p>
+    </div>
+    <p>As built, the guard in <a href="../worker/routes/resources.ts">resources.ts</a>
+    counts only <strong>live</strong> files against the 500-file allowance. Trashing a
+    lesson therefore frees its attachments' share of the quota immediately, which is the
+    behaviour a teacher who has just deleted something expects.</p>
+    <p>The honest consequence, which the quota message must not imply otherwise:
+    <strong>emptying the trash frees no quota.</strong> It was already freed when the
+    items were trashed. "Delete things to make room" is simply not the lever here —
+    trashing is. There is still a real cost behind this, and it is the bucket rather than
+    the quota: up to 30 days of deleted files occupy space on a 1 GB free tier that the
+    quota no longer accounts for, so the bucket can be fuller than every teacher's
+    allowance put together would suggest.</p>
+    <p><code>attachments</code> has no <code>deleted_at</code> of its own — 0030 put the
+    trash on the <em>lesson</em> — so "is this file in the trash?" is a question about the
+    row's <code>lesson_id</code>, which is why the count is a join rather than a
+    predicate.</p></li>
+    <li><strong>This is not a backup, and it is not an undo for edits.</strong> The trash is
+    a column in the same database; if the project is lost, so is the trash. And a teacher
+    who rewrites a lesson and saves has no way back — that is versioning, a different and
+    larger feature.</li>
+  </ol>
+
+  <h2>7. What gets built, in order</h2>
+
+  <ol>
+    <li><strong>Migration 0030.</strong> The column on four tables; the two unique indexes
+    rebuilt with the predicate; the seven SELECT policies and the four UPDATE policies
+    amended; <code>app_shared_lesson</code> and <code>app_shared_quiz</code> replaced; the
+    new definer functions for listing, restoring and purging, each revoked from
+    <code>public</code> and <code>anon</code> and granted as narrowly as its job needs.
+    Table grants need no change — a soft delete is an UPDATE, which <code>authenticated</code>
+    already has.</li>
+    <li><strong>The four delete routes</strong> become soft deletes; the storage call moves
+    to the purge; the quiz route gains the "has results" refusal.</li>
+    <li><strong>The service-role readers</strong> get explicit filters. Two exist —
+    view-as reads <code>lessons</code> and <code>syllabus_topics</code> through the service
+    role, which bypasses RLS entirely, so the policy change does not protect them. They are
+    listed by hand because nothing else can find them.</li>
+    <li><strong>The presentation endpoints</strong> get an explicit check as well as the
+    policy. Belt and braces, at the one door that reaches a class.</li>
+    <li><strong>Trash screen, restore, empty, and the undo toast.</strong></li>
+    <li><strong>Tests.</strong> RLS cases that a trashed row is invisible to its owner, to a
+    colleague, to a sharing colleague and to the Super Admin; that the replacement-lesson
+    collision is gone; that a trashed lesson is not projectable through either arm of the
+    presentation route; that the purge deletes objects before rows and survives a failure
+    halfway; that restore preserves <code>archived</code>.</li>
+    <li><strong>Documentation.</strong> <code>docs/DATABASE.md</code> and
+    <code>docs/API.md</code> both currently state that there is no recycle bin. AGENTS.md
+    §8 requires amending them in the same change.</li>
+  </ol>
+
+  <h2>8. What I would not do</h2>
+
+  <ul>
+    <li><strong>No separate trash table.</strong> A copy of the row is a second source of
+    truth that can disagree with the first.</li>
+    <li><strong>No filtering in the route handlers.</strong> That is the
+    <code>archived</code> pattern, and it has already failed twice here.</li>
+    <li><strong>No trash for tasks, slots or holidays.</strong> Seconds to recreate; it
+    would only make the trash screen noisy enough to ignore.</li>
+    <li><strong>No cascade of the soft delete to children.</strong> A trashed lesson's class
+    log stays — the log records a class that genuinely happened. Only the row the teacher
+    deleted is hidden.</li>
+  </ul>
+
+  <h2>9. Decisions I need from you</h2>
+
+  <ol>
+    <li><strong>A quiz with recorded results cannot be trashed</strong> — it must be
+    archived instead (§3.3). This is the one place I am proposing a refusal rather than a
+    behaviour. It keeps the term's record honest, and I think it is right, but it is your
+    product.</li>
+    <li><strong>Trashing removes the offline download on that device.</strong> The
+    alternative is leaving it, so a teacher can still project a lesson they just deleted.
+    I would remove it.</li>
+    <li><strong>30 days for everything</strong>, or shorter for library resources, which are
+    cheap to recreate and the most likely to be bulk-deleted? I would keep one number —
+    a rule a teacher can state from memory is worth more than a tuned one.</li>
+  </ol>
+</main>
+</body>
+</html>

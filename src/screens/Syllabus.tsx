@@ -601,13 +601,20 @@ function TopicDialog({
           <hr />
           {confirmDelete ? (
             <>
-              <Callout tone="danger">
-                This removes the topic and its coverage history. Lessons you have written are not
-                deleted, but they will no longer be attached to a topic.
+              {/*
+                Both halves of the old warning stopped being true with the
+                trash (0030). The topic is recoverable for 30 days, and the
+                `lessons.topic_id` ON DELETE SET NULL no longer fires -- nothing
+                is actually deleted -- so a restored topic comes back with its
+                lessons still attached to it.
+              */}
+              <Callout tone="info">
+                This goes to your trash, with its coverage history. You can restore it for 30
+                days, and your lessons stay attached to it in the meantime.
               </Callout>
               <div className="row-wrap">
-                <Button variant="danger" loading={busy} onClick={() => void onDelete()}>
-                  Yes, delete it
+                <Button variant="primary" loading={busy} onClick={() => void onDelete()}>
+                  Move to trash
                 </Button>
                 <Button variant="ghost" onClick={() => setConfirmDelete(false)}>
                   Keep it

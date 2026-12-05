@@ -30,6 +30,19 @@ export const ERROR_CODES = {
    * offer "approve it" rather than a dead end, which `forbidden` could not.
    */
   lesson_not_approved: 409,
+  /*
+   * The same shape as `lesson_not_approved`: a state refusal about a row that
+   * IS the caller's. A quiz with recorded results is part of the term's record,
+   * so it cannot go in the trash -- `quiz_results` feeds the weekly review, the
+   * term report's weighted average and the CSV export, and hiding the quiz
+   * would leave a figure there with no name against it.
+   *
+   * A distinct code rather than `conflict` because the message is the whole
+   * point of the refusal: it names the remedy (archive it) instead of telling a
+   * teacher to reload a stale version. Before this code existed the sentence
+   * travelled in `fields.quiz`, which every client had to know to look in.
+   */
+  quiz_has_results: 409,
   already_exists: 409,
   // 429
   rate_limited: 429,
@@ -68,6 +81,8 @@ export const ERROR_MESSAGES: Record<ErrorCode, string> = {
   conflict: 'That change conflicts with the current version. Reload and try again.',
   lesson_not_approved:
     'Approve this lesson before using it with a class. Open it, check it over, and press Approve.',
+  quiz_has_results:
+    'This quiz has recorded class results, so it is part of the term\u2019s record. Archive it instead \u2014 it stays out of your way and the results stay accurate.',
   already_exists: 'That already exists.',
   rate_limited: 'Too many requests. Please wait a moment and try again.',
   ai_quota_exhausted:

@@ -415,10 +415,39 @@ export function registerAdminRoutes(router: Router<AuthedContext>): void {
       limit: 1,
     });
 
+    /*
+     * THE TRASH FILTERS BELOW ARE LOAD-BEARING. DO NOT REMOVE THEM AS
+     * REDUNDANT -- THEY ARE NOT.
+     *
+     * Migration 0030 hides a trashed row by adding `deleted_at is null` to the
+     * SELECT policies, which is why no other reader in the Worker needed
+     * touching. That argument does not reach this block. `viewAsClient` is
+     * built on `serviceClient`, and the service role BYPASSES ROW-LEVEL
+     * SECURITY ENTIRELY: not "has a wider policy" -- the policies are not
+     * consulted at all. So `lessons_select_own`, `lessons_select_super_admin`
+     * and `syllabus_topics_select_own` do nothing here, and without the two
+     * filters below a lesson the teacher threw away last week would appear in
+     * this payload, on an administrator's screen, under the heading of the
+     * teacher's current work. 0030's own header says these two reads are
+     * filtered by hand because nothing in the database can do it for them.
+     *
+     * `lessons` and `syllabus_topics` are the only tables read here that have
+     * a `deleted_at`. `quizzes` and `resources` do too, but this endpoint does
+     * not read them; `schedule_slots`, `tasks` and `quiz_results` have no
+     * trash. Anything added to this list later must be checked against the
+     * four trashable tables in 0030 by hand -- there is no policy to fall back
+     * on, and that is the whole hazard of reading through the service role.
+     *
+     * `['deleted_at', 'is', null]` follows the IS NULL precedent in
+     * worker/routes/work.ts; `encodeFilterValue` turns the null into the
+     * literal `is.null` that PostgREST expects.
+     */
+    const live: [string, string, null] = ['deleted_at', 'is', null];
+
     const [lessons, slots, topics, tasks, results] = await Promise.all([
       db.select<Record<string, unknown>>('lessons', {
         select: 'id,title,status,period_date,subject_id,class_id,updated_at',
-        filters: [ws],
+        filters: [ws, live],
         order: 'updated_at.desc',
         limit: 25,
       }),
@@ -430,7 +459,8 @@ export function registerAdminRoutes(router: Router<AuthedContext>): void {
       }),
       db.select<Record<string, unknown>>('syllabus_topics', {
         select: 'id,title,unit,status,subject_id,class_id,sequence',
-        filters: [ws],
+        // Load-bearing; see the note above the Promise.all.
+        filters: [ws, live],
         order: 'sequence.asc',
         limit: 100,
       }),

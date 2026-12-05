@@ -414,6 +414,18 @@ the fix was testable, pinned by a test.
 
 Honest list of what I would fix next, in priority order.
 
+0. **The trash has never run against the real database.** Migration 0030 and
+   the three `/api/trash` endpoints are covered by 15 integration tests against
+   real Postgres in WebAssembly, with the real policies — including that a
+   trashed lesson is invisible to its owner and to the Super Admin, and that it
+   cannot reach a colleague through the shared-library path. What is **not**
+   verified: the migration has not been applied to the hosted project, the
+   endpoints have never answered a real request, the Trash screen has not been
+   opened, and the scheduled purge has never run — so the storage deletion, which
+   depends on the shape of Supabase's bulk-delete response, is reasoning rather
+   than observation. The quota fix is the first use of PostgREST resource
+   embedding in this Worker and is likewise unexercised.
+
 0. **The school office has not been opened in a browser.** The two-door split
    (`/` and `/office`) is implemented, unit-tested and verified against the
    deployed Worker over HTTP, and the browser tests for it are written — but

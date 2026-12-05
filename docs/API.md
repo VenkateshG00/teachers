@@ -97,29 +97,32 @@ code**, so a route cannot answer `200` with an error body. An `ApiError`'s inter
 
 Full code table from `ERROR_CODES` and `ERROR_MESSAGES`:
 
-| Code                     | Status | Message shown to the teacher                                                              |
-| ------------------------ | ------ | ----------------------------------------------------------------------------------------- |
-| `invalid_request`        | 400    | That request could not be understood.                                                     |
-| `validation_failed`      | 400    | Some of the information provided is not valid.                                            |
-| `payload_too_large`      | 413    | That is larger than the allowed size.                                                     |
-| `unsupported_media_type` | 415    | That file type is not accepted.                                                           |
-| `unauthenticated`        | 401    | Please sign in to continue.                                                               |
-| `session_expired`        | 401    | Your session has expired. Please sign in again.                                           |
-| `forbidden`              | 403    | You do not have access to this.                                                           |
-| `account_suspended`      | 403    | This account is suspended. Please contact your school administrator.                      |
-| `not_a_member`           | 403    | This account is not a member of the school workspace.                                     |
-| `mfa_required`           | 403    | Confirm your identity to make this change.                                                |
-| `not_found`              | 404    | That item could not be found.                                                             |
-| `conflict`               | 409    | That change conflicts with the current version. Reload and try again.                     |
-| `already_exists`         | 409    | That already exists.                                                                      |
-| `rate_limited`           | 429    | Too many requests. Please wait a moment and try again.                                    |
-| `ai_quota_exhausted`     | 429    | The free daily AI limit has been reached. Planning, editing and saved lessons still work. |
-| `internal_error`         | 500    | Something went wrong. Please try again.                                                   |
-| `ai_invalid_output`      | 502    | The AI returned something unusable. Try again or write the section yourself.              |
-| `ai_unavailable`         | 503    | The AI assistant is unavailable right now. You can still write the lesson yourself.       |
-| `upstream_unavailable`   | 503    | A service this depends on is unavailable. Please try again shortly.                       |
-| `feature_not_configured` | 503    | This feature has not been configured by your administrator.                               |
-| `ai_timeout`             | 504    | The AI took too long to respond. Try a shorter request.                                   |
+| Code                     | Status | Message shown to the teacher                                                                                                                           |
+| ------------------------ | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `invalid_request`        | 400    | That request could not be understood.                                                                                                                  |
+| `validation_failed`      | 400    | Some of the information provided is not valid.                                                                                                         |
+| `payload_too_large`      | 413    | That is larger than the allowed size.                                                                                                                  |
+| `unsupported_media_type` | 415    | That file type is not accepted.                                                                                                                        |
+| `unauthenticated`        | 401    | Please sign in to continue.                                                                                                                            |
+| `session_expired`        | 401    | Your session has expired. Please sign in again.                                                                                                        |
+| `forbidden`              | 403    | You do not have access to this.                                                                                                                        |
+| `account_suspended`      | 403    | This account is suspended. Please contact your school administrator.                                                                                   |
+| `not_a_member`           | 403    | This account is not a member of the school workspace.                                                                                                  |
+| `mfa_required`           | 403    | Confirm your identity to make this change.                                                                                                             |
+| `not_found`              | 404    | That item could not be found.                                                                                                                          |
+| `conflict`               | 409    | That change conflicts with the current version. Reload and try again.                                                                                  |
+| `lesson_not_approved`    | 409    | Approve this lesson before using it with a class. Open it, check it over, and press Approve.                                                           |
+| `quiz_has_results`       | 409    | This quiz has recorded class results, so it is part of the term’s record. Archive it instead — it stays out of your way and the results stay accurate. |
+| `already_exists`         | 409    | That already exists.                                                                                                                                   |
+| `rate_limited`           | 429    | Too many requests. Please wait a moment and try again.                                                                                                 |
+| `ai_quota_exhausted`     | 429    | The free daily AI limit has been reached. Planning, editing and saved lessons still work.                                                              |
+| `ai_busy`                | 429    | The school's AI is busy right now. Try again in a minute — planning, editing and saved lessons still work.                                             |
+| `internal_error`         | 500    | Something went wrong. Please try again.                                                                                                                |
+| `ai_invalid_output`      | 502    | The AI returned something unusable. Try again or write the section yourself.                                                                           |
+| `ai_unavailable`         | 503    | The AI assistant is unavailable right now. You can still write the lesson yourself.                                                                    |
+| `upstream_unavailable`   | 503    | A service this depends on is unavailable. Please try again shortly.                                                                                    |
+| `feature_not_configured` | 503    | This feature has not been configured by your administrator.                                                                                            |
+| `ai_timeout`             | 504    | The AI took too long to respond. Try a shorter request.                                                                                                |
 
 `mfa_required` is declared in the error vocabulary but **no code path throws it**; there
 is no MFA step in this implementation.
@@ -338,7 +341,7 @@ Registered by `registerPublicRoutes` in
 
 ---
 
-## 3. Profile, push and quotes
+## 3. Profile, push, quotes and the trash
 
 Registered by `registerMeRoutes` in
 [worker/routes/core.ts](../worker/routes/core.ts).
@@ -430,6 +433,65 @@ last_success_at, created_at }] }`, capped at 10 rows. The `endpoint`, `p256dh` a
 - **Response `200`.** `{ quotes: [{ id, text_en, text_te, attribution }] }`, filtered to
   `active = true` and capped at 100. Not paginated.
 
+### `GET /api/trash`
+
+- **Purpose.** What the caller has thrown away in the last 30 days, across all four
+  trashable kinds.
+- **Permission.** Owner, and **only** the owner. The handler calls `app_trash_list`,
+  which takes no parameter for whose trash to read: there is no `?scope=`, no
+  administrator path, and migration 0030 narrowed the Super Admin's widened read to
+  exclude trashed rows. A trash is the most private thing in the product.
+- **Why an RPC and not a `select`.** 0030 puts `deleted_at is null` in the SELECT
+  policies, so a trashed row is invisible to its own owner through an ordinary query.
+  `app_trash_list` is `security definer` and re-asserts the membership check inside its
+  body — the `app_shared_lesson` pattern.
+- **Query.** None. Capped at 200 rows in SQL, newest first.
+- **Response `200`.**
+  `{ items: [{ kind: 'lesson'|'quiz'|'topic'|'resource', id, title, deletedAt, daysLeft }], retentionDays: 30 }`.
+  `daysLeft` is computed in the Worker, not in SQL, so a screen can say "4 days left"
+  rather than printing a date a teacher has to subtract from. It never goes below 0.
+- **Errors.** Only the common ones.
+
+### `POST /api/trash/restore`
+
+- **Purpose.** Put one item back.
+- **Permission.** Owner. `app_restore_item` re-reads `auth.uid()` itself.
+- **Request body.** `RestoreFromTrashSchema`:
+  `{ kind: 'lesson'|'quiz'|'topic'|'resource', id: uuid }`, `.strict()`. There is no
+  `workspaceId` or `ownerId` — CLAUDE.md rule 2.
+- **Response `200`.** `{ "restored": true }`.
+- **Errors.** `404 not_found` when the function reports no row. Already restored, already
+  purged and never the caller's are **all** `404`: distinguishing them would tell a caller
+  whether somebody else's id exists.
+- **Side effects.** Clears `deleted_at`. It does **not** touch `status`, so a lesson that
+  was `archived` when it was trashed comes back archived rather than as a draft. A
+  restored lesson reclaims its `period_key` slot, which is free because
+  `lessons_period_unique` ignores trashed rows — unless the teacher has since written a
+  replacement for that period, in which case the restore fails on the unique index and
+  surfaces as `409 already_exists`.
+- **Not an ordinary `PATCH`,** because the UPDATE policy's `USING` clause refuses a
+  trashed row. That is deliberate: restore is one audited path rather than any client
+  that can write a column.
+
+### `POST /api/trash/empty`
+
+- **Purpose.** Empty the trash early — one item, one kind, or everything.
+- **Permission.** Owner.
+- **Request body.** `EmptyTrashSchema`:
+  `{ kind?: 'lesson'|'quiz'|'topic'|'resource'|null, id?: uuid|null }`, `.strict()`, both
+  defaulting to `null`. Both null means **everything in the caller's trash**.
+- **Response `200`.** `{ emptied: <number of rows marked> }`.
+- **Side effects.** This does **not** delete. `app_empty_trash` back-dates `deleted_at`
+  past the retention window so the ordinary 15-minute purge collects the rows on its next
+  tick, including their storage objects — which no Postgres function can remove. One code
+  path owns destruction, so "empty now" can never become the route that leaks files into
+  the bucket. The items are gone from the teacher's trash immediately; the files follow
+  shortly.
+- **Emptying frees no upload quota.** Trashed attachments stopped counting towards the
+  500-file allowance when their lesson was trashed, so there is nothing here to reclaim.
+- **Errors.** Only the common ones. An empty trash is `{ "emptied": 0 }`, not a `404`.
+- **Idempotency.** Idempotent in effect; a repeat marks nothing and returns `0`.
+
 ---
 
 ## 4. Curriculum
@@ -444,7 +506,7 @@ about shape.
 - **`?scope`.** `mine` (the default) returns the shared catalogue plus the caller's own
   private subjects — what every picker in the application needs. `scope=all` additionally
   returns **other teachers' private subjects** and is **Super Admin only** (`403
-  forbidden` otherwise). It is what the eye on the Classes & subjects screen sends.
+forbidden` otherwise). It is what the eye on the Classes & subjects screen sends.
 - **The visibility filter is explicit, and must stay that way.** It was once absent, with
   a comment explaining that RLS already narrowed the result. That stopped being true when
   [0022](../supabase/migrations/0022_super_admin_sees_private_subjects.sql) let a Super
@@ -539,7 +601,7 @@ code: 2–40 lowercased, `^[a-z0-9][a-z0-9_-]*$`, visibility?: 'private'|'shared
   another teacher moves its rows out of the first teacher's view and is a bigger decision
   than a rename.
 - **`archived: false` is how a class comes back.** Until this route existed, `DELETE
-  /api/classes/:id` archived a class and `GET /api/classes` filtered archived rows
+/api/classes/:id` archived a class and `GET /api/classes` filtered archived rows
   unconditionally, so an archived class could never appear in any list and nothing could
   undo it. The list now takes `?status=archived`.
 
@@ -824,10 +886,20 @@ periodKey?, periodDate?, durationMinutes?, expectedVersion: integer >= 0 }`,
 ### `DELETE /api/lessons/:id`
 
 - **Permission.** Owner.
-- **Response `204`.** Always, whether or not a row matched.
-- **Side effects.** Hard delete. Cascades to `resources` and `attachments` rows that
-  reference the lesson; sets `lesson_id` to null on `quizzes`, `class_logs` and `tasks`.
-  There is no recycle bin.
+- **Response `204`.** Always, whether or not a row matched. A second tap on a slow
+  connection, or the offline queue replaying, is a no-op rather than a `404` about a
+  lesson the teacher has already thrown away.
+- **Side effects.** A **soft delete** (migration 0030). `app_trash_item` sets
+  `deleted_at`; the row stays, invisible to every query, for 30 days and is then purged
+  for good by the 15-minute cron. **No cascade fires** — the `resources`, `attachments`,
+  `quizzes`, `class_logs` and `tasks` rows that reference the lesson are all left exactly
+  as they are, because they are what a restore needs. The lesson's `period_key` slot is
+  freed immediately, so a replacement can be written for the same period.
+- **Storage.** Nothing is deleted from the bucket here. The attachment objects are
+  removed at the end of the retention window, before the rows, by the purge — destroying
+  the bytes now would mean a restored lesson came back listing files that no longer
+  exist, a recovery that looks like it worked.
+- **Recovery.** `GET /api/trash`, then `POST /api/trash/restore` (§3).
 
 ### `POST /api/lessons/:id/copy`
 
@@ -972,10 +1044,28 @@ integer >= 0 }`, `.strict()`.
 ### `DELETE /api/quizzes/:id`
 
 - **Permission.** Owner.
-- **Response `204`.** Always.
-- **Side effects.** Hard delete, cascading to `quiz_results` (and from there to
-  `quiz_question_results`) and to `resources` rows naming the quiz. Deleting a quiz
-  therefore destroys its recorded results.
+- **Response `204`.** Always, whether or not a row matched.
+- **Side effects.** A **soft delete** (migration 0030), through `app_trash_item`. No
+  cascade fires: `quiz_results`, `quiz_question_results` and the `resources` rows naming
+  the quiz all survive until the purge, 30 days later, on a quiz that by then has no
+  results at all.
+- **Errors.** `409 quiz_has_results` — **the one delete in the product that can be
+  refused.** A quiz that has even one recorded `quiz_results` row cannot be trashed:
+
+  > This quiz has recorded class results, so it is part of the term’s record. Archive it
+  > instead — it stays out of your way and the results stay accurate.
+
+  The reason is the term's record. Results are their own rows with their own policy, and
+  they feed the weekly review, the term report's weighted average and the CSV export.
+  Trash the quiz and every sitting still counts towards those numbers while its title can
+  no longer be read, so the export prints a blank quiz name against a figure nobody can
+  explain. A hard delete at least cascaded the results away honestly. The refusal points
+  at `PATCH /api/quizzes/:id` with `status: 'archived'`, which does what the teacher
+  wanted: the quiz leaves their lists and the results stay intact. Same reasoning as
+  `classes` and `subjects` — where a downstream record exists, archiving is right and
+  deleting is not.
+
+- **Recovery.** `GET /api/trash`, then `POST /api/trash/restore` (§3).
 
 ### `POST /api/quiz-results`
 
@@ -1691,7 +1781,7 @@ topics are owner-scoped.
 - **Purpose.** The blank template, so a teacher starts from the right columns.
 - **Permission.** Active member. No row is read.
 - **Response `200`.** An `.xlsx` file, `content-disposition: attachment;
-  filename="lessonwell-syllabus-template.xlsx"`.
+filename="lessonwell-syllabus-template.xlsx"`.
 - **Content.** Header `Subject, Grade, Unit, Topic, Topic (Telugu), Objectives, Order`
   plus three example rows.
 
@@ -1726,7 +1816,7 @@ topics are owner-scoped.
   `LIMITS.importRows` silently truncates the set and re-imports everything past the first
   page.
 - **Response `200`.** `{ previewId, rows, summary: { total, valid, duplicates, errors },
-  expiresInSeconds: 3600 }`. Blank padding rows are dropped rather than reported.
+expiresInSeconds: 3600 }`. Blank padding rows are dropped rather than reported.
 - **Side effects.** One row in `import_previews` with `kind: 'topics'` — a value the
   table's CHECK constraint has allowed since `0005`.
 
@@ -1759,105 +1849,112 @@ topics are owner-scoped.
 - **Side effects.** The preview is **deleted**, so it is single-use. Committing the same
   id twice is `404 not_found`.
 
-
 ## 13. Endpoint index
 
-78 registrations. Permission column: _P_ public, _M_ active member, _O_ owner-restricted,
-_SA_ Super Admin.
+Permission column: _P_ public, _M_ active member, _O_ owner-restricted, _SA_ Super
+Admin. The table lists 85 routes; `grep -c "router\." worker/routes/*.ts` finds 102
+registrations, so the index is behind the code and is not the place to settle whether a
+route exists — the router files are.
 
-| #   | Method | Path                              |                       | File                                            |
-| --- | ------ | --------------------------------- | --------------------- | ----------------------------------------------- |
-| 1   | GET    | `/api/health`                     | P                     | [core.ts](../worker/routes/core.ts)             |
-| 2   | GET    | `/api/config`                     | P                     | [core.ts](../worker/routes/core.ts)             |
-| 3   | GET    | `/api/me`                         | O                     | [core.ts](../worker/routes/core.ts)             |
-| 4   | PATCH  | `/api/me`                         | O                     | [core.ts](../worker/routes/core.ts)             |
-| 5   | POST   | `/api/push/subscribe`             | O                     | [core.ts](../worker/routes/core.ts)             |
-| 6   | DELETE | `/api/push/subscribe`             | O                     | [core.ts](../worker/routes/core.ts)             |
-| 7   | GET    | `/api/push/status`                | O                     | [core.ts](../worker/routes/core.ts)             |
-| 8   | GET    | `/api/quotes`                     | M                     | [core.ts](../worker/routes/core.ts)             |
-| 9   | GET    | `/api/subjects`                   | M                     | [curriculum.ts](../worker/routes/curriculum.ts) |
-| 10  | POST   | `/api/subjects`                   | M / SA for shared     | [curriculum.ts](../worker/routes/curriculum.ts) |
-| 11  | PATCH  | `/api/subjects/:id`               | O / SA for shared     | [curriculum.ts](../worker/routes/curriculum.ts) |
-| 12  | GET    | `/api/classes`                    | O                     | [curriculum.ts](../worker/routes/curriculum.ts) |
-| 13  | POST   | `/api/classes`                    | O                     | [curriculum.ts](../worker/routes/curriculum.ts) |
-| 14  | DELETE | `/api/classes/:id`                | O                     | [curriculum.ts](../worker/routes/curriculum.ts) |
-| 15  | GET    | `/api/terms`                      | M                     | [curriculum.ts](../worker/routes/curriculum.ts) |
-| 16  | POST   | `/api/terms`                      | **SA**                | [curriculum.ts](../worker/routes/curriculum.ts) |
-| 17  | GET    | `/api/topics`                     | O                     | [curriculum.ts](../worker/routes/curriculum.ts) |
-| 18  | POST   | `/api/topics`                     | O                     | [curriculum.ts](../worker/routes/curriculum.ts) |
-| 19  | PATCH  | `/api/topics/:id/progress`        | O                     | [curriculum.ts](../worker/routes/curriculum.ts) |
-| 20  | GET    | `/api/today`                      | O                     | [schedule.ts](../worker/routes/schedule.ts)     |
-| 21  | GET    | `/api/schedule`                   | O                     | [schedule.ts](../worker/routes/schedule.ts)     |
-| 22  | GET    | `/api/slots`                      | O                     | [schedule.ts](../worker/routes/schedule.ts)     |
-| 23  | POST   | `/api/slots`                      | O                     | [schedule.ts](../worker/routes/schedule.ts)     |
-| 24  | DELETE | `/api/slots/:id`                  | O                     | [schedule.ts](../worker/routes/schedule.ts)     |
-| 25  | POST   | `/api/exceptions`                 | O                     | [schedule.ts](../worker/routes/schedule.ts)     |
-| 26  | DELETE | `/api/exceptions/:id`             | O                     | [schedule.ts](../worker/routes/schedule.ts)     |
-| 27  | GET    | `/api/calendar`                   | M                     | [schedule.ts](../worker/routes/schedule.ts)     |
-| 28  | POST   | `/api/calendar`                   | **SA**                | [schedule.ts](../worker/routes/schedule.ts)     |
-| 29  | GET    | `/api/lessons`                    | O / M if shared       | [lessons.ts](../worker/routes/lessons.ts)       |
-| 30  | GET    | `/api/lessons/:id`                | O / M if shared       | [lessons.ts](../worker/routes/lessons.ts)       |
-| 31  | GET    | `/api/lessons/:id/presentation`   | O / M if shared       | [lessons.ts](../worker/routes/lessons.ts)       |
-| 32  | POST   | `/api/lessons`                    | O                     | [lessons.ts](../worker/routes/lessons.ts)       |
-| 33  | PATCH  | `/api/lessons/:id`                | O                     | [lessons.ts](../worker/routes/lessons.ts)       |
-| 34  | DELETE | `/api/lessons/:id`                | O                     | [lessons.ts](../worker/routes/lessons.ts)       |
-| 35  | POST   | `/api/lessons/:id/copy`           | O / M if shared       | [lessons.ts](../worker/routes/lessons.ts)       |
-| 36  | POST   | `/api/carry-forward`              | O                     | [lessons.ts](../worker/routes/lessons.ts)       |
-| 37  | GET    | `/api/carry-forward`              | O                     | [lessons.ts](../worker/routes/lessons.ts)       |
-| 38  | GET    | `/api/quizzes`                    | O / M if shared       | [quizzes.ts](../worker/routes/quizzes.ts)       |
-| 39  | GET    | `/api/quizzes/:id`                | O / M if shared       | [quizzes.ts](../worker/routes/quizzes.ts)       |
-| 40  | GET    | `/api/quizzes/:id/presentation`   | O / M if shared       | [quizzes.ts](../worker/routes/quizzes.ts)       |
-| 41  | GET    | `/api/quizzes/:id/answers`        | **O only**            | [quizzes.ts](../worker/routes/quizzes.ts)       |
-| 42  | POST   | `/api/quizzes`                    | O                     | [quizzes.ts](../worker/routes/quizzes.ts)       |
-| 43  | PATCH  | `/api/quizzes/:id`                | O                     | [quizzes.ts](../worker/routes/quizzes.ts)       |
-| 44  | DELETE | `/api/quizzes/:id`                | O                     | [quizzes.ts](../worker/routes/quizzes.ts)       |
-| 45  | POST   | `/api/quiz-results`               | O                     | [quizzes.ts](../worker/routes/quizzes.ts)       |
-| 46  | GET    | `/api/quiz-results`               | O                     | [quizzes.ts](../worker/routes/quizzes.ts)       |
-| 47  | GET    | `/api/tasks`                      | O                     | [work.ts](../worker/routes/work.ts)             |
-| 48  | POST   | `/api/tasks`                      | O                     | [work.ts](../worker/routes/work.ts)             |
-| 49  | PATCH  | `/api/tasks/:id`                  | O                     | [work.ts](../worker/routes/work.ts)             |
-| 50  | DELETE | `/api/tasks/:id`                  | O                     | [work.ts](../worker/routes/work.ts)             |
-| 51  | GET    | `/api/class-logs`                 | **O only**            | [work.ts](../worker/routes/work.ts)             |
-| 52  | POST   | `/api/class-logs`                 | O                     | [work.ts](../worker/routes/work.ts)             |
-| 53  | GET    | `/api/review`                     | O                     | [work.ts](../worker/routes/work.ts)             |
-| 54  | GET    | `/api/ai/quota`                   | M                     | [ai.ts](../worker/routes/ai.ts)                 |
-| 55  | POST   | `/api/ai/generate`                | O for referenced rows | [ai.ts](../worker/routes/ai.ts)                 |
-| 56  | POST   | `/api/ai/regenerate`              | **O only**            | [ai.ts](../worker/routes/ai.ts)                 |
-| 57  | POST   | `/api/ai/translate`               | M                     | [ai.ts](../worker/routes/ai.ts)                 |
-| 58  | GET    | `/api/resources`                  | O / M if shared       | [resources.ts](../worker/routes/resources.ts)   |
-| 59  | POST   | `/api/resources/link`             | O                     | [resources.ts](../worker/routes/resources.ts)   |
-| 60  | POST   | `/api/resources/publish`          | **O only**            | [resources.ts](../worker/routes/resources.ts)   |
-| 61  | POST   | `/api/resources/:id/share`        | **O only**            | [resources.ts](../worker/routes/resources.ts)   |
-| 62  | DELETE | `/api/resources/:id/share`        | **O only**            | [resources.ts](../worker/routes/resources.ts)   |
-| 63  | POST   | `/api/attachments/upload-url`     | O                     | [resources.ts](../worker/routes/resources.ts)   |
-| 64  | GET    | `/api/attachments/:id/url`        | **O only**            | [resources.ts](../worker/routes/resources.ts)   |
-| 65  | DELETE | `/api/attachments/:id`            | **O only**            | [resources.ts](../worker/routes/resources.ts)   |
-| 66  | GET    | `/api/admin/teachers`             | **SA**                | [admin.ts](../worker/routes/admin.ts)           |
-| 67  | POST   | `/api/admin/invites`              | **SA**                | [admin.ts](../worker/routes/admin.ts)           |
-| 68  | DELETE | `/api/admin/invites/:id`          | **SA**                | [admin.ts](../worker/routes/admin.ts)           |
-| 69  | PATCH  | `/api/admin/teachers/:id/status`  | **SA**                | [admin.ts](../worker/routes/admin.ts)           |
-| 70  | GET    | `/api/admin/settings`             | **SA**                | [admin.ts](../worker/routes/admin.ts)           |
-| 71  | PATCH  | `/api/admin/settings`             | **SA**                | [admin.ts](../worker/routes/admin.ts)           |
-| 72  | GET    | `/api/admin/audit`                | **SA**                | [admin.ts](../worker/routes/admin.ts)           |
-| 73  | GET    | `/api/admin/usage`                | **SA**                | [admin.ts](../worker/routes/admin.ts)           |
-| 74  | GET    | `/api/imports/timetable/template` | M                     | [imports.ts](../worker/routes/imports.ts)       |
-| 75  | POST   | `/api/imports/timetable/preview`  | O                     | [imports.ts](../worker/routes/imports.ts)       |
-| 76  | POST   | `/api/imports/timetable/commit`   | O                     | [imports.ts](../worker/routes/imports.ts)       |
-| 77  | GET    | `/api/exports/timetable`          | O                     | [imports.ts](../worker/routes/imports.ts)       |
-| 78  | GET    | `/api/exports/results`            | O                     | [imports.ts](../worker/routes/imports.ts)       |
+| #   | Method | Path                              |                       | File                                                      |
+| --- | ------ | --------------------------------- | --------------------- | --------------------------------------------------------- |
+| 1   | GET    | `/api/health`                     | P                     | [core.ts](../worker/routes/core.ts)                       |
+| 2   | GET    | `/api/config`                     | P                     | [core.ts](../worker/routes/core.ts)                       |
+| 3   | GET    | `/api/me`                         | O                     | [core.ts](../worker/routes/core.ts)                       |
+| 4   | PATCH  | `/api/me`                         | O                     | [core.ts](../worker/routes/core.ts)                       |
+| 5   | POST   | `/api/push/subscribe`             | O                     | [core.ts](../worker/routes/core.ts)                       |
+| 6   | DELETE | `/api/push/subscribe`             | O                     | [core.ts](../worker/routes/core.ts)                       |
+| 7   | GET    | `/api/push/status`                | O                     | [core.ts](../worker/routes/core.ts)                       |
+| 8   | GET    | `/api/quotes`                     | M                     | [core.ts](../worker/routes/core.ts)                       |
+| 9   | GET    | `/api/subjects`                   | M                     | [curriculum.ts](../worker/routes/curriculum.ts)           |
+| 10  | POST   | `/api/subjects`                   | M / SA for shared     | [curriculum.ts](../worker/routes/curriculum.ts)           |
+| 11  | PATCH  | `/api/subjects/:id`               | O / SA for shared     | [curriculum.ts](../worker/routes/curriculum.ts)           |
+| 12  | GET    | `/api/classes`                    | O                     | [curriculum.ts](../worker/routes/curriculum.ts)           |
+| 13  | POST   | `/api/classes`                    | O                     | [curriculum.ts](../worker/routes/curriculum.ts)           |
+| 14  | DELETE | `/api/classes/:id`                | O                     | [curriculum.ts](../worker/routes/curriculum.ts)           |
+| 15  | GET    | `/api/terms`                      | M                     | [curriculum.ts](../worker/routes/curriculum.ts)           |
+| 16  | POST   | `/api/terms`                      | **SA**                | [curriculum.ts](../worker/routes/curriculum.ts)           |
+| 17  | GET    | `/api/topics`                     | O                     | [curriculum.ts](../worker/routes/curriculum.ts)           |
+| 18  | POST   | `/api/topics`                     | O                     | [curriculum.ts](../worker/routes/curriculum.ts)           |
+| 19  | PATCH  | `/api/topics/:id/progress`        | O                     | [curriculum.ts](../worker/routes/curriculum.ts)           |
+| 20  | GET    | `/api/today`                      | O                     | [schedule.ts](../worker/routes/schedule.ts)               |
+| 21  | GET    | `/api/schedule`                   | O                     | [schedule.ts](../worker/routes/schedule.ts)               |
+| 22  | GET    | `/api/slots`                      | O                     | [schedule.ts](../worker/routes/schedule.ts)               |
+| 23  | POST   | `/api/slots`                      | O                     | [schedule.ts](../worker/routes/schedule.ts)               |
+| 24  | DELETE | `/api/slots/:id`                  | O                     | [schedule.ts](../worker/routes/schedule.ts)               |
+| 25  | POST   | `/api/exceptions`                 | O                     | [schedule.ts](../worker/routes/schedule.ts)               |
+| 26  | DELETE | `/api/exceptions/:id`             | O                     | [schedule.ts](../worker/routes/schedule.ts)               |
+| 27  | GET    | `/api/calendar`                   | M                     | [schedule.ts](../worker/routes/schedule.ts)               |
+| 28  | POST   | `/api/calendar`                   | **SA**                | [schedule.ts](../worker/routes/schedule.ts)               |
+| 29  | GET    | `/api/lessons`                    | O / M if shared       | [lessons.ts](../worker/routes/lessons.ts)                 |
+| 30  | GET    | `/api/lessons/:id`                | O / M if shared       | [lessons.ts](../worker/routes/lessons.ts)                 |
+| 31  | GET    | `/api/lessons/:id/presentation`   | O / M if shared       | [lessons.ts](../worker/routes/lessons.ts)                 |
+| 32  | POST   | `/api/lessons`                    | O                     | [lessons.ts](../worker/routes/lessons.ts)                 |
+| 33  | PATCH  | `/api/lessons/:id`                | O                     | [lessons.ts](../worker/routes/lessons.ts)                 |
+| 34  | DELETE | `/api/lessons/:id`                | O                     | [lessons.ts](../worker/routes/lessons.ts)                 |
+| 35  | POST   | `/api/lessons/:id/copy`           | O / M if shared       | [lessons.ts](../worker/routes/lessons.ts)                 |
+| 36  | POST   | `/api/carry-forward`              | O                     | [lessons.ts](../worker/routes/lessons.ts)                 |
+| 37  | GET    | `/api/carry-forward`              | O                     | [lessons.ts](../worker/routes/lessons.ts)                 |
+| 38  | GET    | `/api/quizzes`                    | O / M if shared       | [quizzes.ts](../worker/routes/quizzes.ts)                 |
+| 39  | GET    | `/api/quizzes/:id`                | O / M if shared       | [quizzes.ts](../worker/routes/quizzes.ts)                 |
+| 40  | GET    | `/api/quizzes/:id/presentation`   | O / M if shared       | [quizzes.ts](../worker/routes/quizzes.ts)                 |
+| 41  | GET    | `/api/quizzes/:id/answers`        | **O only**            | [quizzes.ts](../worker/routes/quizzes.ts)                 |
+| 42  | POST   | `/api/quizzes`                    | O                     | [quizzes.ts](../worker/routes/quizzes.ts)                 |
+| 43  | PATCH  | `/api/quizzes/:id`                | O                     | [quizzes.ts](../worker/routes/quizzes.ts)                 |
+| 44  | DELETE | `/api/quizzes/:id`                | O                     | [quizzes.ts](../worker/routes/quizzes.ts)                 |
+| 45  | POST   | `/api/quiz-results`               | O                     | [quizzes.ts](../worker/routes/quizzes.ts)                 |
+| 46  | GET    | `/api/quiz-results`               | O                     | [quizzes.ts](../worker/routes/quizzes.ts)                 |
+| 47  | GET    | `/api/tasks`                      | O                     | [work.ts](../worker/routes/work.ts)                       |
+| 48  | POST   | `/api/tasks`                      | O                     | [work.ts](../worker/routes/work.ts)                       |
+| 49  | PATCH  | `/api/tasks/:id`                  | O                     | [work.ts](../worker/routes/work.ts)                       |
+| 50  | DELETE | `/api/tasks/:id`                  | O                     | [work.ts](../worker/routes/work.ts)                       |
+| 51  | GET    | `/api/class-logs`                 | **O only**            | [work.ts](../worker/routes/work.ts)                       |
+| 52  | POST   | `/api/class-logs`                 | O                     | [work.ts](../worker/routes/work.ts)                       |
+| 53  | GET    | `/api/review`                     | O                     | [work.ts](../worker/routes/work.ts)                       |
+| 54  | GET    | `/api/ai/quota`                   | M                     | [ai.ts](../worker/routes/ai.ts)                           |
+| 55  | POST   | `/api/ai/generate`                | O for referenced rows | [ai.ts](../worker/routes/ai.ts)                           |
+| 56  | POST   | `/api/ai/regenerate`              | **O only**            | [ai.ts](../worker/routes/ai.ts)                           |
+| 57  | POST   | `/api/ai/translate`               | M                     | [ai.ts](../worker/routes/ai.ts)                           |
+| 58  | GET    | `/api/resources`                  | O / M if shared       | [resources.ts](../worker/routes/resources.ts)             |
+| 59  | POST   | `/api/resources/link`             | O                     | [resources.ts](../worker/routes/resources.ts)             |
+| 60  | POST   | `/api/resources/publish`          | **O only**            | [resources.ts](../worker/routes/resources.ts)             |
+| 61  | POST   | `/api/resources/:id/share`        | **O only**            | [resources.ts](../worker/routes/resources.ts)             |
+| 62  | DELETE | `/api/resources/:id/share`        | **O only**            | [resources.ts](../worker/routes/resources.ts)             |
+| 63  | POST   | `/api/attachments/upload-url`     | O                     | [resources.ts](../worker/routes/resources.ts)             |
+| 64  | GET    | `/api/attachments/:id/url`        | **O only**            | [resources.ts](../worker/routes/resources.ts)             |
+| 65  | DELETE | `/api/attachments/:id`            | **O only**            | [resources.ts](../worker/routes/resources.ts)             |
+| 66  | GET    | `/api/admin/teachers`             | **SA**                | [admin.ts](../worker/routes/admin.ts)                     |
+| 67  | POST   | `/api/admin/invites`              | **SA**                | [admin.ts](../worker/routes/admin.ts)                     |
+| 68  | DELETE | `/api/admin/invites/:id`          | **SA**                | [admin.ts](../worker/routes/admin.ts)                     |
+| 69  | PATCH  | `/api/admin/teachers/:id/status`  | **SA**                | [admin.ts](../worker/routes/admin.ts)                     |
+| 70  | GET    | `/api/admin/settings`             | **SA**                | [admin.ts](../worker/routes/admin.ts)                     |
+| 71  | PATCH  | `/api/admin/settings`             | **SA**                | [admin.ts](../worker/routes/admin.ts)                     |
+| 72  | GET    | `/api/admin/audit`                | **SA**                | [admin.ts](../worker/routes/admin.ts)                     |
+| 73  | GET    | `/api/admin/usage`                | **SA**                | [admin.ts](../worker/routes/admin.ts)                     |
+| 74  | GET    | `/api/imports/timetable/template` | M                     | [imports.ts](../worker/routes/imports.ts)                 |
+| 75  | POST   | `/api/imports/timetable/preview`  | O                     | [imports.ts](../worker/routes/imports.ts)                 |
+| 76  | POST   | `/api/imports/timetable/commit`   | O                     | [imports.ts](../worker/routes/imports.ts)                 |
+| 77  | GET    | `/api/exports/timetable`          | O                     | [imports.ts](../worker/routes/imports.ts)                 |
+| 78  | GET    | `/api/exports/results`            | O                     | [imports.ts](../worker/routes/imports.ts)                 |
 | 79  | GET    | `/api/imports/syllabus/template`  | M                     | [syllabus-import.ts](../worker/routes/syllabus-import.ts) |
 | 80  | POST   | `/api/imports/syllabus/preview`   | O                     | [syllabus-import.ts](../worker/routes/syllabus-import.ts) |
 | 81  | POST   | `/api/imports/syllabus/commit`    | O                     | [syllabus-import.ts](../worker/routes/syllabus-import.ts) |
-| 82  | PATCH  | `/api/classes/:id`                | O                     | [curriculum.ts](../worker/routes/curriculum.ts) |
+| 82  | PATCH  | `/api/classes/:id`                | O                     | [curriculum.ts](../worker/routes/curriculum.ts)           |
+| 83  | GET    | `/api/trash`                      | **O only**            | [core.ts](../worker/routes/core.ts)                       |
+| 84  | POST   | `/api/trash/restore`              | **O only**            | [core.ts](../worker/routes/core.ts)                       |
+| 85  | POST   | `/api/trash/empty`                | **O only**            | [core.ts](../worker/routes/core.ts)                       |
 
 **Endpoints that do not exist**, noted because their absence is a fact about the API
 rather than an oversight to be guessed at:
 
 - No `GET`, `POST`, `PATCH` or `DELETE` for `extra_periods`, although the table, its RLS
   policies and the code that reads it in `loadTeachingDays` all exist.
-- No `PATCH` or `DELETE` for `calendar_days`, `terms`, `syllabus_topics` (beyond
-  `/progress`), `class_logs`, `quiz_results`, `quotes`, `resources` (the rows themselves)
-  or `carry_forwards`.
+- No `PATCH` for `calendar_days`, `terms`, `syllabus_topics` (beyond `/progress`),
+  `class_logs`, `quiz_results`, `quotes`, `resources` or `carry_forwards`; and no
+  `DELETE` for `terms`, `class_logs`, `quiz_results`, `quotes` or `carry_forwards`. This
+  bullet previously said there was no `DELETE` for `syllabus_topics` or `resources`
+  either: `DELETE /api/topics/:id` and `DELETE /api/resources/:id` both exist, are soft
+  deletes since 0030, and are not yet written up above.
 - No endpoint that sets `carry_forwards.resolved_at`.
 - No endpoint that changes a membership's `role`, so the `teacher.role_change` audit
   action is never written and the only route to Super Admin is

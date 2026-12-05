@@ -127,6 +127,20 @@ export function LessonsScreen(): ReactNode {
   const [busy, setBusy] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [copied, setCopied] = useState<{ id: string; title: string } | null>(null);
+  /*
+   * The undo for a delete.
+   *
+   * Most mistakes are noticed within seconds, so the trash should be the safety
+   * net rather than the first stop a teacher has to visit. There is no toast
+   * component in this codebase -- `.toast` exists in base.css with nothing
+   * rendering it -- and inventing one for this screen alone would be a new UI
+   * concept nobody else uses. This is the same success-Callout-with-an-action
+   * pattern `copied` above already uses two rows below, which also keeps the
+   * message on screen until the teacher is done with it rather than taking the
+   * Undo away on a timer.
+   */
+  const [trashed, setTrashed] = useState<{ id: string; title: string } | null>(null);
+  const [restored, setRestored] = useState<string | null>(null);
 
   /*
    * Only the newest list request may write to state. Typing in the search box
@@ -281,6 +295,53 @@ export function LessonsScreen(): ReactNode {
 
       {actionError ? <Callout tone="danger">{actionError}</Callout> : null}
 
+      {trashed ? (
+        <Callout tone="success">
+          <div className="row-between">
+            <span>
+              Lesson moved to trash. <strong>{trashed.title}</strong> can be restored for the next
+              30 days.
+            </span>
+            <Button
+              size="sm"
+              loading={busy === 'undo'}
+              onClick={() => {
+                void (async () => {
+                  setBusy('undo');
+                  setActionError(null);
+                  try {
+                    // The restore endpoint, not an undelete of our own: the
+                    // UPDATE policy refuses a trashed row, so putting one back
+                    // only happens through `app_restore_item`.
+                    await api.post('/api/trash/restore', { kind: 'lesson', id: trashed.id });
+                    setRestored(trashed.title);
+                    setTrashed(null);
+                    await loadFirstPage();
+                  } catch (caught) {
+                    setActionError(
+                      caught instanceof Error
+                        ? caught.message
+                        : 'Could not put that lesson back. You will find it in the trash.',
+                    );
+                  } finally {
+                    setBusy(null);
+                  }
+                })();
+              }}
+            >
+              Undo
+            </Button>
+          </div>
+        </Callout>
+      ) : null}
+
+      {restored ? (
+        <Callout tone="success">
+          <strong>{restored}</strong> is back, exactly as it was — an archived lesson comes back
+          archived, not as a draft.
+        </Callout>
+      ) : null}
+
       {copied ? (
         <Callout tone="success">
           <div className="row-between">
@@ -431,6 +492,11 @@ export function LessonsScreen(): ReactNode {
                     variant="ghost"
                     onClick={() => {
                       setActionError(null);
+                      // One notice at a time: an Undo for the lesson deleted a
+                      // minute ago, left above a second delete, is an Undo for
+                      // the wrong lesson.
+                      setTrashed(null);
+                      setRestored(null);
                       setRemoving(lesson);
                     }}
                   >
@@ -504,8 +570,14 @@ export function LessonsScreen(): ReactNode {
             if (ok) setRemoving(null);
           }}
           onDelete={async () => {
-            const ok = await act('delete', () => api.delete(`/api/lessons/${removing.id}`));
-            if (ok) setRemoving(null);
+            // Captured before the dialog closes: `removing` is cleared below
+            // and the undo needs the id and the title afterwards.
+            const { id, title } = removing;
+            const ok = await act('delete', () => api.delete(`/api/lessons/${id}`));
+            if (ok) {
+              setRemoving(null);
+              setTrashed({ id, title });
+            }
           }}
         />
       ) : null}
@@ -727,12 +799,17 @@ function CopyLessonDialog({
 /**
  * Delete, with archiving offered beside it.
  *
- * `DELETE /api/lessons/:id` is a hard delete, not an archive, and this is the
- * teacher's own written work — so the dialog says exactly what goes with it.
- * The foreign keys in migration 0004 decide that: `resources` and `attachments`
- * are `on delete cascade`, while `quizzes`, `class_logs` and `tasks` are
- * `on delete set null` and therefore survive with their link to this lesson
- * cleared.
+ * `DELETE /api/lessons/:id` IS NO LONGER A HARD DELETE. Migration 0030 made it
+ * set `deleted_at`, so the lesson leaves every screen but stays recoverable for
+ * 30 days, and nothing cascades until the purge runs — which is why this dialog
+ * no longer lists what is destroyed alongside it. The previous copy said "this
+ * cannot be undone, and there is no recycle bin" and that it deleted "its file
+ * attachments"; all three sentences became false in the same change, and a
+ * warning that overstates the damage costs a teacher the archive they should
+ * have chosen instead.
+ *
+ * Archiving is still offered, and still means something different: an archived
+ * lesson stays in the lists under its own filter, where a trashed one does not.
  */
 function DeleteLessonDialog({
   lesson,
@@ -751,7 +828,7 @@ function DeleteLessonDialog({
 }): ReactNode {
   return (
     <Dialog
-      title="Delete this lesson?"
+      title="Move this lesson to the trash?"
       open
       onClose={onClose}
       footer={
@@ -760,7 +837,7 @@ function DeleteLessonDialog({
             Keep it
           </Button>
           <Button variant="danger" loading={busy === 'delete'} onClick={() => void onDelete()}>
-            Delete permanently
+            Move to trash
           </Button>
         </>
       }
@@ -768,14 +845,15 @@ function DeleteLessonDialog({
       {error ? <Callout tone="danger">{error}</Callout> : null}
 
       <p>
-        <strong>{lesson.title}</strong> will be deleted permanently. This cannot be undone, and
-        there is no recycle bin.
+        <strong>{lesson.title}</strong> goes to your trash. It leaves this screen, Today and the
+        Planner straight away, and you can restore it from the trash for the next 30 days. After
+        that it is removed for good.
       </p>
       <p className="text-sm text-muted">
-        Deleted with it: everything you wrote in the lesson, its file attachments, and its entry in
-        the school library if you published it — which also removes it for any colleague it was
-        shared with. Quizzes, class logs and tasks you made alongside it are kept, but they will no
-        longer say which lesson they belong to.
+        It goes with everything attached to it — what you wrote, its file attachments, and its entry
+        in the school library if you published it, so a colleague it was shared with loses it too.
+        All of that comes back with the lesson if you restore it. Quizzes, class logs and tasks you
+        made alongside it stay where they are, and keep their link to this lesson.
       </p>
 
       {lesson.status === 'archived' ? null : (

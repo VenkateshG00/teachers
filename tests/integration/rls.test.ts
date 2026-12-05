@@ -1640,3 +1640,618 @@ describe('a teacher own provider key (0029)', () => {
     expect(await keysVisibleTo(USERS.outsider)).toEqual([]);
   });
 });
+
+describe('the trash (0030)', () => {
+  /*
+   * The property the whole feature rests on: a trashed row is invisible
+   * through ORDINARY reads, enforced by the policy rather than by every query
+   * remembering a filter.
+   *
+   * This codebase's other reversible removal, `archived`, is filtered in the
+   * route handlers -- three hand-written copies, and it has already failed
+   * twice. A trash has around thirty readers. These tests exist so the policy
+   * is what is relied upon, and so a migration that later drops the predicate
+   * fails here rather than on a teacher's screen.
+   */
+  const BODY = JSON.stringify({
+    version: 1,
+    language: 'en',
+    sections: {},
+    sources: [],
+    assumptions: [],
+  });
+
+  const makeLesson = async (title: string, extra = ''): Promise<string> => {
+    const [row] = await db.asService<{ id: string }>(
+      `insert into lessons (workspace_id, owner_id, subject_id, title, body${extra ? ', ' + extra.split('=')[0] : ''})
+       values ($1, $2, $3, $4, $5::jsonb${extra ? ', ' + extra.split('=')[1] : ''}) returning id`,
+      [ws.id, USERS.teacherA, ws.subjects.maths, title, BODY],
+    );
+    return row!.id;
+  };
+
+  /*
+   * Through the function, because an ordinary UPDATE cannot do it: Postgres
+   * requires the new row to satisfy the SELECT policy, and `deleted_at` is
+   * exactly what that policy tests. Writing this helper as a direct UPDATE is
+   * how the behaviour was found -- every trash test failed with "new row
+   * violates row-level security policy" while `set title = ...` on the same
+   * row succeeded.
+   */
+  const KIND_OF: Record<string, string> = {
+    lessons: 'lesson',
+    quizzes: 'quiz',
+    syllabus_topics: 'topic',
+    resources: 'resource',
+  };
+
+  const trash = async (table: string, id: string): Promise<void> => {
+    const [row] = await db.asUser<{ trashed: boolean }>(
+      USERS.teacherA,
+      `select app_trash_item($1, $2) as trashed`,
+      [KIND_OF[table], id],
+    );
+    expect(row!.trashed, `app_trash_item should have trashed the ${table} row`).toBe(true);
+  };
+
+  const ownerSees = async (table: string, id: string): Promise<number> => {
+    const rows = await db.asUser<{ n: number }>(
+      USERS.teacherA,
+      `select count(*)::int as n from ${table} where id = $1`,
+      [id],
+    );
+    return rows[0]!.n;
+  };
+
+  it('hides a trashed lesson from its OWNER, not just from everybody else', async () => {
+    const id = await makeLesson('Doomed lesson');
+    expect(await ownerSees('lessons', id)).toBe(1);
+
+    await trash('lessons', id);
+    expect(await ownerSees('lessons', id)).toBe(0);
+
+    // Still there, which is the entire point of a trash.
+    const [actual] = await db.asService<{ n: number }>(
+      'select count(*)::int as n from lessons where id = $1',
+      [id],
+    );
+    expect(actual!.n).toBe(1);
+  });
+
+  it('hides a trashed lesson from the SUPER ADMIN too', async () => {
+    /*
+     * 0028 lets the owner read any teacher's work. 0030 narrows that to live
+     * rows: running the school is not a reason to look through somebody's bin.
+     */
+    const id = await makeLesson('Private to the bin');
+    await trash('lessons', id);
+
+    const rows = await db.asUser<{ n: number }>(
+      USERS.admin,
+      'select count(*)::int as n from lessons where id = $1',
+      [id],
+    );
+    expect(rows[0]!.n).toBe(0);
+  });
+
+  it('refuses a direct UPDATE of deleted_at, which is why the function exists', async () => {
+    /*
+     * The PostgreSQL behaviour this feature nearly shipped past: an UPDATE
+     * requires the NEW row to satisfy the SELECT policy, and `deleted_at` is
+     * what that policy tests. So a teacher cannot hand-trash a row through
+     * PostgREST with the anon key either -- the only way in is the audited
+     * function.
+     */
+    const id = await makeLesson('Cannot be hand-trashed');
+    await expect(
+      db.asUser(USERS.teacherA, `update lessons set deleted_at = now() where id = $1`, [id]),
+    ).rejects.toThrow(/row-level security/);
+    expect(await ownerSees('lessons', id)).toBe(1);
+  });
+
+  it('refuses to EDIT a trashed row, so an invisible row cannot be changed', async () => {
+    /*
+     * The UPDATE policy's USING clause requires `deleted_at is null`. A row
+     * nobody can see must not be quietly editable through a direct PostgREST
+     * call -- and the browser holds the anon key, which 0009's header is
+     * explicit is a real surface rather than a theoretical one.
+     */
+    const id = await makeLesson('In the bin');
+    await trash('lessons', id);
+
+    await db.asUser(USERS.teacherA, `update lessons set title = 'Edited' where id = $1`, [id]);
+
+    const [after] = await db.asService<{ title: string }>(
+      'select title from lessons where id = $1',
+      [id],
+    );
+    expect(after!.title).toBe('In the bin');
+  });
+
+  it('frees the period slot, so a replacement lesson can be written', async () => {
+    /*
+     * A showstopper this feature would have shipped with. `lessons_period_unique`
+     * kept the slot while the row sat in the trash, so a teacher deleted
+     * Monday's lesson, wrote a replacement for the same period, and was told
+     * "That already exists" about a lesson they could no longer see.
+     */
+    const periodKey = 'slot:11111111-1111-4111-8111-111111111111:2026-12-07';
+    const [first] = await db.asService<{ id: string }>(
+      `insert into lessons (workspace_id, owner_id, subject_id, title, body, period_key, period_date)
+       values ($1, $2, $3, 'First', $4::jsonb, $5, '2026-12-07') returning id`,
+      [ws.id, USERS.teacherA, ws.subjects.maths, BODY, periodKey],
+    );
+    await trash('lessons', first!.id);
+
+    await expect(
+      db.asService(
+        `insert into lessons (workspace_id, owner_id, subject_id, title, body, period_key, period_date)
+         values ($1, $2, $3, 'Replacement', $4::jsonb, $5, '2026-12-07')`,
+        [ws.id, USERS.teacherA, ws.subjects.maths, BODY, periodKey],
+      ),
+    ).resolves.not.toThrow();
+  });
+
+  it('frees a topic identity, so re-importing a syllabus can recreate it', async () => {
+    // The same shape on syllabus_topics_identity_idx, where the consequence was
+    // worse: the importer reports the row as a duplicate and silently skips it.
+    const [first] = await db.asService<{ id: string }>(
+      `insert into syllabus_topics (workspace_id, owner_id, subject_id, unit, title)
+       values ($1, $2, $3, 'Unit 1', 'Photosynthesis') returning id`,
+      [ws.id, USERS.teacherA, ws.subjects.maths],
+    );
+    await trash('syllabus_topics', first!.id);
+
+    await expect(
+      db.asService(
+        `insert into syllabus_topics (workspace_id, owner_id, subject_id, unit, title)
+         values ($1, $2, $3, 'Unit 1', 'Photosynthesis')`,
+        [ws.id, USERS.teacherA, ws.subjects.maths],
+      ),
+    ).resolves.not.toThrow();
+  });
+
+  it('stops a trashed lesson reaching a colleague through the shared-library path', async () => {
+    /*
+     * The other showstopper, and the one that could have put a deleted lesson
+     * on a projector. Hard deleting cascaded resources -> resource_shares and
+     * revoked access; a soft delete fires NEITHER cascade. And the sharing path
+     * does not go through the policies at all -- `app_shared_lesson` is
+     * `security definer` and reads past RLS by design.
+     */
+    const lessonId = await makeLesson('Shared then binned');
+    const [resource] = await db.asService<{ id: string }>(
+      `insert into resources (workspace_id, owner_id, kind, title, lesson_id)
+       values ($1, $2, 'lesson', 'Shared then binned', $3) returning id`,
+      [ws.id, USERS.teacherA, lessonId],
+    );
+    await db.asService(
+      `insert into resource_shares (workspace_id, resource_id, shared_by) values ($1, $2, $3)`,
+      [ws.id, resource!.id, USERS.teacherA],
+    );
+
+    const before = await db.asUser(USERS.teacherB, 'select * from app_shared_lesson($1)', [
+      lessonId,
+    ]);
+    expect(before.length, 'the share must work first or this proves nothing').toBe(1);
+
+    await trash('lessons', lessonId);
+
+    const after = await db.asUser(USERS.teacherB, 'select * from app_shared_lesson($1)', [
+      lessonId,
+    ]);
+    expect(after.length).toBe(0);
+  });
+
+  it('stops a trashed LIBRARY ENTRY sharing a lesson that is still live', async () => {
+    // Trashing the library entry is how a teacher un-shares. The lesson stays;
+    // the colleague's access must not.
+    const lessonId = await makeLesson('Still mine');
+    const [resource] = await db.asService<{ id: string }>(
+      `insert into resources (workspace_id, owner_id, kind, title, lesson_id)
+       values ($1, $2, 'lesson', 'Still mine', $3) returning id`,
+      [ws.id, USERS.teacherA, lessonId],
+    );
+    await db.asService(
+      `insert into resource_shares (workspace_id, resource_id, shared_by) values ($1, $2, $3)`,
+      [ws.id, resource!.id, USERS.teacherA],
+    );
+
+    await trash('resources', resource!.id);
+
+    const after = await db.asUser(USERS.teacherB, 'select * from app_shared_lesson($1)', [
+      lessonId,
+    ]);
+    expect(after.length).toBe(0);
+    expect(await ownerSees('lessons', lessonId)).toBe(1);
+  });
+
+  it('takes the library entry with the lesson, and brings it back on restore', async () => {
+    /*
+     * Found by an adversarial review. A hard delete used to cascade
+     * `resources` -> `resource_shares` and revoke a colleague's access; a soft
+     * delete fires neither, so the entry stayed LISTED in the owner's library
+     * and in every colleague's while opening it returned 404 -- and the delete
+     * dialog's promise that the library entry goes with the lesson was false.
+     *
+     * This is the only soft delete that cascades, and deliberately so: a
+     * lesson's class log stays, because it records a class that really
+     * happened, but a library entry exists only to point at the lesson and
+     * cannot outlive it.
+     */
+    const lessonId = await makeLesson('Published then binned');
+    const [resource] = await db.asService<{ id: string }>(
+      `insert into resources (workspace_id, owner_id, kind, title, lesson_id)
+       values ($1, $2, 'lesson', 'Published then binned', $3) returning id`,
+      [ws.id, USERS.teacherA, lessonId],
+    );
+
+    await trash('lessons', lessonId);
+
+    // The entry went with it, without being asked for separately.
+    expect(await ownerSees('resources', resource!.id)).toBe(0);
+
+    const [outcome] = await db.asUser<{ result: string }>(
+      USERS.teacherA,
+      `select app_restore_item('lesson', $1) as result`,
+      [lessonId],
+    );
+    expect(outcome!.result).toBe('restored');
+
+    // ...and came back with it, or trashing would be a one-way un-share.
+    expect(await ownerSees('resources', resource!.id)).toBe(1);
+  });
+
+  it('tells a teacher when the period was reused, instead of "That already exists."', async () => {
+    /*
+     * The commonest recovery the design describes, and it failed with a
+     * sentence about a lesson the teacher could not see. Trashing frees the
+     * period slot on purpose so a replacement can be written; restoring then
+     * collides with that replacement, Postgres raises 23505 and PostgREST
+     * turns it into a 409. The function now names the case so the route can
+     * explain it.
+     */
+    const periodKey = 'slot:22222222-2222-4222-8222-222222222222:2026-12-08';
+    const [first] = await db.asService<{ id: string }>(
+      `insert into lessons (workspace_id, owner_id, subject_id, title, body, period_key, period_date)
+       values ($1, $2, $3, 'Original', $4::jsonb, $5, '2026-12-08') returning id`,
+      [ws.id, USERS.teacherA, ws.subjects.maths, BODY, periodKey],
+    );
+    await trash('lessons', first!.id);
+
+    await db.asService(
+      `insert into lessons (workspace_id, owner_id, subject_id, title, body, period_key, period_date)
+       values ($1, $2, $3, 'Replacement', $4::jsonb, $5, '2026-12-08')`,
+      [ws.id, USERS.teacherA, ws.subjects.maths, BODY, periodKey],
+    );
+
+    const [outcome] = await db.asUser<{ result: string }>(
+      USERS.teacherA,
+      `select app_restore_item('lesson', $1) as result`,
+      [first!.id],
+    );
+    expect(outcome!.result).toBe('slot_taken');
+
+    // And the original is still in the trash, not half-restored.
+    const [still] = await db.asService<{ deleted_at: string | null }>(
+      'select deleted_at from lessons where id = $1',
+      [first!.id],
+    );
+    expect(still!.deleted_at).not.toBeNull();
+  });
+
+  it('shows a teacher their own trash, and nobody else theirs', async () => {
+    const id = await makeLesson('Mine alone');
+    await trash('lessons', id);
+
+    const mine = await db.asUser<{ id: string }>(USERS.teacherA, 'select * from app_trash_list()');
+    expect(mine.some((r) => r.id === id)).toBe(true);
+
+    const theirs = await db.asUser<{ id: string }>(
+      USERS.teacherB,
+      'select * from app_trash_list()',
+    );
+    expect(theirs.some((r) => r.id === id)).toBe(false);
+  });
+
+  it('restores a row, keeps its status, and refuses a colleague', async () => {
+    const [row] = await db.asService<{ id: string }>(
+      `insert into lessons (workspace_id, owner_id, subject_id, title, body, status, deleted_at)
+       values ($1, $2, $3, 'Back from the bin', $4::jsonb, 'archived', now()) returning id`,
+      [ws.id, USERS.teacherA, ws.subjects.maths, BODY],
+    );
+
+    const refused = await db.asUser<{ restored: string }>(
+      USERS.teacherB,
+      `select app_restore_item('lesson', $1) as restored`,
+      [row!.id],
+    );
+    expect(refused[0]!.restored).toBe('not_found');
+
+    const ok = await db.asUser<{ restored: string }>(
+      USERS.teacherA,
+      `select app_restore_item('lesson', $1) as restored`,
+      [row!.id],
+    );
+    expect(ok[0]!.restored).toBe('restored');
+    expect(await ownerSees('lessons', row!.id)).toBe(1);
+
+    /*
+     * And it comes back ARCHIVED, not as a draft. Archive and trash are
+     * different states -- "taught, no longer current" versus "thrown away" --
+     * and restoring must not quietly promote a retired lesson back into use.
+     */
+    const [after] = await db.asService<{ status: string }>(
+      'select status from lessons where id = $1',
+      [row!.id],
+    );
+    expect(after!.status).toBe('archived');
+  });
+
+  it('empties early AND the row leaves the list at once', async () => {
+    /*
+     * The lie an adversarial review caught: `app_empty_trash` back-dates
+     * `deleted_at`, and the list returned everything non-null -- so the screen
+     * said "Trash emptied, 7 items removed" and then listed the same seven,
+     * each with a working Restore button. Three separate pieces of copy
+     * asserted the opposite of what the SQL did.
+     */
+    const id = await makeLesson('Gone at once');
+    await trash('lessons', id);
+
+    const before = await db.asUser<{ id: string }>(USERS.teacherA, 'select * from app_trash_list()');
+    expect(before.some((r) => r.id === id)).toBe(true);
+
+    await db.asUser(USERS.teacherA, `select app_empty_trash('lesson', $1)`, [id]);
+
+    const after = await db.asUser<{ id: string }>(USERS.teacherA, 'select * from app_trash_list()');
+    expect(after.some((r) => r.id === id), 'an emptied row must leave the list').toBe(false);
+  });
+
+  it('forces a purge past the grace period, so a phantom file cannot stick forever', async () => {
+    /*
+     * Supabase does not name back an object that is already absent, so an
+     * attachment row whose upload never finished -- routine on a weak phone
+     * connection -- could never be confirmed, and its lesson would wait in the
+     * purge queue for ever while the teacher watched it sit in their trash.
+     */
+    const id = await makeLesson('Stuck on a phantom file');
+    await trash('lessons', id);
+
+    await db.asService(`update lessons set deleted_at = now() - interval '31 days' where id = $1`, [id]);
+    const normal = await db.asService<{ id: string; force: boolean }>(
+      'select id, force from app_trash_due(100)',
+    );
+    expect(normal.find((r) => r.id === id)?.force, 'not yet past the grace period').toBe(false);
+
+    await db.asService(`update lessons set deleted_at = now() - interval '38 days' where id = $1`, [id]);
+    const forced = await db.asService<{ id: string; force: boolean }>(
+      'select id, force from app_trash_due(100)',
+    );
+    expect(forced.find((r) => r.id === id)?.force).toBe(true);
+  });
+
+  it('empties early by back-dating, so one code path still owns destruction', async () => {
+    /*
+     * `app_empty_trash` must NOT delete: it cannot remove the storage objects,
+     * and a second destruction path is how files leak into a 1 GB bucket. It
+     * back-dates instead, and the ordinary purge collects them.
+     */
+    const id = await makeLesson('Empty me');
+    await trash('lessons', id);
+
+    const emptied = await db.asUser<{ n: number }>(
+      USERS.teacherA,
+      `select app_empty_trash('lesson', $1) as n`,
+      [id],
+    );
+    expect(emptied[0]!.n).toBe(1);
+
+    const due = await db.asService<{ id: string }>(`select id from app_trash_due(100)`);
+    expect(due.some((r) => r.id === id)).toBe(true);
+  });
+
+  it('purges only what is really trashed, never a live row passed by id', async () => {
+    /*
+     * `app_purge_trash` is a hard delete behind a definer function and the ids
+     * arrive over the wire. It re-checks `deleted_at is not null` rather than
+     * trusting the caller, so a live lesson cannot be destroyed by passing its
+     * id to the purge.
+     */
+    const id = await makeLesson('Very much alive');
+    const purged = await db.asService<{ n: number }>(
+      `select app_purge_trash('lesson', array[$1]::uuid[]) as n`,
+      [id],
+    );
+    expect(purged[0]!.n).toBe(0);
+    expect(await ownerSees('lessons', id)).toBe(1);
+  });
+
+  it('refuses to trash a quiz that has recorded results, through the FUNCTION', async () => {
+    /*
+     * The route refuses this, and an earlier version of the migration cited
+     * that route as the reason the cascade is safe. It was not: this function
+     * is granted to `authenticated`, and the browser holds the anon key and
+     * the teacher's JWT, so `rpc/app_trash_item` reaches it with no route in
+     * the way. Thirty days later `quiz_results`'s ON DELETE CASCADE would have
+     * destroyed the school's record of a sitting that really happened.
+     *
+     * This test is the route-independent one. Deleting the `exists` guard in
+     * app_trash_item makes it fail.
+     */
+    const [quiz] = await db.asService<{ id: string }>(
+      `insert into quizzes (workspace_id, owner_id, subject_id, title, body)
+       values ($1, $2, $3, 'Has results', $4::jsonb) returning id`,
+      [
+        ws.id,
+        USERS.teacherA,
+        ws.subjects.maths,
+        JSON.stringify({ version: 1, language: 'en', instructions: { en: '', te: '' }, questions: [] }),
+      ],
+    );
+    await db.asService(
+      `insert into quiz_results (workspace_id, owner_id, quiz_id, class_id, taken_on, present_count)
+       values ($1, $2, $3, $4, current_date, 20)`,
+      [ws.id, USERS.teacherA, quiz!.id, ws.teacherAClassId],
+    );
+
+    const [attempt] = await db.asUser<{ trashed: boolean }>(
+      USERS.teacherA,
+      `select app_trash_item('quiz', $1) as trashed`,
+      [quiz!.id],
+    );
+    expect(attempt!.trashed).toBe(false);
+
+    const [after] = await db.asService<{ deleted_at: string | null }>(
+      'select deleted_at from quizzes where id = $1',
+      [quiz!.id],
+    );
+    expect(after!.deleted_at, 'the quiz must still be live').toBeNull();
+  });
+
+  it('hides a trashed QUIZ, which no test covered until a review said so', async () => {
+    /*
+     * The suite trashed lessons, topics and resources and never a quiz, so
+     * deleting `and deleted_at is null` from the quizzes arm of the policy
+     * loop broke nothing. Named as a surviving mutation by an adversarial
+     * review; this is the test that kills it.
+     */
+    const [quiz] = await db.asService<{ id: string }>(
+      `insert into quizzes (workspace_id, owner_id, subject_id, title, body)
+       values ($1, $2, $3, 'Binned quiz', $4::jsonb) returning id`,
+      [
+        ws.id,
+        USERS.teacherA,
+        ws.subjects.maths,
+        JSON.stringify({ version: 1, language: 'en', instructions: { en: '', te: '' }, questions: [] }),
+      ],
+    );
+    await trash('quizzes', quiz!.id);
+    expect(await ownerSees('quizzes', quiz!.id)).toBe(0);
+  });
+
+  it('stops a trashed QUIZ reaching a colleague through the sharing function', async () => {
+    // The same mutation, on the other definer function: `app_shared_quiz` had
+    // three tests, all of them older than the trash and none of them trashing.
+    const [quiz] = await db.asService<{ id: string }>(
+      `insert into quizzes (workspace_id, owner_id, subject_id, title, body, status)
+       values ($1, $2, $3, 'Shared quiz', $4::jsonb, 'approved') returning id`,
+      [
+        ws.id,
+        USERS.teacherA,
+        ws.subjects.maths,
+        JSON.stringify({ version: 1, language: 'en', instructions: { en: '', te: '' }, questions: [] }),
+      ],
+    );
+    const [resource] = await db.asService<{ id: string }>(
+      `insert into resources (workspace_id, owner_id, kind, title, quiz_id)
+       values ($1, $2, 'quiz', 'Shared quiz', $3) returning id`,
+      [ws.id, USERS.teacherA, quiz!.id],
+    );
+    await db.asService(
+      `insert into resource_shares (workspace_id, resource_id, shared_by) values ($1, $2, $3)`,
+      [ws.id, resource!.id, USERS.teacherA],
+    );
+
+    const before = await db.asUser(USERS.teacherB, 'select * from app_shared_quiz($1)', [quiz!.id]);
+    expect(before.length, 'the share must work first or this proves nothing').toBe(1);
+
+    await trash('quizzes', quiz!.id);
+
+    const after = await db.asUser(USERS.teacherB, 'select * from app_shared_quiz($1)', [quiz!.id]);
+    expect(after.length).toBe(0);
+  });
+
+  it('takes a trashed library entry out of a COLLEAGUE list, not just out of the share function', async () => {
+    /*
+     * Another named surviving mutation: the existing test asserted through
+     * `app_shared_lesson` and never selected from `resources` as the
+     * colleague, so deleting the predicate from `resources_select_shared`
+     * broke nothing.
+     */
+    const lessonId = await makeLesson('Library listing');
+    const [resource] = await db.asService<{ id: string }>(
+      `insert into resources (workspace_id, owner_id, kind, title, lesson_id)
+       values ($1, $2, 'lesson', 'Library listing', $3) returning id`,
+      [ws.id, USERS.teacherA, lessonId],
+    );
+    await db.asService(
+      `insert into resource_shares (workspace_id, resource_id, shared_by) values ($1, $2, $3)`,
+      [ws.id, resource!.id, USERS.teacherA],
+    );
+
+    const before = await db.asUser<{ n: number }>(
+      USERS.teacherB,
+      'select count(*)::int as n from resources where id = $1',
+      [resource!.id],
+    );
+    expect(before[0]!.n).toBe(1);
+
+    await trash('resources', resource!.id);
+
+    const after = await db.asUser<{ n: number }>(
+      USERS.teacherB,
+      'select count(*)::int as n from resources where id = $1',
+      [resource!.id],
+    );
+    expect(after[0]!.n).toBe(0);
+  });
+
+  it('hides a trashed TOPIC from the Super Admin, not only a trashed lesson', async () => {
+    // The super-admin test covered lessons only, so the topic policy's
+    // predicate was another mutation nothing detected.
+    const [topic] = await db.asService<{ id: string }>(
+      `insert into syllabus_topics (workspace_id, owner_id, subject_id, unit, title)
+       values ($1, $2, $3, 'Unit 9', 'Hidden from the head') returning id`,
+      [ws.id, USERS.teacherA, ws.subjects.maths],
+    );
+    await trash('syllabus_topics', topic!.id);
+
+    const rows = await db.asUser<{ n: number }>(
+      USERS.admin,
+      'select count(*)::int as n from syllabus_topics where id = $1',
+      [topic!.id],
+    );
+    expect(rows[0]!.n).toBe(0);
+  });
+
+  it('purges for real, and takes exactly what it should', async () => {
+    /*
+     * `app_purge_trash` had one test, which passed a LIVE id and asserted
+     * zero -- so nothing in the repo demonstrated that the purge deletes
+     * anything at all, or what its cascades take.
+     */
+    const lessonId = await makeLesson('Due for purging');
+    await trash('lessons', lessonId);
+    await db.asService(`update lessons set deleted_at = now() - interval '31 days' where id = $1`, [
+      lessonId,
+    ]);
+
+    const due = await db.asService<{ id: string }>('select id from app_trash_due(100)');
+    expect(due.some((r) => r.id === lessonId)).toBe(true);
+
+    const [purged] = await db.asService<{ n: number }>(
+      `select app_purge_trash('lesson', array[$1]::uuid[]) as n`,
+      [lessonId],
+    );
+    expect(purged!.n).toBe(1);
+
+    const [gone] = await db.asService<{ n: number }>(
+      'select count(*)::int as n from lessons where id = $1',
+      [lessonId],
+    );
+    expect(gone!.n).toBe(0);
+  });
+
+  it('keeps the trash functions away from anonymous and ordinary callers', async () => {
+    await expect(db.asAnon('select * from app_trash_list()')).rejects.toSatisfy(isPermissionDenied);
+    // Service role only: one asks what is due across the whole school, the
+    // other destroys rows.
+    await expect(db.asUser(USERS.teacherA, 'select * from app_trash_due(10)')).rejects.toSatisfy(
+      isPermissionDenied,
+    );
+    await expect(
+      db.asUser(USERS.teacherA, `select app_purge_trash('lesson', '{}'::uuid[])`),
+    ).rejects.toSatisfy(isPermissionDenied);
+  });
+});
