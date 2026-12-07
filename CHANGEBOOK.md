@@ -14,6 +14,12 @@ if it were finished; [docs/STATUS.md](docs/STATUS.md) holds the full picture.
 
 ## [Unreleased]
 
+### Fixed — pasted NVIDIA API keys
+
+Settings removes invisible clipboard marks and surrounding quotes from NVIDIA
+keys and preserves punctuation in opaque production credentials. Embedded
+whitespace and pasted headers still get a field error.
+
 ### Improved — find and add NVIDIA from any teacher AI tool
 
 Teaching chat, Assistant and the lesson editor show both provider choices. The

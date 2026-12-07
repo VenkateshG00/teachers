@@ -650,27 +650,41 @@ export const InviteTeacherSchema = z
  * it, and the only thing ever shown back is the last four characters. See
  * worker/crypto.ts for why the plaintext never reaches Postgres.
  */
+function cleanNvidiaKey(value: string): string {
+  // Clipboard formatting marks are not part of an HTTP credential.
+  const text = value.replace(/[\u200B-\u200D\u2060\uFEFF]/gu, '').trim();
+  const quotePairs = [['"', '"'], ["'", "'"], ['“', '”'], ['‘', '’']] as const;
+  return quotePairs.some(([left, right]) => text.startsWith(left) && text.endsWith(right))
+    ? text.slice(1, -1).trim()
+    : text;
+}
+
 export const SetAiKeySchema = z
   .object({
     provider: z.enum(CHAT_AI_PROVIDERS),
-    apiKey: z.string().trim().min(20).max(200),
+    apiKey: z.string().max(2048),
     deferVerification: z.literal(true).optional(),
   })
   .strict()
-  .superRefine(({ provider, apiKey, deferVerification }, ctx) => {
+  .transform(({ provider, apiKey, deferVerification }, ctx) => {
+    const key = provider === 'nvidia' ? cleanNvidiaKey(apiKey) : apiKey.trim();
     if (provider === 'groq' && deferVerification) {
       ctx.addIssue({ code: 'custom', path: ['deferVerification'], message: 'Groq keys are verified before saving.' });
     }
-    const valid = provider === 'groq'
-      ? /^gsk_[A-Za-z0-9]+$/.test(apiKey)
-      : /^[A-Za-z0-9._~+/-]+=*$/.test(apiKey);
-    if (!valid) {
-      ctx.addIssue({
-        code: 'custom',
-        path: ['apiKey'],
-        message: provider === 'groq' ? 'A Groq key starts with gsk_' : 'Paste the complete NVIDIA key, without spaces or a Bearer prefix.',
-      });
+
+    let message: string | undefined;
+    if (key.length < 20) {
+      message = 'This key looks incomplete. Copy the full key from your provider.';
+    } else if (key.length > 200) {
+      message = 'Paste only the API key. The copied text is longer than 200 characters.';
+    } else if (provider === 'groq' && !/^gsk_[A-Za-z0-9]+$/.test(key)) {
+      message = 'A Groq key starts with gsk_';
+    } else if (provider === 'nvidia' && (/^(authorization|bearer):/i.test(key) || !/^[!-~]+$/.test(key))) {
+      message = 'The key contains whitespace, a header label, or unsupported characters. Copy only the key from NVIDIA.';
     }
+    if (message) ctx.addIssue({ code: 'custom', path: ['apiKey'], message });
+
+    return { provider, apiKey: key, deferVerification };
   });
 export type SetAiKeyInput = z.infer<typeof SetAiKeySchema>;
 

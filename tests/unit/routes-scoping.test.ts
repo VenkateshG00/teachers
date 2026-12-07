@@ -437,7 +437,7 @@ describe('weekly period batches', () => {
 
 
 describe('personal NVIDIA key setup', () => {
-  const key = 'synthetic-key-for-the-test-2026';
+  const key = 'synthetic:key-for-the=test-2026';
   const secret = 'synthetic-secret-for-the-test-2026';
   const endpoint = 'https://inference.example.test/v1/chat/completions';
   const model = 'approved-model';
@@ -449,7 +449,7 @@ describe('personal NVIDIA key setup', () => {
       method: 'POST',
       path: '/api/me/ai-key',
       env: { ...env, NVIDIA_PRODUCTION_CHAT_URL: endpoint, NVIDIA_PRODUCTION_MODEL: model },
-      body: { provider: 'nvidia', apiKey: key, deferVerification: true },
+      body: { provider: 'nvidia', apiKey: `“\u200B${key}”`, deferVerification: true },
       reply: () => ({ rows: [{ hint: '2026', updated_at: updatedAt, pending_verification: true }] }),
     });
     expect(saved.status).toBe(200);

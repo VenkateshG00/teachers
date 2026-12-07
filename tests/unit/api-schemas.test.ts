@@ -19,6 +19,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   AiChatSchema,
+  SetAiKeySchema,
   CreateExceptionSchema,
   ListQuerySchema,
   UpdateSchoolSettingsSchema,
@@ -336,4 +337,21 @@ describe('AiChatSchema history', () => {
   it('still refuses an extra field at the top level', () => {
     expect(() => AiChatSchema.parse({ ...base, ownerId: 'x' })).toThrow();
   });
+});
+
+
+describe('personal AI key input', () => {
+  it('keeps opaque NVIDIA token punctuation and removes clipboard formatting', () => {
+    const key = 'nvapi-example:token=with-punctuation';
+    expect(SetAiKeySchema.parse({
+      provider: 'nvidia', apiKey: ` “\u200B${key}\u2060” `,
+    }).apiKey).toBe(key);
+  });
+
+  it.each(['Bearer nvapi-example-token-value', 'Authorization:nvapi-example-token-value', 'nvapi-example\r\ntoken-value'])(
+    'rejects headers and line breaks before using a key',
+    (apiKey) => {
+      expect(SetAiKeySchema.safeParse({ provider: 'nvidia', apiKey }).success).toBe(false);
+    },
+  );
 });
