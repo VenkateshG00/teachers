@@ -115,7 +115,7 @@ Full code table from `ERROR_CODES` and `ERROR_MESSAGES`:
 | `quiz_has_results`       | 409    | This quiz has recorded class results, so it is part of the term’s record. Archive it instead — it stays out of your way and the results stay accurate. |
 | `already_exists`         | 409    | That already exists.                                                                                                                                   |
 | `rate_limited`           | 429    | Too many requests. Please wait a moment and try again.                                                                                                 |
-| `ai_quota_exhausted`     | 429    | The free daily AI limit has been reached. Planning, editing and saved lessons still work.                                                              |
+| `ai_quota_exhausted`     | 429    | The school’s daily AI cap has been reached. Planning, editing and saved lessons still work.                                                              |
 | `ai_busy`                | 429    | The school's AI is busy right now. Try again in a minute — planning, editing and saved lessons still work.                                             |
 | `internal_error`         | 500    | Something went wrong. Please try again.                                                                                                                |
 | `ai_invalid_output`      | 502    | The AI returned something unusable. Try again or write the section yourself.                                                                           |
@@ -1228,8 +1228,9 @@ outcome.
 - **Response `200`, AI not configured.** `{ available: false, reason: 'not_configured',
 quota: null }` — a normal `200`, not an error.
 - **Response `200`, configured.** `{ available, reason: null, quota: { teacherUsed,
-teacherLimit, workspaceUsed, workspaceLimit }, provider, model }`. `available` is
-  `teacherUsed < teacherLimit && workspaceUsed < workspaceLimit`.
+teacherLimit, workspaceUsed, workspaceLimit }, provider, model }`. Each limit is
+  a number or `null` for no cap. `available` is true while every configured cap
+  has room. The teacher limit incorporates any membership override.
 - **Implementation note.** `readQuota` in
   [worker/ai/service.ts](../worker/ai/service.ts) reads through `serviceClient`, despite
   its doc comment saying it reads with the teacher's own token, and counts usage by
@@ -1238,6 +1239,17 @@ teacherLimit, workspaceUsed, workspaceLimit }, provider, model }`. `available` i
   correct; it is a row fetch where a count would do. The authoritative counting for a
   quota **decision** happens inside `app_ai_reserve`, not here.
 - **Side effects.** None.
+
+### `GET /api/ai/chat/options`
+
+- **Permission.** Active member.
+- **Response.** `{ providers, nvidiaTrial }`. The provider list includes available
+  Groq and NVIDIA connections. `nvidiaTrial` identifies the development-only
+  trial. The chatbot, Assistant and lesson editor use this response for their
+  provider picker.
+- **Request option.** Chat, generation, rewriting and translation accept
+  `provider?: 'groq' | 'nvidia'`. Omitting it follows the school provider.
+  The selected provider participates in the request fingerprint.
 
 ### `POST /api/ai/generate`
 
@@ -1257,12 +1269,11 @@ idempotencyKey: 8–128 }`, `.strict()`.
 replayed, quota }`.
   - `mode: 'quiz'` → `{ draft: { title, body: QuizBody }, replayed, quota }`.
   - `mode: 'ask'` → `{ answer: { answer: { en, te }, assumptions: [] }, replayed, quota }`
-    — the provider's object is passed through unchanged, so the payload is nested under
-    `answer.answer`.
+    — the validated bilingual answer is nested under `answer.answer`.
 - **Errors.**
   - `503 feature_not_configured` — `capabilities.ai` false, `AI_ENABLED=false`, or
     `AI_PROVIDER` naming an unimplemented provider.
-  - `429 rate_limited` — more than 10 AI calls in 60 seconds.
+  - `429 rate_limited` — the general API write throttle was reached.
   - `404 not_found` — the subject, class or topic is not visible (`detail` distinguishes
     which, server-side only).
   - `400 validation_failed` with `fields.question` — `mode: 'ask'` with a blank
@@ -1270,8 +1281,8 @@ replayed, quota }`.
   - `400 invalid_request` — `mode: 'translate'` (use `/api/ai/translate`), or an
     `idempotencyKey` reused with a different request (`fields.idempotencyKey`).
   - `409 conflict` — the same key is already in flight.
-  - `429 ai_quota_exhausted` with `Retry-After: 3600` — per-teacher limit, per-workspace
-    limit, or a `429` from the provider.
+  - `429 ai_quota_exhausted` — a configured teacher or school daily cap was reached.
+  - `429 ai_busy` — the selected provider returned a rate limit and any applicable retry failed.
   - `504 ai_timeout` — the 45-second deadline passed.
   - `502 ai_invalid_output` — the response was not JSON, was truncated
     (`finishReason: MAX_TOKENS`), was blocked (`promptFeedback.blockReason` or
@@ -1639,8 +1650,8 @@ default_language, ai_per_teacher_per_day, ai_per_workspace_per_day } }`.
   `userClient` — `workspaces_update` requires `app_is_super_admin(id)`, so the policy is
   the real boundary here, not the service role.
 - **Request body.** `UpdateSchoolSettingsSchema`: `{ name?: 1–120, timezone?: ≤64,
-teachingDays?: weekday[] (≤7), aiPerTeacherPerDay?: 0–500, aiPerWorkspacePerDay?:
-0–2000, defaultLanguage?: 'en'|'te'|'both' }`, `.strict()`.
+teachingDays?: weekday[] (≤7), aiPerTeacherPerDay?: 0–500|null, aiPerWorkspacePerDay?:
+0–2000|null, defaultLanguage?: 'en'|'te'|'both' }`, `.strict()`.
 - **Validation.** `timezone` is proven to work by constructing
   `new Intl.DateTimeFormat('en', { timeZone: input.timezone })`; a failure is
   `400 validation_failed` with `fields.timezone: 'Not a recognised timezone name.'`. An

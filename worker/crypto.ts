@@ -47,6 +47,7 @@
  * would exercise.
  */
 
+import type { ChatAiProvider } from '../shared/constants.js';
 import { ApiError } from '../shared/errors.js';
 import type { Env } from './env.js';
 
@@ -98,8 +99,14 @@ export function canSealSecrets(env: Env): boolean {
  * Both ids come from the verified session at every call site, never from a
  * request body (CLAUDE.md rule 2), so this cannot be aimed at another row.
  */
-export function aiKeyAad(workspaceId: string, ownerId: string): Uint8Array {
-  return new TextEncoder().encode(`teacher_ai_key:${workspaceId}:${ownerId}`);
+export function aiKeyAad(
+  workspaceId: string,
+  ownerId: string,
+  provider: ChatAiProvider = 'groq',
+): Uint8Array {
+  // Keep legacy Groq keys readable and bind NVIDIA keys to their own slot.
+  const row = `teacher_ai_key:${workspaceId}:${ownerId}`;
+  return new TextEncoder().encode(provider === 'groq' ? row : `${row}:${provider}`);
 }
 
 function toBase64(bytes: Uint8Array): string {

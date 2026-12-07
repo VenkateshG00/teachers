@@ -14,8 +14,8 @@ import {
 import type { MfaEnrollment } from '../lib/auth.js';
 import { useAppState, useMe } from '../lib/app-state.js';
 import { Button, Callout, Card, Loading, SelectField, TextField } from '../components/ui.js';
-import { ROLE_LABELS, LANGUAGES, LANGUAGE_LABELS } from '../../shared/constants.js';
-import type { Language } from '../../shared/constants.js';
+import { CHAT_AI_PROVIDERS, CHAT_AI_PROVIDER_LABELS, ROLE_LABELS, LANGUAGES, LANGUAGE_LABELS } from '../../shared/constants.js';
+import type { ChatAiProvider, Language } from '../../shared/constants.js';
 import { getPublicConfig } from '../lib/auth.js';
 
 export function SettingsScreen(): ReactNode {
@@ -109,6 +109,10 @@ export function SettingsScreen(): ReactNode {
   }, [refreshFactors]);
 
   /* -------------------------------------------------------- the teacher's own AI key */
+  const [aiKeyProvider, setAiKeyProvider] = useState<ChatAiProvider>('groq');
+  const [nvidiaTrialEnabled, setNvidiaTrialEnabled] = useState(false);
+  const aiKeyLabel = CHAT_AI_PROVIDER_LABELS[aiKeyProvider];
+  const aiKeyPath = `/api/me/ai-key?provider=${aiKeyProvider}`;
   const [aiKey, setAiKey] = useState<AiKeyStatus | null>(null);
   const [aiKeyLoad, setAiKeyLoad] = useState<'loading' | 'ready' | 'unconfigured' | 'offline' | 'failed'>(
     'loading',
@@ -125,7 +129,9 @@ export function SettingsScreen(): ReactNode {
   const loadAiKey = useCallback(async (): Promise<void> => {
     setAiKeyLoad('loading');
     try {
-      setAiKey(await api.get<AiKeyStatus>('/api/me/ai-key'));
+      const status = await api.get<AiKeyStatus>(aiKeyPath);
+      setNvidiaTrialEnabled(status.nvidiaTrialEnabled ?? false);
+      setAiKey(status);
       setAiKeyLoad('ready');
     } catch (caught) {
       /*
@@ -143,14 +149,14 @@ export function SettingsScreen(): ReactNode {
         setAiKeyLoad('failed');
       }
     }
-  }, []);
+  }, [aiKeyPath]);
 
   useEffect(() => {
     void loadAiKey();
   }, [loadAiKey]);
 
   /**
-   * Saves the teacher's own Groq key.
+   * Saves the teacher’s own provider key.
    *
    * The input is cleared the instant the save succeeds, for the same reason the
    * Password card above clears itself: a credential left sitting in a form on a
@@ -165,21 +171,17 @@ export function SettingsScreen(): ReactNode {
     setAiKeyFieldError(undefined);
     try {
       const saved = await api.post<AiKeyStatus>('/api/me/ai-key', {
-        provider: 'groq',
+        provider: aiKeyProvider,
         apiKey: aiKeyInput.trim(),
       });
       setAiKeyInput('');
       setAiKeyEditing(false);
       setAiKey({ configured: true, hint: saved.hint, provider: saved.provider, updatedAt: saved.updatedAt });
       setAiKeyLoad('ready');
-      setAiKeyNotice('Saved. Your AI requests now go through your own Groq account.');
+      setAiKeyNotice(`Saved. LessonWell will try your key first when using ${aiKeyLabel}.`);
     } catch (caught) {
       if (caught instanceof ApiClientError && caught.code === 'validation_failed') {
-        // The server tried the key against Groq and Groq refused it. Its field
-        // message says why; swallowing it would leave the teacher re-pasting
-        // the same bad key.
-        const [field] = Object.values(caught.fields).filter(Boolean);
-        setAiKeyFieldError(field ?? 'Groq would not accept that key. Check you copied all of it.');
+        setAiKeyFieldError(caught.fields.apiKey ?? `Check that you copied the complete ${aiKeyLabel} key.`);
       } else if (caught instanceof ApiClientError && caught.code === 'offline') {
         setAiKeyError('You are offline. Your key has not been sent anywhere — try again when you reconnect.');
       } else if (caught instanceof ApiClientError && caught.code === 'feature_not_configured') {
@@ -198,11 +200,11 @@ export function SettingsScreen(): ReactNode {
     setAiKeyNotice(null);
     setAiKeyFieldError(undefined);
     try {
-      await api.delete('/api/me/ai-key');
+      await api.delete(aiKeyPath);
       setAiKey({ configured: false, hint: null, provider: null, updatedAt: null });
       setAiKeyInput('');
       setAiKeyEditing(false);
-      setAiKeyNotice('Removed. Your AI requests use the school’s shared allowance again.');
+      setAiKeyNotice(`${aiKeyLabel} key removed.`);
     } catch (caught) {
       if (caught instanceof ApiClientError && caught.code === 'offline') {
         setAiKeyError('You are offline. The key is still saved — try again when you reconnect.');
@@ -548,21 +550,32 @@ export function SettingsScreen(): ReactNode {
         )}
       </Card>
 
-      {/*
-        A teacher's own AI key.
-
-        Optional on purpose: the school's shared Groq allowance is the default
-        and must keep working for everyone who ignores this card. A teacher who
-        is heavy on the assistant can put their own free Groq account behind
-        their own requests instead.
-
-        Every control here maps to one of the three endpoints — POST to save or
-        replace, DELETE to remove, GET to show what is set. There is
-        deliberately no "test" button: POST already tries the key against Groq
-        before storing it, so a separate test would be a second control doing
-        the same work, and a fourth endpoint that does not exist.
-      */}
-      <Card title="Your own AI key">
+      <Card title="Your own AI keys">
+        {nvidiaTrialEnabled ? (
+          <div className="row-wrap" role="group" aria-label="AI key provider">
+            {CHAT_AI_PROVIDERS.map((name) => (
+              <Button
+                key={name}
+                variant={aiKeyProvider === name ? 'primary' : 'secondary'}
+                aria-pressed={aiKeyProvider === name}
+                disabled={aiKeyBusy || aiKeyLoad === 'loading'}
+                onClick={() => {
+                  if (name === aiKeyProvider) return;
+                  setAiKeyLoad('loading');
+                  setAiKey(null);
+                  setAiKeyInput('');
+                  setAiKeyEditing(false);
+                  setAiKeyError(null);
+                  setAiKeyNotice(null);
+                  setAiKeyFieldError(undefined);
+                  setAiKeyProvider(name);
+                }}
+              >
+                {CHAT_AI_PROVIDER_LABELS[name]}
+              </Button>
+            ))}
+          </div>
+        ) : null}
         {aiKeyLoad === 'loading' ? (
           <Loading label="Checking" />
         ) : aiKeyLoad === 'unconfigured' ? (
@@ -585,12 +598,9 @@ export function SettingsScreen(): ReactNode {
         ) : (
           <>
             <p className="text-sm text-muted">
-              Optional. Leaving this empty is completely normal &mdash; the assistant works for
-              everyone on the school&rsquo;s shared allowance.
-            </p>
-            <p className="text-sm text-muted">
-              If you add your own key, your AI requests go through your own Groq account instead of
-              the school&rsquo;s. Create a free one at console.groq.com, under API Keys.
+              {aiKeyProvider === 'groq'
+                ? 'Optional. Add a key from console.groq.com to use your own Groq account. Provider usage limits and any school caps still apply.'
+                : 'NVIDIA Build trial. Add a key from build.nvidia.com, then select NVIDIA in teaching chat to try Inkling 2 Small with sample prompts.'}
             </p>
 
             {aiKeyNotice ? <Callout tone="success">{aiKeyNotice}</Callout> : null}
@@ -603,10 +613,6 @@ export function SettingsScreen(): ReactNode {
                     this is. */}
                 <p>
                   Set on {formatKeyDate(aiKey.updatedAt)} &middot; ending {aiKey.hint ?? '····'}
-                </p>
-                <p className="text-sm text-muted">
-                  Remove it and your AI requests go straight back to the school&rsquo;s shared
-                  allowance.
                 </p>
                 <div className="row-wrap">
                   <Button
@@ -628,7 +634,7 @@ export function SettingsScreen(): ReactNode {
             ) : (
               <>
                 <TextField
-                  label={aiKey?.configured ? 'Your new Groq API key' : 'Your Groq API key'}
+                  label={`Your ${aiKey?.configured ? 'new ' : ''}${aiKeyLabel} API key`}
                   type="password"
                   value={aiKeyInput}
                   onChange={(value) => {
@@ -639,7 +645,7 @@ export function SettingsScreen(): ReactNode {
                   // and never let it be read over a shoulder in a staffroom.
                   autoComplete="off"
                   error={aiKeyFieldError}
-                  hint="Saving checks the key against Groq first, so one that does not work is refused rather than quietly stored."
+                  hint={`LessonWell checks the key with ${aiKeyLabel} before saving it.`}
                 />
                 <p className="text-sm text-muted">
                   Once saved, the key cannot be read back &mdash; not by you, not by the office, not
@@ -738,7 +744,8 @@ export function SettingsScreen(): ReactNode {
 interface AiKeyStatus {
   readonly configured: boolean;
   readonly hint: string | null;
-  readonly provider: 'groq' | null;
+  readonly provider: ChatAiProvider | null;
+  readonly nvidiaTrialEnabled?: boolean;
   readonly updatedAt: string | null;
 }
 

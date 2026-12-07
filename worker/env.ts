@@ -39,6 +39,10 @@ export interface Env {
    */
   readonly SUPABASE_JWT_SECRET?: string;
   readonly GEMINI_API_KEY?: string;
+  readonly NVIDIA_API_KEY?: string;
+  readonly NVIDIA_PRODUCTION_CHAT_URL?: string;
+  readonly NVIDIA_PRODUCTION_MODEL?: string;
+  readonly NVIDIA_PRODUCTION_API_KEY?: string;
   /**
    * GroqCloud. Has a free tier. NOT xAI's Grok, which is a different company
    * and has none — the names differ by one letter and the difference decides
@@ -124,6 +128,36 @@ export function availableAiProviders(env: Env): AiProviderName[] {
     if (present(key)) available.push(name);
   }
   return available;
+}
+
+/**
+ * NVIDIA Build's hosted trial is for internal evaluation. Keep the choice
+ * isolated from production credentials even if somebody adds a trial key there.
+ */
+export function nvidiaChatTrialEnabled(env: Env): boolean {
+  return env.ENVIRONMENT === 'development' && env.AI_ENABLED !== 'false';
+}
+
+export function nvidiaChatTrialKey(env: Env): string | undefined {
+  if (!nvidiaChatTrialEnabled(env)) return undefined;
+  return env.NVIDIA_API_KEY?.trim() || undefined;
+}
+
+/** Production credentials have their own binding and never fall through to a trial key. */
+export function nvidiaProductionConfig(env: Env) {
+  if (env.AI_ENABLED === 'false') return undefined;
+  const apiKey = env.NVIDIA_PRODUCTION_API_KEY?.trim();
+  const model = env.NVIDIA_PRODUCTION_MODEL?.trim();
+  const endpoint = env.NVIDIA_PRODUCTION_CHAT_URL?.trim();
+  if (!apiKey || !model || !endpoint) return undefined;
+
+  try {
+    const url = new URL(endpoint);
+    if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash) return undefined;
+    return { apiKey, model, endpoint: url.href };
+  } catch {
+    return undefined;
+  }
 }
 
 export function readConfig(env: Env): Config {

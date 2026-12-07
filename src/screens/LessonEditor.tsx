@@ -16,6 +16,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { api, ApiClientError, newIdempotencyKey } from '../lib/api.js';
+import { AiProviderPicker, useAiProvider } from '../components/AiProviderPicker.js';
 import { Attachments } from '../components/Attachments.js';
 import { useAppState, useMe } from '../lib/app-state.js';
 import { useNavigate, Link } from '../lib/router.js';
@@ -50,6 +51,8 @@ interface LessonRow {
 
 export function LessonEditorScreen({ lessonId }: { lessonId: string }): ReactNode {
   const { online } = useAppState();
+  const { providers, provider, selectProvider, nvidiaTrial } = useAiProvider(online);
+  const trial = provider === 'nvidia' && nvidiaTrial;
   const me = useMe();
   const navigate = useNavigate();
 
@@ -77,6 +80,7 @@ export function LessonEditorScreen({ lessonId }: { lessonId: string }): ReactNod
   const [regenerateKey, setRegenerateKey] = useState(newIdempotencyKey);
   /** Which section is being translated, so only that one shows a spinner. */
   const [translating, setTranslating] = useState<SectionKind | null>(null);
+  const [translationReview, setTranslationReview] = useState<{ kind: SectionKind; to: Language } | null>(null);
   const [translateKey, setTranslateKey] = useState(newIdempotencyKey);
   const [downloaded, setDownloaded] = useState(false);
   /**
@@ -228,7 +232,7 @@ export function LessonEditorScreen({ lessonId }: { lessonId: string }): ReactNod
       try {
         const response = await api.post<{ translated: string; notes: string[] }>(
           '/api/ai/translate',
-          { text, from, to, idempotencyKey: translateKey },
+          { text, from, to, provider, idempotencyKey: translateKey },
           { timeoutMs: 60_000 },
         );
 
@@ -269,7 +273,7 @@ export function LessonEditorScreen({ lessonId }: { lessonId: string }): ReactNod
         setTranslating(null);
       }
     },
-    [body.sections, markDirty, translateKey],
+    [body.sections, markDirty, provider, translateKey],
   );
 
   const save = useCallback(
@@ -367,6 +371,7 @@ export function LessonEditorScreen({ lessonId }: { lessonId: string }): ReactNod
           '/api/ai/regenerate',
           {
             lessonId,
+            provider,
             section,
             language: body.language,
             instruction: instruction.trim(),
@@ -399,7 +404,7 @@ export function LessonEditorScreen({ lessonId }: { lessonId: string }): ReactNod
         setInstruction('');
       }
     },
-    [lessonId, body.language, instruction, regenerateKey, markDirty],
+    [lessonId, body.language, instruction, provider, regenerateKey, markDirty],
   );
 
   /** Put this lesson in the school library, so a colleague can find it. */
@@ -732,6 +737,23 @@ export function LessonEditorScreen({ lessonId }: { lessonId: string }): ReactNod
         </div>
       </Card>
 
+      {online && !isShared && providers.length > 0 ? (
+        <Card title="AI model for rewriting and translation">
+          <AiProviderPicker
+            providers={providers}
+            provider={provider}
+            disabled={regenerating !== null || translating !== null}
+            onSelect={(name) => {
+              if (name === provider) return;
+              selectProvider(name);
+              setRegenerateKey(newIdempotencyKey());
+              setTranslateKey(newIdempotencyKey());
+            }}
+          />
+          {trial ? <p className="text-sm text-muted">NVIDIA trial. Use sample material only.</p> : null}
+        </Card>
+      ) : null}
+
       {SECTION_ORDER.map((kind) => {
         const section = body.sections[kind];
         if (!section) return null;
@@ -747,7 +769,10 @@ export function LessonEditorScreen({ lessonId }: { lessonId: string }): ReactNod
             onChange={(update) => updateSection(kind, update)}
             onRegenerate={() => setRegenerateTarget(kind)}
             translating={translating === kind}
-            onTranslate={(to) => void translateSection(kind, to)}
+            onTranslate={(to) => {
+              if (trial) setTranslationReview({ kind, to });
+              else void translateSection(kind, to);
+            }}
           />
         );
       })}
@@ -764,6 +789,7 @@ export function LessonEditorScreen({ lessonId }: { lessonId: string }): ReactNod
             <Button
               variant="primary"
               loading={regenerating !== null}
+              disabled={trial && !instruction.trim()}
               onClick={() => regenerateTarget && void regenerate(regenerateTarget)}
             >
               Rewrite this section
@@ -776,14 +802,38 @@ export function LessonEditorScreen({ lessonId }: { lessonId: string }): ReactNod
           exactly as it is.
         </p>
         <TextArea
-          label="Anything specific? (optional)"
+          label={trial ? "Sample topic and instructions" : "Anything specific? (optional)"}
           value={instruction}
           onChange={setInstruction}
           rows={3}
-          placeholder="For example: make the practice easier, or add a second worked example."
+          placeholder={trial ? "For example, write two sample exercises about equivalent fractions." : "Make the practice easier or add a second worked example."}
           maxLength={500}
         />
       </Dialog>
+
+      {translationReview ? (
+        <Dialog
+          title="Translate sample text with NVIDIA"
+          open
+          onClose={() => setTranslationReview(null)}
+          footer={
+            <>
+              <Button variant="ghost" onClick={() => setTranslationReview(null)}>Cancel</Button>
+              <Button variant="primary" onClick={() => {
+                setTranslationReview(null);
+                void translateSection(translationReview.kind, translationReview.to);
+              }}>
+                Translate sample
+              </Button>
+            </>
+          }
+        >
+          <p>Only send sample material. NVIDIA will receive the text below.</p>
+          <blockquote>
+            {body.sections[translationReview.kind]?.body[translationReview.to === 'te' ? 'en' : 'te']}
+          </blockquote>
+        </Dialog>
+      ) : null}
     </div>
   );
 }

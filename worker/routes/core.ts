@@ -6,13 +6,15 @@
 import { z } from 'zod';
 import { ApiError } from '../../shared/errors.js';
 import {
+  AiKeyProviderQuerySchema,
   EmptyTrashSchema,
   PushSubscribeSchema,
   RestoreFromTrashSchema,
   SetAiKeySchema,
 } from '../../shared/api.js';
-import { LANGUAGES } from '../../shared/constants.js';
-import { json, noContent, readJson, Router } from '../http.js';
+import { CHAT_AI_PROVIDER_LABELS, LANGUAGES } from '../../shared/constants.js';
+import type { ChatAiProvider } from '../../shared/constants.js';
+import { json, noContent, parseQuery, readJson, Router } from '../http.js';
 import { userClient, preMembershipClient } from '../supabase.js';
 import { authenticate } from '../auth.js';
 import { enforceRateLimit } from '../ratelimit.js';
@@ -25,7 +27,8 @@ import {
 } from '../crypto.js';
 import type { AuthedContext, PublicContext } from '../context.js';
 import type { Logger } from '../log.js';
-import { configProblems } from '../env.js';
+import { NVIDIA_CHAT_URL, NVIDIA_CHAT_MODEL } from '../ai/nvidia.js';
+import { configProblems, nvidiaChatTrialEnabled } from '../env.js';
 
 const UpdateProfileSchema = z
   .object({
@@ -47,69 +50,53 @@ interface TeacherAiKeyRow {
 }
 
 /**
- * Proves a pasted Groq key works, before it is stored.
- *
- * `GET /openai/v1/models` is chosen over a chat completion on purpose: it is
- * authenticated, so an unusable key answers 401, and it generates no tokens, so
- * verification does not eat into the teacher's own per-minute allowance.
- *
- * The provider's error body is never read. Groq's error text can echo request
- * content, and nothing from it may reach a log field or a client.
+ * Groq validates a key without generating tokens. NVIDIA gets a short synthetic
+ * completion so verification also checks access to the configured trial model.
+ * Provider response bodies can contain request content and are never logged.
  */
-async function verifyGroqKey(apiKey: string, log: Logger): Promise<void> {
+async function verifyProviderKey(provider: ChatAiProvider, apiKey: string, log: Logger): Promise<void> {
+  const label = CHAT_AI_PROVIDER_LABELS[provider];
+  const trial = provider === 'nvidia';
   let response: Response;
   try {
-    response = await fetch('https://api.groq.com/openai/v1/models', {
-      method: 'GET',
-      // A header, not a query parameter, so the key cannot reach a proxy access
-      // log — the same reasoning as worker/ai/groq.ts.
-      headers: { authorization: `Bearer ${apiKey}` },
-      signal: AbortSignal.timeout(8000),
+    response = await fetch(trial ? NVIDIA_CHAT_URL : 'https://api.groq.com/openai/v1/models', {
+      headers: { authorization: `Bearer ${apiKey}`, ...(trial ? { 'content-type': 'application/json' } : {}) },
+      redirect: 'error',
+      signal: AbortSignal.timeout(trial ? 15_000 : 8000),
+      ...(trial ? {
+        method: 'POST',
+        body: JSON.stringify({
+          model: NVIDIA_CHAT_MODEL,
+          messages: [{ role: 'user', content: 'Reply OK.' }],
+          max_tokens: 16,
+          stream: false,
+        }),
+      } : {}),
     });
-  } catch (error) {
-    log.exception(
-      { code: 'ai.teacher_key_verify', aiProvider: 'groq', note: 'provider unreachable' },
-      error,
-    );
-    throw new ApiError('upstream_unavailable', { detail: 'could not reach groq to verify a key' });
+  } catch {
+    log.warn({ code: 'ai.teacher_key_verify', aiProvider: provider, note: 'provider unreachable' });
+    throw new ApiError('upstream_unavailable', { detail: `could not reach ${label} to verify a key` });
   }
+
+  await response.body?.cancel();
 
   if (response.status === 401 || response.status === 403) {
-    log.warn({
-      code: 'ai.teacher_key_verify',
-      aiProvider: 'groq',
-      aiStatus: 'rejected',
-      status: response.status,
-      note: 'provider refused the key',
-    });
     throw new ApiError('validation_failed', {
-      fields: {
-        apiKey:
-          'Groq did not accept this key. Check that the whole key was copied and that it has not been revoked.',
-      },
+      fields: { apiKey: `${label} did not accept this key. Check that it is complete and still active.` },
     });
   }
-
-  /*
-   * Groq's own 429. Deliberately NOT reported as an invalid key: refusing the
-   * paste would be wrong, because waiting fixes it and the key may be perfectly
-   * good. `ai_busy` already says "try again in a minute" to a teacher.
-   */
   if (response.status === 429) {
-    throw new ApiError('ai_busy', { detail: 'groq rate limited the verification call' });
+    throw new ApiError('ai_busy', { detail: `${label} rate limited the verification call` });
   }
-
   if (!response.ok) {
     log.warn({
       code: 'ai.teacher_key_verify',
-      aiProvider: 'groq',
+      aiProvider: provider,
       aiStatus: 'error',
       status: response.status,
       note: 'provider could not verify the key',
     });
-    throw new ApiError('upstream_unavailable', {
-      detail: `groq verification returned ${response.status}`,
-    });
+    throw new ApiError('upstream_unavailable', { detail: `${label} verification returned ${response.status}` });
   }
 }
 
@@ -318,32 +305,7 @@ export function registerMeRoutes(router: Router<AuthedContext>): void {
 
   /* ------------------------------------------- the teacher's own AI key */
 
-  /**
-   * Stores a teacher's own Groq key, after proving it works.
-   *
-   * WHY A LIVE CALL BEFORE SAVING. The alternative is discovering the key is
-   * wrong at the moment it is used, which is 8am in front of a class. A paste
-   * that lost its last character, or a key that was revoked in the Groq console
-   * last month, is refused here while the teacher is still looking at the
-   * Settings screen and can fix it. `GET /v1/models` is the cheapest proof
-   * available: it is authenticated, so a bad key answers 401, and it generates
-   * nothing, so it spends none of the teacher's own tokens-per-minute budget.
-   *
-   * The response carries `hint`, `provider` and `updatedAt` and NOTHING else.
-   * The key is write-only from the moment it arrives: no route returns it, no
-   * log line holds it, and `/api/config` has never known about it.
-   *
-   * one row, which is also what the primary key in migration 0029 enforces.
-   */
-  /*
-   * POST, not PUT, although this replaces the whole key.
-   *
-   * `worker/index.ts` answers anything outside GET/POST/PATCH/DELETE with a
-   * 400 before the router is consulted, and `Router` has no `.put`. Adding the
-   * method would mean touching the allowlist, the `allow` header, the Router
-   * and the client for a shade of REST semantics this codebase uses nowhere
-   * else. POST to a fixed path, replacing what is there, is the house pattern.
-   */
+  // Upsert one write-only credential per provider for the signed-in teacher.
   router.post('/api/me/ai-key', async (ctx) => {
     /*
      * Checked FIRST, before the body is read and before Groq is called. An
@@ -353,6 +315,9 @@ export function registerMeRoutes(router: Router<AuthedContext>): void {
     const keySecret = requireAiKeySecret(ctx.env);
 
     const input = await readJson(ctx.request, SetAiKeySchema);
+    if (input.provider === 'nvidia' && !nvidiaChatTrialEnabled(ctx.env)) {
+      throw new ApiError('feature_not_configured');
+    }
 
     /*
      * A tighter bucket than the `write` one index.ts already applied, because
@@ -367,7 +332,7 @@ export function registerMeRoutes(router: Router<AuthedContext>): void {
      */
     await enforceRateLimit(ctx.env, ctx.log, 'upload', `aikey:${ctx.principal.user.userId}`);
 
-    await verifyGroqKey(input.apiKey, ctx.log);
+    await verifyProviderKey(input.provider, input.apiKey, ctx.log);
 
     /*
      * Sealed AGAINST THIS ROW. See the aad note in worker/crypto.ts: without
@@ -378,69 +343,25 @@ export function registerMeRoutes(router: Router<AuthedContext>): void {
     const sealed = await encryptSecret(
       input.apiKey,
       keySecret,
-      aiKeyAad(ctx.principal.membership.workspaceId, ctx.principal.user.userId),
+      aiKeyAad(ctx.principal.membership.workspaceId, ctx.principal.user.userId, input.provider),
     );
     const hint = secretHint(input.apiKey);
 
     const db = userClient(ctx.principal, ctx.env);
 
-    /*
-     * Select-then-write rather than an upsert, matching the push-subscription
-     * handler below. It keeps the ownership columns out of the UPDATE path
-     * entirely: a re-paste rewrites only the sealed value and the hint.
-     */
-    /*
-     * Both ids, not just the owner. The primary key is
-     * (workspace_id, owner_id), so a teacher who belonged to two workspaces
-     * would have the probe find the OTHER workspace's row, take the UPDATE
-     * branch, match zero rows, and get a 200 saying the key was stored when
-     * nothing was written. One school makes that unreachable today; the filter
-     * costs nothing and does not depend on it staying that way.
-     */
-    const existing = await db.select<{ owner_id: string }>('teacher_ai_keys', {
-      select: 'owner_id',
-      filters: [
-        ['workspace_id', 'eq', ctx.principal.membership.workspaceId],
-        ['owner_id', 'eq', ctx.principal.user.userId],
-      ],
-      limit: 1,
-    });
-
-    const sealedColumns = {
-      provider: input.provider,
-      ciphertext: sealed.ciphertext,
-      iv: sealed.iv,
-      hint,
-    };
-
-    // Never the ciphertext and never the iv — there is no reason for a response
-    // path to be able to read them, so the select list cannot name them.
-    const returning = 'provider,hint,updated_at';
-    let saved: TeacherAiKeyRow | undefined;
-
-    if (existing.length > 0) {
-      [saved] = await db.update<TeacherAiKeyRow>('teacher_ai_keys', sealedColumns, {
-        filters: [
-          ['workspace_id', 'eq', ctx.principal.membership.workspaceId],
-          ['owner_id', 'eq', ctx.principal.user.userId],
-        ],
-        select: returning,
-      });
-    } else {
-      [saved] = await db.insert<TeacherAiKeyRow>(
-        'teacher_ai_keys',
-        {
-          // Both come from the verified session. Neither is in SetAiKeySchema,
-          // which is `.strict()`, so a body carrying either is rejected whole
-          // rather than quietly ignored (AGENTS.md rule 2).
-          workspace_id: ctx.principal.membership.workspaceId,
-          owner_id: ctx.principal.user.userId,
-          ...sealedColumns,
-        },
-        { select: returning },
-      );
-    }
-
+    // Session fields and RLS bind this upsert to the teacher's own provider slot.
+    const [saved] = await db.insert<TeacherAiKeyRow>(
+      'teacher_ai_keys',
+      {
+        workspace_id: ctx.principal.membership.workspaceId,
+        owner_id: ctx.principal.user.userId,
+        provider: input.provider,
+        ciphertext: sealed.ciphertext,
+        iv: sealed.iv,
+        hint,
+      },
+      { select: 'provider,hint,updated_at', onConflict: 'workspace_id,owner_id,provider' },
+    );
     // The hint is four characters and is what Settings displays; it is not a
     // secret. `note` is developer-written, as worker/log.ts requires.
     ctx.log.info({ code: 'ai.teacher_key_set', aiProvider: input.provider, note: 'stored' });
@@ -468,6 +389,7 @@ export function registerMeRoutes(router: Router<AuthedContext>): void {
      * worst version of it.
      */
     if (!canSealSecrets(ctx.env)) throw new ApiError('feature_not_configured');
+    const { provider } = parseQuery(new URL(ctx.request.url), AiKeyProviderQuerySchema);
     const db = userClient(ctx.principal, ctx.env);
     const [row] = await db.select<TeacherAiKeyRow>('teacher_ai_keys', {
       select: 'provider,hint,updated_at',
@@ -475,6 +397,7 @@ export function registerMeRoutes(router: Router<AuthedContext>): void {
         // Both, so this row is the same one POST writes and DELETE removes.
         ['workspace_id', 'eq', ctx.principal.membership.workspaceId],
         ['owner_id', 'eq', ctx.principal.user.userId],
+        ['provider', 'eq', provider],
       ],
       limit: 1,
     });
@@ -484,6 +407,7 @@ export function registerMeRoutes(router: Router<AuthedContext>): void {
       hint: row?.hint ?? null,
       provider: row?.provider ?? null,
       updatedAt: row?.updated_at ?? null,
+      nvidiaTrialEnabled: nvidiaChatTrialEnabled(ctx.env),
     });
   });
 
@@ -496,14 +420,16 @@ export function registerMeRoutes(router: Router<AuthedContext>): void {
    * were.
    */
   router.delete('/api/me/ai-key', async (ctx) => {
+    const { provider } = parseQuery(new URL(ctx.request.url), AiKeyProviderQuerySchema);
     const db = userClient(ctx.principal, ctx.env);
     await db.delete('teacher_ai_keys', {
       filters: [
         ['workspace_id', 'eq', ctx.principal.membership.workspaceId],
         ['owner_id', 'eq', ctx.principal.user.userId],
+        ['provider', 'eq', provider],
       ],
     });
-    ctx.log.info({ code: 'ai.teacher_key_cleared', note: 'removed' });
+    ctx.log.info({ code: 'ai.teacher_key_cleared', aiProvider: provider, note: 'removed' });
     return noContent();
   });
 

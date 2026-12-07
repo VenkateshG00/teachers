@@ -34,11 +34,13 @@
 import { useEffect, useRef, useState } from 'react';
 import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, PointerEvent, ReactNode } from 'react';
 import { api, newIdempotencyKey } from '../lib/api.js';
+import { AiProviderPicker, useAiProvider } from './AiProviderPicker.js';
 import { useAppState } from '../lib/app-state.js';
 import { CHAT_STYLES, CHAT_STYLE_LABELS } from '../../shared/constants.js';
-import type { ChatStyle } from '../../shared/constants.js';
+import type { ChatAiProvider, ChatStyle } from '../../shared/constants.js';
 
 type Mode = 'teaching' | 'help';
+type Conversation = Mode | 'nvidia';
 
 /**
  * Mirrors the `.max()` bounds on `AiChatSchema.history`.
@@ -110,8 +112,20 @@ interface Turn {
   readonly id: number;
   readonly from: 'teacher' | 'assistant';
   readonly text: string;
-  /** Set when the answer came from the built-in help rather than a model. */
-  readonly local?: boolean;
+  readonly mode: Conversation;
+}
+
+interface ChatRequest {
+  readonly question: string;
+  readonly style: ChatStyle;
+  readonly provider?: ChatAiProvider;
+  readonly history: readonly { role: Turn['from']; text: string }[];
+  readonly idempotencyKey: string;
+}
+
+interface ChatAttempt {
+  readonly request: ChatRequest;
+  readonly error: string | null;
 }
 
 /**
@@ -170,7 +184,7 @@ const HELP: readonly { keywords: readonly string[]; question: string; answer: st
     keywords: ['ai limit', 'daily limit', 'quota', 'assistant stopped', 'not working'],
     question: 'Why has the assistant stopped working?',
     answer:
-      'The school has a daily limit on AI requests, because the service is free and the free allowance is shared. When it runs out the assistant pauses until tomorrow and everything else keeps working. Your administrator can see the usage in Administration.',
+      'The AI provider has its own usage limits. Your school can also set daily caps and view usage in the school office. You can keep working in LessonWell if AI is temporarily unavailable.',
   },
   {
     keywords: ['telugu', 'language', 'tenglish', 'english'],
@@ -243,17 +257,13 @@ export function Chatbot(): ReactNode {
   const [style, setStyle] = useState<ChatStyle>(language === 'te' ? 'both' : 'en');
   const [question, setQuestion] = useState('');
   const [turns, setTurns] = useState<Turn[]>([]);
+  const [attempt, setAttempt] = useState<ChatAttempt | null>(null);
   const [busy, setBusy] = useState(false);
   const bubbleRef = useRef<HTMLButtonElement | null>(null);
   const panelRef = useRef<HTMLElement | null>(null);
+  const questionRef = useRef<HTMLInputElement | null>(null);
   const endRef = useRef<HTMLDivElement | null>(null);
   const nextId = useRef(1);
-  /*
-   * One key per QUESTION, not per send. Minted inline, a retry of the same
-   * question got a fresh key, so the replay branch never fired and a flaky
-   * connection or a double-tap spent a second unit of a 25-a-day allowance.
-   */
-  const keyRef = useRef<{ question: string; key: string } | null>(null);
   /*
    * A ref, not the `busy` state, because `setBusy(true)` is asynchronous:
    * two clicks inside one React batch both read `busy === false` and both
@@ -275,9 +285,11 @@ export function Chatbot(): ReactNode {
   const available = phase !== 'loading' && phase !== 'signed_out' && phase !== 'unconfigured';
   const canAskAi = phase === 'ready' && online;
 
+  const { providers, provider, selectProvider, nvidiaTrial } = useAiProvider(open && canAskAi);
+
   useEffect(() => {
     if (open) endRef.current?.scrollIntoView({ block: 'end' });
-  }, [turns, open]);
+  }, [turns, attempt, open]);
 
   useEffect(() => {
     if (open) panelRef.current?.focus({ preventScroll: true });
@@ -309,93 +321,63 @@ export function Chatbot(): ReactNode {
   // signal mid-lesson should not have to notice and switch modes themselves.
   const effectiveMode: Mode = canAskAi ? mode : 'help';
 
-  const say = (from: Turn['from'], text: string, local = false): void => {
-    setTurns((previous) => [...previous, { id: nextId.current++, from, text, local }]);
+  const addExchange = (mode: Conversation, question: string, reply: string): void => {
+    const exchange: Turn[] = [
+      { id: nextId.current++, from: 'teacher', text: question, mode },
+      { id: nextId.current++, from: 'assistant', text: reply, mode },
+    ];
+    setTurns((previous) => [...previous, ...exchange]);
+  };
+
+  const sendTeachingRequest = async (request: ChatRequest): Promise<void> => {
+    if (sending.current || !canAskAi) return;
+    sending.current = true;
+    setBusy(true);
+    setAttempt({ request, error: null });
+    try {
+      const options = request.provider === 'nvidia' ? { timeoutMs: 55_000 } : undefined;
+      const response = await api.post<{ answer: string }>('/api/ai/chat', request, options);
+      addExchange(request.provider === 'nvidia' ? 'nvidia' : 'teaching', request.question, response.answer);
+      setAttempt(null);
+    } catch (caught) {
+      const message = caught instanceof Error ? caught.message : 'That did not work.';
+      setAttempt({ request, error: message });
+    } finally {
+      sending.current = false;
+      setBusy(false);
+    }
   };
 
   const ask = async (text: string): Promise<void> => {
     const trimmed = text.trim();
     if (!trimmed || sending.current) return;
-    say('teacher', trimmed);
     setQuestion('');
 
     if (effectiveMode === 'help') {
-      // No network, no model, no quota. Works offline.
       const answer = findHelp(trimmed);
-      say(
-        'assistant',
+      addExchange(
+        'help',
+        trimmed,
         answer ??
           'I do not have an answer for that one. Try asking about downloads, the timetable, Class Mode, the syllabus, or recording results after a class — or switch to "Teaching" to ask the AI.',
-        true,
       );
       return;
     }
 
-    /*
-     * Computed once: the signature below and the request body must agree, or
-     * the key would describe a request that was never sent.
-     *
-     * `local` turns are skipped -- a built-in help answer never went to a
-     * model and is about the app, not teaching. The teacher's own just-sent
-     * message is excluded because `say()` has already pushed it onto `turns`
-     * and it travels as `question`.
-     */
-    const askHistory = turns
-      .filter((t) => !t.local)
-      .slice(-(HISTORY_TURNS + 1), -1)
-      .map((t) => ({ role: t.from, text: t.text.slice(0, HISTORY_CHARS) }));
+    // A retry must send the original style and history with the original key.
+    if (attempt?.error && attempt.request.question === trimmed && attempt.request.style === style &&
+        attempt.request.provider === provider) {
+      await sendTeachingRequest(attempt.request);
+      return;
+    }
 
-    sending.current = true;
-    setBusy(true);
-    /*
-     * The key identifies the whole REQUEST, not just the question text.
-     *
-     * History is part of the request now, and the error path appends the
-     * failure message to `turns` as an assistant turn -- so a retry after a
-     * failure sends DIFFERENT history than the attempt it is retrying. Keyed
-     * on the question alone, that reused the same key for a different request
-     * and `app_ai_reserve` answered `key_reused`, permanently, for every
-     * failed question. Keyed on both, an identical retry replays and a
-     * genuinely different request gets its own key, which is what the key is
-     * for.
-     */
-    const signature = `${trimmed}\u0000${askHistory.map((t) => `${t.role}:${t.text}`).join('\u0000')}`;
-    if (keyRef.current?.question !== signature) {
-      keyRef.current = { question: signature, key: newIdempotencyKey() };
-    }
-    try {
-      const response = await api.post<{ answer: string }>('/api/ai/chat', {
-        question: trimmed,
-        style,
-        /*
-         * The last few turns, so a follow-up like "why?" or "what about class
-         * 7?" means something.
-         *
-         * `local` turns are skipped: a built-in help answer never went to a
-         * model and is about the app, not about teaching, so replaying it
-         * would spend tokens on context the model cannot use. The teacher's
-         * own just-sent message is excluded too -- `say()` has already added
-         * it to `turns`, and it is the `question` field.
-         */
-        history: askHistory,
-        idempotencyKey: keyRef.current.key,
-      });
-      // Only on success: a failed question keeps its key so a retry replays
-      // instead of spending another unit.
-      keyRef.current = null;
-      say('assistant', response.answer);
-    } catch (caught) {
-      /*
-       * A failure here is usually the daily limit, and a teacher should be told
-       * what to do rather than shown an error code. The app-help mode still
-       * works, so the message says so.
-       */
-      const message = caught instanceof Error ? caught.message : 'That did not work.';
-      say('assistant', `${message}\n\n"Using LessonWell" still works — it does not use the AI.`);
-    } finally {
-      sending.current = false;
-      setBusy(false);
-    }
+    // An earlier school-provider reply may contain school records.
+    const conversation = provider === 'nvidia' ? 'nvidia' : 'teaching';
+    const history = turns
+      .filter((turn) => turn.mode === conversation)
+      .slice(-HISTORY_TURNS)
+      .map((turn) => ({ role: turn.from, text: turn.text.slice(0, HISTORY_CHARS) }));
+    await sendTeachingRequest({ question: trimmed, style, provider, history, idempotencyKey: newIdempotencyKey() });
   };
 
   const savePosition = (next: ChatPosition): void => {
@@ -552,10 +534,25 @@ export function Chatbot(): ReactNode {
             ) : null}
           </div>
 
+          {effectiveMode === 'teaching' && providers.length > 0 ? (
+            <div className="chat-controls chat-model">
+              <AiProviderPicker
+                label="Chat model"
+                providers={providers}
+                provider={provider}
+                onSelect={selectProvider}
+                disabled={busy}
+              />
+              {provider === 'nvidia' && nvidiaTrial ? (
+                <p className="chat-meta">Inkling 2 Small trial. Use sample prompts only.</p>
+              ) : null}
+            </div>
+          ) : null}
+
           {/* Announced to a screen reader as answers arrive; without this the
               user gets silence after sending. */}
           <div className="chat-log" role="log" aria-live="polite" aria-busy={busy}>
-            {turns.length === 0 ? (
+            {turns.length === 0 && !attempt ? (
               <div className="chat-empty">
                 <p className="chat-greeting">
                   {effectiveMode === 'help'
@@ -564,7 +561,6 @@ export function Chatbot(): ReactNode {
                 </p>
                 <p className="chat-hint">
                   You can type in English, Telugu or Tenglish.
-                  {mode === 'teaching' ? ' This uses the school’s daily AI allowance.' : ''}
                 </p>
                 <div className="chat-chips">
                   {(effectiveMode === 'help'
@@ -591,11 +587,37 @@ export function Chatbot(): ReactNode {
               turns.map((turn) => (
                 <div key={turn.id} className={`chat-turn chat-turn-${turn.from}`}>
                   <p className="chat-text">{turn.text}</p>
-                  {turn.local ? <p className="chat-meta">Answered without using the AI</p> : null}
+                  {turn.mode === 'help' && turn.from === 'assistant' ? (
+                    <p className="chat-meta">Answered without using the AI</p>
+                  ) : null}
                 </div>
               ))
             )}
-            {busy ? <p className="chat-thinking">Thinking…</p> : null}
+            {attempt ? (
+              <>
+                <div className="chat-turn chat-turn-teacher">
+                  <p className="chat-text">{attempt.request.question}</p>
+                </div>
+                {attempt.error ? (
+                  <div className="chat-turn chat-turn-assistant">
+                    <p className="chat-text">{attempt.error}</p>
+                    {effectiveMode === 'teaching' ? (
+                      <button
+                        type="button"
+                        className="btn btn-secondary"
+                        onClick={() => {
+                          questionRef.current?.focus({ preventScroll: true });
+                          void sendTeachingRequest(attempt.request);
+                        }}
+                      >
+                        Retry question
+                      </button>
+                    ) : null}
+                    <p className="chat-meta">Using LessonWell still works without AI.</p>
+                  </div>
+                ) : <p className="chat-thinking">Thinking…</p>}
+              </>
+            ) : null}
             <div ref={endRef} />
           </div>
 
@@ -607,6 +629,7 @@ export function Chatbot(): ReactNode {
             }}
           >
             <input
+              ref={questionRef}
               type="text"
               value={question}
               onChange={(event) => setQuestion(event.target.value)}

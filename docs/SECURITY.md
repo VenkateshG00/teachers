@@ -482,13 +482,10 @@ risk is recorded in §11.
 ### AI quota, on top of rate limits
 
 Separate from rate limiting and enforced in the database, not in the Worker:
-`app_ai_reserve` (`supabase/migrations/0005_operations.sql:192-284`) locks the
-`workspaces` row `FOR UPDATE` and *then* counts the day's usage, so the read and the
-decision cannot interleave with another request's. Defaults are 25 calls per teacher per
-day and 60 per workspace per day (`supabase/migrations/0001_core.sql:34-35`); a Super
-Admin may lower them and nothing in the application raises them. Over repeated cycles the
-limit holds exactly: with a limit of 3 and 8 attempts, exactly 3 are allowed
-(`tests/integration/quota.test.ts:196-215`).
+`app_ai_reserve` locks the workspace row before checking the submission key and
+counting completed usage. Daily caps are off by default. The Super Admin can
+configure school-wide and per-teacher caps. The authenticated API write throttle
+and provider usage limits still apply.
 
 **The bound is not strict under concurrency, deliberately.** Usage is counted from
 `ai_usage`, which is written on *completion* (`app_ai_complete`), not on reservation. Two

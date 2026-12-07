@@ -32,6 +32,14 @@ const BOB = '595f50f5-0000-4000-8000-00000000000b';
 const AAD = aiKeyAad(WORKSPACE, ALICE);
 
 describe('sealing and opening a secret', () => {
+  it('keeps Groq and NVIDIA ciphertext bound to separate provider slots', async () => {
+    const nvidiaAad = aiKeyAad(WORKSPACE, ALICE, 'nvidia');
+    const nvidia = await encryptSecret(KEY, SECRET, nvidiaAad);
+    await expect(decryptSecret(nvidia.ciphertext, nvidia.iv, SECRET, AAD)).rejects.toThrow();
+    expect(await decryptSecret(nvidia.ciphertext, nvidia.iv, SECRET, nvidiaAad)).toBe(KEY);
+    expect(aiKeyAad(WORKSPACE, ALICE, 'groq')).toEqual(AAD);
+  });
+
   it('round-trips the exact plaintext', async () => {
     const sealed = await encryptSecret(KEY, SECRET, AAD);
     expect(await decryptSecret(sealed.ciphertext, sealed.iv, SECRET, AAD)).toBe(KEY);

@@ -39,9 +39,9 @@ interface Reserve {
   request_id: string | null;
   response: unknown;
   teacher_used: number;
-  teacher_limit: number;
+  teacher_limit: number | null;
   workspace_used: number;
-  workspace_limit: number;
+  workspace_limit: number | null;
 }
 
 const reserve = async (user: string, key: string, hash = 'a'.repeat(64)): Promise<Reserve> => {
@@ -60,6 +60,37 @@ const complete = async (requestId: string, status = 'ok'): Promise<void> => {
 };
 
 describe('quota accounting', () => {
+  it('uses no daily cap by default and still enforces an explicit pause', async () => {
+    const [workspace] = await db.asService<{ id: string }>(
+      "insert into workspaces (name) values ('School without daily caps') returning id",
+    );
+    const reserveForSchool = async (key: string): Promise<Reserve> => {
+      const [row] = await db.asService<Reserve>(
+        'select * from app_ai_reserve($1, $2, $3, $4, $5::date)',
+        [workspace!.id, USERS.teacherA, key, 'a'.repeat(64), TODAY],
+      );
+      return row!;
+    };
+    await db.asService(
+      `insert into ai_usage (workspace_id, user_id, used_on, mode, model, status)
+       select $1, $2, $3::date, 'explain', 'test-model', 'ok' from generate_series(1, 61)`,
+      [workspace!.id, USERS.teacherA, TODAY],
+    );
+
+    const allowed = await reserveForSchool('default-no-cap');
+    expect(allowed).toMatchObject({
+      decision: 'allowed', teacher_limit: null, workspace_limit: null, teacher_used: 61,
+    });
+    await complete(allowed.request_id!);
+    expect((await reserveForSchool('default-no-cap')).decision).toBe('replay');
+
+    await db.asService(
+      'update workspaces set ai_per_workspace_per_day = 0 where id = $1',
+      [workspace!.id],
+    );
+    expect((await reserveForSchool('explicit-pause')).decision).toBe('workspace_quota');
+  });
+
   it('allows a request and counts it only once completed', async () => {
     const first = await reserve(USERS.teacherA, 'idem-key-1');
     expect(first.decision).toBe('allowed');

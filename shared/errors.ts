@@ -86,7 +86,7 @@ export const ERROR_MESSAGES: Record<ErrorCode, string> = {
   already_exists: 'That already exists.',
   rate_limited: 'Too many requests. Please wait a moment and try again.',
   ai_quota_exhausted:
-    'The free daily AI limit has been reached. Planning, editing and saved lessons still work.',
+    'The school’s daily AI cap has been reached. Planning, editing and saved lessons still work.',
   ai_busy:
     'The school\u2019s AI is busy right now. Try again in a minute \u2014 planning, editing and saved lessons still work.',
   internal_error: 'Something went wrong. Please try again.',

@@ -16,6 +16,7 @@ import { z } from 'zod';
 import {
   AI_PROVIDERS,
   AI_REASONING_EFFORTS,
+  CHAT_AI_PROVIDERS,
   CHAT_STYLES,
   INVITABLE_ROLES,
   ASSISTANT_MODES,
@@ -430,6 +431,7 @@ export const RecordQuizResultSchema = z
 
 export const AiGenerateSchema = z
   .object({
+    provider: z.enum(CHAT_AI_PROVIDERS).optional(),
     mode: z.enum(ASSISTANT_MODES),
     subjectId: uuid,
     classId: uuid.nullable().default(null),
@@ -468,6 +470,7 @@ export const AiChatSchema = z
     question: z.string().trim().min(1).max(LIMITS.aiQuestionChars),
     /** How the reply is written. Not a content language — see CHAT_STYLES. */
     style: z.enum(CHAT_STYLES).default('en'),
+    provider: z.enum(CHAT_AI_PROVIDERS).optional(),
     subjectId: uuid.nullable().default(null),
     grade: z.string().trim().max(20).default(''),
     /**
@@ -511,6 +514,7 @@ export const AiChatSchema = z
 
 export const AiRegenerateSectionSchema = z
   .object({
+    provider: z.enum(CHAT_AI_PROVIDERS).optional(),
     lessonId: uuid,
     section: z.enum(SECTION_KINDS),
     language: z.enum(LANGUAGES),
@@ -522,6 +526,7 @@ export const AiRegenerateSectionSchema = z
 
 export const AiTranslateSchema = z
   .object({
+    provider: z.enum(CHAT_AI_PROVIDERS).optional(),
     text: z.string().trim().min(1).max(LIMITS.aiContextChars),
     from: z.enum(['en', 'te']),
     to: z.enum(['en', 'te']),
@@ -639,14 +644,7 @@ export const InviteTeacherSchema = z
 /**
  * A teacher's OWN provider key.
  *
- * Optional for every teacher: with no key their requests use the school's,
- * exactly as before. With one, their requests use their own Groq account and
- * stop drawing on the school's daily allowance.
- *
- * `provider` is an enum of one today. It is an enum rather than a constant so
- * that adding a second provider later does not change the request shape, and
- * because `.strict()` plus `z.enum` is how every other provider choice in this
- * file refuses a value the server cannot honour.
+ * The teacher can use a personal key for each provider. School quotas still apply.
  *
  * The key is WRITE-ONLY from here on: no route returns it, no response carries
  * it, and the only thing ever shown back is the last four characters. See
@@ -654,22 +652,27 @@ export const InviteTeacherSchema = z
  */
 export const SetAiKeySchema = z
   .object({
-    provider: z.enum(['groq']),
-    /*
-     * Groq keys begin `gsk_`. Checked here so an obviously wrong paste -- a
-     * Supabase key, an OpenAI key, a whole curl command -- is refused before
-     * the Worker spends a request verifying it upstream. The real test is the
-     * live call the route makes; this only rejects what cannot possibly work.
-     */
-    apiKey: z
-      .string()
-      .trim()
-      .min(20)
-      .max(200)
-      .regex(/^gsk_[A-Za-z0-9]+$/, 'a Groq key starts with gsk_'),
+    provider: z.enum(CHAT_AI_PROVIDERS),
+    apiKey: z.string().trim().min(20).max(200),
   })
-  .strict();
+  .strict()
+  .superRefine(({ provider, apiKey }, ctx) => {
+    const valid = provider === 'groq'
+      ? /^gsk_[A-Za-z0-9]+$/.test(apiKey)
+      : /^nvapi-[A-Za-z0-9_-]+$/.test(apiKey);
+    if (!valid) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['apiKey'],
+        message: provider === 'groq' ? 'A Groq key starts with gsk_' : 'An NVIDIA key starts with nvapi-',
+      });
+    }
+  });
 export type SetAiKeyInput = z.infer<typeof SetAiKeySchema>;
+
+export const AiKeyProviderQuerySchema = z
+  .object({ provider: z.enum(CHAT_AI_PROVIDERS).default('groq') })
+  .strict();
 
 export const SetTeacherAiLimitSchema = z
   .object({ dailyLimit: z.number().int().min(0).max(500).nullable() })
@@ -690,8 +693,8 @@ export const UpdateSchoolSettingsSchema = z
     name: shortText(120).optional(),
     timezone: z.string().trim().max(64).optional(),
     teachingDays: z.array(z.enum(WEEKDAYS)).max(7).optional(),
-    aiPerTeacherPerDay: z.number().int().min(0).max(500).optional(),
-    aiPerWorkspacePerDay: z.number().int().min(0).max(2000).optional(),
+    aiPerTeacherPerDay: z.number().int().min(0).max(500).nullable().optional(),
+    aiPerWorkspacePerDay: z.number().int().min(0).max(2000).nullable().optional(),
     defaultLanguage: z.enum(LANGUAGES).optional(),
     /*
      * Which AI to use. An allowlist, not free text: the value reaches a

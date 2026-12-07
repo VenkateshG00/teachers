@@ -114,62 +114,27 @@ To find your real figure:
 
 ## 4. Setting the workspace quotas to match
 
-LessonWell enforces two limits of its own, which exist to stop one teacher consuming
-the whole school's provider allowance before second period:
+Daily caps are off by default. A Super Admin can set them under **School
+settings → AI limits**.
 
-| Setting | Database column | Default | Allowed range |
+| Setting | Database column | Default | Optional cap |
 | --- | --- | --- | --- |
-| AI requests per teacher per day | `workspaces.ai_per_teacher_per_day` | 25 | 0–500 |
-| AI requests per workspace per day | `workspaces.ai_per_workspace_per_day` | 60 | 0–2000 |
+| Requests per teacher per day | `workspaces.ai_per_teacher_per_day` | No cap | 0–500 |
+| Requests across the school per day | `workspaces.ai_per_workspace_per_day` | No cap | 0–2000 |
 
-**The defaults are higher than the free-tier figure reported above, and are not a
-recommendation.** They exist so the column has a value. You must lower them to match
-what your project actually gets.
+Leave a field blank for no cap. Zero pauses AI for that scope. A teacher override
+replaces the school’s per-teacher default and the school-wide cap still applies.
 
-1. Sign in as Super Admin, open the **Admin** area and find the AI limits.
-2. Set the **per workspace per day** figure to something at or below the real
-   requests-per-day limit you read in section 3. Leaving a few requests of headroom
-   is sensible, because the provider's own counter and yours will not agree exactly.
-3. Set the **per teacher per day** figure to the workspace figure divided by roughly
-   the number of teachers who will use drafting on a given day, with a floor that is
-   still useful — there is no point in a limit of one.
-4. Save. The change takes effect on the next request; there is nothing to redeploy.
-   An audit event `school.ai_limits_update` records it.
+`app_ai_reserve` takes a workspace lock and checks the submission key before
+counting today's completed attempts. Attempts that reach the provider and fail
+still count toward any enabled cap. Each successful replay uses its stored
+answer. Dates follow the configured school timezone.
 
-### How the counting works, exactly
-
-1. Every AI request first goes through `app_ai_reserve`, which runs **inside a
-   per-workspace lock** in Postgres. Two requests arriving at once therefore cannot
-   both slip past the same limit — the counting happens inside the lock, not in the
-   application.
-2. Usage is counted as rows in `ai_usage` for today's date: per teacher for the
-   teacher limit, per workspace for the workspace limit.
-3. "Today" is computed in the Worker's configured timezone (`SCHOOL_TIMEZONE`), so the
-   allowance resets at local midnight, not UTC midnight.
-4. When either limit is reached, the request is refused with `ai_quota_exhausted`
-   (HTTP 429) and the teacher is told: *The free daily AI limit has been reached.
-   Planning, editing and saved lessons still work.* No provider call is made, so
-   your provider allowance is not touched either.
-5. Separately, each teacher is rate limited to 10 AI requests per minute, to stop a
-   stuck client burning the day's allowance in seconds.
-6. **Be aware when planning:** an attempt that reaches the provider and then fails —
-   a timeout, an HTTP error, or unusable output — still records a usage row, so it
-   **does** count against the day's allowance. (A comment in
-   `worker/ai/service.ts` states that a timeout does not consume the allowance; the
-   SQL in `app_ai_complete` shows that it does, because a usage row is inserted for
-   every terminal status. Plan on the basis that failed attempts count.) Requests
-   refused by your own quota, and replays (section 6), cost nothing.
-7. **Admin → usage** shows a 30-day summary: total calls, calls per day and calls per
-   teacher. It records counts, modes, models, latencies and token counts — never
-   prompts or lesson content.
-
-### Setting a quota to zero is your instant off switch
-
-Setting either quota to `0` makes every AI request return `ai_quota_exhausted`
-immediately, with no provider call and no deployment. It is reversible from the same
-screen in seconds. Use it when you discover mid-morning that the provider allowance
-is gone; use the `AI_ENABLED` kill switch (section 5) when AI should stay off for
-longer.
+AI uses the general API write throttle. Provider quotas apply independently.
+If the school's primary Groq key returns a quota error, the Worker tries the
+configured backup key once. Groq limits apply per organization, so keys in
+the same organization share capacity. **AI usage** in the school office
+continues to show call counts.
 
 ---
 
@@ -239,7 +204,7 @@ Each returns a specific, honest message rather than a generic failure:
 | Code | HTTP | What the teacher is told |
 | --- | --- | --- |
 | `feature_not_configured` | 503 | *This feature has not been configured by your administrator.* |
-| `ai_quota_exhausted` | 429 | *The free daily AI limit has been reached. Planning, editing and saved lessons still work.* |
+| `ai_quota_exhausted` | 429 | *The school’s daily AI cap has been reached. Planning, editing and saved lessons still work.* |
 | `ai_timeout` | 504 | *The AI took too long to respond. Try a shorter request.* (The hard timeout is 45 seconds.) |
 | `ai_unavailable` | 503 | *The AI assistant is unavailable right now. You can still write the lesson yourself.* |
 | `ai_invalid_output` | 502 | *The AI returned something unusable. Try again or write the section yourself.* |
@@ -337,3 +302,36 @@ To add one:
 6. Before switching, confirm the new provider genuinely has a free tier that does not
    require billing to be enabled. There is no paid fallback in this project, and
    enabling billing "just in case" is not an available option.
+
+### Choosing Groq or NVIDIA in teacher workflows
+
+Groq is preselected when configured. Teachers can switch to NVIDIA in teaching
+chat, the Assistant (lesson, quiz, worksheet and question), and the lesson
+editor (rewrite and translation). The choice applies to that screen’s AI
+actions. Syllabus entry and import remain manual.
+
+For production, configure an authorized NVIDIA OpenAI-compatible chat
+completions endpoint and model with `NVIDIA_PRODUCTION_CHAT_URL` and
+`NVIDIA_PRODUCTION_MODEL`. Add the credential as the Worker secret
+`NVIDIA_PRODUCTION_API_KEY`. The endpoint must use HTTPS and support structured
+JSON output for the selected model. Configure only an endpoint approved for
+school data and compatible with the $0 operating budget. Teachers use the
+school’s production NVIDIA connection when selecting it. The regular prompt
+and output validation apply to both providers.
+
+The NVIDIA Build credential is separate. It can be stored in personal Settings
+or provided via `NVIDIA_API_KEY` for local development. Start Wrangler with
+`--var ENVIRONMENT:development` and use sample material for this trial.
+LessonWell excludes retrieved curriculum and lesson context from trial prompts.
+The trial key never authorizes production requests.
+
+Both providers count toward any daily caps the school chooses to set.
+Provider limits apply independently. Groq lists 30 requests
+per minute, 1,000 requests per day, 8,000 tokens per minute, and 200,000 tokens
+per day for GPT-OSS 120B. The Groq organization Limits page gives the exact quota.
+NVIDIA's Inkling API reference documents a 429 response for rate limits. Its
+public model reference does not specify fixed quotas for all trial keys.
+
+[Groq rate limits](https://console.groq.com/docs/rate-limits) ·
+[NVIDIA API reference](https://build.nvidia.com/thinkingmachines/inkling-2-small/apireference) ·
+[NVIDIA API Trial Terms](https://assets.ngc.nvidia.com/products/api-catalog/legal/NVIDIA%20API%20Trial%20Terms%20of%20Service.pdf)

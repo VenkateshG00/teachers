@@ -289,9 +289,8 @@ Tracing `POST /api/ai/generate` with `mode: "explain"`, by actual function name.
    `.strict()` and contains no `ownerId` or `workspaceId` field, so those cannot be
    supplied.
 
-7. **AI capability and third rate limit.** The handler throws
-   `feature_not_configured` unless `ctx.config.capabilities.ai`, then calls
-   `enforceRateLimit(ctx.env, ctx.log, 'ai', ctx.principal.user.userId)` — 10 per 60 s.
+7. **AI capability.** The handler requires `ctx.config.capabilities.ai`.
+   The general API write throttle applies.
 
 8. **Context gathering.** `gatherContext` reads the subject, optionally the class and
    optionally the topic **through `userClient`**, so RLS decides whether this teacher
@@ -310,7 +309,7 @@ Tracing `POST /api/ai/generate` with `mode: "explain"`, by actual function name.
     computes `hashRequest(requestFingerprint)` — a SHA-256 over the fields that would
     change the answer, excluding the idempotency key itself — and calls
     `app_ai_reserve` through `serviceClient`. That function locks the `workspaces` row
-    `FOR UPDATE`, so two concurrent requests cannot both pass the same limit. Its
+    `FOR UPDATE` before checking the request key and any configured caps. Its
     verdict is handled as: `replay` → return the stored response with
     `replayed: true` and no provider call; `in_flight` → `409 conflict`;
     `key_reused` → `400 invalid_request`; `teacher_quota` or `workspace_quota` →
@@ -742,11 +741,8 @@ context, 20 000 per section body, 5 MiB per attachment, 2 MiB and 2000 rows per 
   that Google's published free-tier figures for Flash models were reduced substantially
   and were reported around 20 requests per project per day as of 2026-11-26, with
   per-minute limits as well, and that Google does not guarantee free limits. The
-  application therefore hardcodes no provider figure. The operator sets the workspace
-  quota; the defaults in
-  [supabase/migrations/0001_core.sql](../supabase/migrations/0001_core.sql) are 25 per
-  teacher per day and 60 per workspace per day, and the `ai` rate limit is 10 per
-  minute. A provider `429` is surfaced as a clean `ai_quota_exhausted`, not an error.
+  application hardcodes no provider figure. The owner can set optional daily
+  caps. Provider limits still apply when both caps are off.
 - *Supabase Storage.* `LIMITS.attachmentBytes` is 5 MiB, matched by the bucket's
   `file_size_limit` in
   [supabase/migrations/0007_storage.sql](../supabase/migrations/0007_storage.sql); the
@@ -824,21 +820,12 @@ What the code actually does. Each row is the implemented behaviour, not an inten
 
 ### AI quota exhausted
 
-Three distinct exhaustion paths, all ending in `429 ai_quota_exhausted` with
-`Retry-After: 3600` set by `errorResponse` in [worker/http.ts](../worker/http.ts), and
-the message "The free daily AI limit has been reached. Planning, editing and saved
-lessons still work."
+Reaching an optional teacher or school cap returns `429 ai_quota_exhausted`
+before a provider call. The school cap applies across teachers. A teacher
+override replaces the school’s per-teacher default.
 
-1. **Per-teacher.** `app_ai_reserve` returns `teacher_quota` when today's `ai_usage`
-   count for that user reaches `workspaces.ai_per_teacher_per_day`. No provider call is
-   made.
-2. **Per-workspace.** The same function returns `workspace_quota` against
-   `ai_per_workspace_per_day`. Both counts are taken **after** the workspace row is
-   locked `FOR UPDATE`, so two simultaneous requests cannot both read "24 used" and both
-   proceed past a limit of 25.
-3. **The provider's own cap.** A `429` from Gemini becomes `status: 'quota'`;
-   `runAiRequest` records the attempt as `error` and throws the same
-   `ai_quota_exhausted`.
+An upstream quota error may trigger the configured Groq backup key. If the
+provider still cannot serve the request, LessonWell reports `429 ai_busy`.
 
 A retry of an already-answered submission does not consume a second unit: the same
 `idempotencyKey` with the same request hash returns `replay`, and the stored response is
@@ -848,8 +835,7 @@ provider call and `app_ai_complete` leaves a `pending` row, which blocks that ex
 until `expires_at` (24 hours) and is then swept — deliberately fail-closed, trading one
 unusable retry against double-spending a small quota.
 
-The quota rate limit (`ai`: 10 per 60 s) is separate and produces `rate_limited` →
-`429` with `Retry-After: 60`.
+AI requests use the general API write throttle.
 
 ### Push not configured
 

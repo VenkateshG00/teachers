@@ -196,9 +196,10 @@ The dashboard, staff roster, full-width layout, movable assistant, trash and
 password-reset updates have been verified locally. `npm run verify` passed 886
 tests and the production build.
 
-Reopening Downloads from a fresh offline launch is a known limitation. A
-classroom trial and verification on a phone with the installed PWA are still
-pending. [Verification and release status](docs/STATUS.md) ·
+The current priority is an online classroom pilot. Fixing fresh offline launch
+and packaging the Android APK are future tasks.
+[Classroom pilot runbook](docs/CLASSROOM_PILOT.html) ·
+[Verification and release status](docs/STATUS.md) ·
 [CHANGEBOOK.md](CHANGEBOOK.md) has the full, dated history — read it for what
 changed most recently, since this README is not updated entry-by-entry.
 

@@ -38,7 +38,7 @@ export interface QueryOptions {
 
 export interface SupabaseClient {
   select<T>(table: string, options?: QueryOptions): Promise<T[]>;
-  insert<T>(table: string, rows: unknown, options?: { select?: string }): Promise<T[]>;
+  insert<T>(table: string, rows: unknown, options?: { select?: string; onConflict?: string }): Promise<T[]>;
   update<T>(table: string, patch: unknown, options: QueryOptions): Promise<T[]>;
   delete(table: string, options: QueryOptions): Promise<void>;
   /** Calls a Postgres function. Arguments are sent as a JSON body, never inlined. */
@@ -142,12 +142,20 @@ function createClient(baseUrl: string, apiKey: string, authToken: string): Supab
       return parse<T>(response);
     },
 
-    async insert<T>(table: string, rows: unknown, options: { select?: string } = {}): Promise<T[]> {
+    async insert<T>(
+      table: string,
+      rows: unknown,
+      options: { select?: string; onConflict?: string } = {},
+    ): Promise<T[]> {
       const url = buildUrl(baseUrl, table, options.select ? { select: options.select } : {});
+      if (options.onConflict) url.searchParams.set('on_conflict', options.onConflict);
+      const preference = options.onConflict
+        ? 'return=representation,resolution=merge-duplicates'
+        : 'return=representation';
       const response = await request(url, {
         method: 'POST',
         body: JSON.stringify(rows),
-        headers: { prefer: 'return=representation' },
+        headers: { prefer: preference },
       });
       return parse<T>(response);
     },

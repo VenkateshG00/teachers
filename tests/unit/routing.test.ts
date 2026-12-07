@@ -54,7 +54,6 @@ vi.mock('../../worker/ratelimit.js', () => ({
   enforceRateLimit: (...args: unknown[]) => enforceRateLimit(...args),
   clientIp: (request: Request) => request.headers.get('cf-connecting-ip') ?? 'unknown',
   RATE_LIMITS: {
-    ai: { limit: 10, windowSeconds: 60 },
     api: { limit: 240, windowSeconds: 60 },
     write: { limit: 90, windowSeconds: 60 },
     admin: { limit: 30, windowSeconds: 60 },

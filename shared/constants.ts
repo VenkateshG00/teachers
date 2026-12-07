@@ -35,6 +35,11 @@ export function gradeLabel(grade: string): string {
 export const AI_PROVIDERS = ['groq', 'gemini'] as const;
 export type AiProviderName = (typeof AI_PROVIDERS)[number];
 
+export const CHAT_AI_PROVIDERS = ['groq', 'nvidia'] as const;
+export type ChatAiProvider = (typeof CHAT_AI_PROVIDERS)[number];
+export const CHAT_AI_PROVIDER_LABELS = { groq: 'Groq', nvidia: 'NVIDIA' } as const;
+
+
 /**
  * What to call each one in front of a person, and whether it can be free.
  *
@@ -231,11 +236,5 @@ export const ALLOWED_IMPORT_TYPES = [
   'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   'text/csv',
 ] as const;
-
-/** Default AI quotas. A Super Admin can lower these per workspace; nothing raises them. */
-export const DEFAULT_AI_QUOTAS = {
-  perTeacherPerDay: 25,
-  perWorkspacePerDay: 60,
-} as const;
 
 export const TIMEZONE_FALLBACK = 'Asia/Kolkata';

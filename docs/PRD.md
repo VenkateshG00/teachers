@@ -693,16 +693,15 @@ invitation; a 30-day AI usage table by day; an audit table of when, action, targ
 - Suspension states plainly that access stops on the teacher's very next request, even in an
   already-open session, and that their lessons and notes are kept and return on reactivation.
 - An invitation that has not been accepted can be revoked.
-- AI limits are described as ceilings, with the explicit statement that LessonWell never enables
-  billing and never falls back to a paid provider.
+- School settings describe optional daily caps and explain that provider limits still apply.
+  LessonWell’s operating budget stays $0.
 - The audit log says it cannot be edited or removed from inside the app.
 - There is no code path in the deployed application that creates a Super Admin; that is the
   bootstrap script only.
 
-**Edge cases.** Default ceilings are 25 requests per teacher per day and 60 per workspace per
-day (`DEFAULT_AI_QUOTAS`); a Super Admin can lower them, and the hint tells them to check their
-provider console rather than documentation. An empty audit log and empty usage both render as
-plain statements.
+**Edge cases.** Daily caps are off by default. The Super Admin can set a daily cap per
+teacher or school. A blank field disables the corresponding cap and zero pauses AI for
+that scope. An empty audit log and empty usage both render as plain statements.
 
 ---
 
@@ -802,12 +801,9 @@ Measured from data the application already holds, not from new tracking:
 
 - **A $0 operating budget.** Every dependency must have a usable free tier, and the product
   must behave correctly when a free allowance is exhausted rather than degrading into errors.
-- **Free-tier AI limits.** Defaults are 25 requests per teacher per day and 60 per workspace
-  per day (`DEFAULT_AI_QUOTAS`), and the Administration hint tells the Super Admin to check what
-  their provider's free tier actually allows in the provider console. Quota is reserved inside a
-  per-workspace lock so two concurrent requests cannot both pass a limit, and usage is recorded
-  only for a real answer so a timeout does not consume an allowance. Retries of one submission
-  replay a stored answer rather than spending a second unit.
+- **Free-tier AI limits.** Provider limits apply. School owners may opt into daily caps.
+  Requests use the general API write throttle. The database serializes reservations and records
+  completed attempts. Retrying a successful submission replays its stored answer.
 - **Free Supabase limits.** The attachment ceiling is 5 MB per file and 10 per lesson, chosen
   against a 1 GB storage allowance. The built-in invitation email quota is small and may be
   unconfigured, which is why the invitation flow reports honestly whether an email was sent.

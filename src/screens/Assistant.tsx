@@ -7,14 +7,16 @@
  * than Loom's four steps, because subject, grade, topic and objectives are already
  * on the curriculum records: arriving here from a planner period pre-fills them all.
  *
- * Quota is shown before the teacher types, not after they submit, because the free
- * daily allowance is small and discovering it at the end of a form is a bad moment.
+ * Show any school-configured cap before the teacher starts filling in the form.
  */
 
 import { useCallback, useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { api, ApiClientError, newIdempotencyKey } from '../lib/api.js';
+import { aiQuotaExhausted } from '../../shared/ai-quota.js';
+import type { QuotaSnapshot } from '../../shared/ai-quota.js';
 import { emptyLessonBody } from '../../shared/lesson.js';
+import { AiProviderPicker, useAiProvider } from '../components/AiProviderPicker.js';
 import { useAppState, useMe } from '../lib/app-state.js';
 import { useNavigate, useRoute } from '../lib/router.js';
 import {
@@ -36,13 +38,15 @@ interface Topic { id: string; title: string; objectives: unknown; subject_id: st
 interface QuotaInfo {
   available: boolean;
   reason: string | null;
-  quota: { teacherUsed: number; teacherLimit: number; workspaceUsed: number; workspaceLimit: number } | null;
+  quota: QuotaSnapshot | null;
   provider?: string;
   model?: string;
 }
 
 export function AssistantScreen(): ReactNode {
   const { online } = useAppState();
+  const { providers, provider, selectProvider, nvidiaTrial } = useAiProvider(online);
+  const trial = provider === 'nvidia' && nvidiaTrial;
   const me = useMe();
   const route = useRoute();
   const navigate = useNavigate();
@@ -140,11 +144,12 @@ export function AssistantScreen(): ReactNode {
     try {
       const payload = {
         mode,
+        provider,
         subjectId,
-        classId: classId || null,
-        topicId: topicId || null,
+        classId: trial ? null : classId || null,
+        topicId: trial ? null : topicId || null,
         topic: topic.trim(),
-        grade: selectedClass?.grade ?? '',
+        grade: trial ? '' : selectedClass?.grade ?? '',
         objectives: [],
         language,
         durationMinutes: duration,
@@ -184,7 +189,7 @@ export function AssistantScreen(): ReactNode {
     } finally {
       setBusy(false);
     }
-  }, [mode, subjectId, classId, topicId, topic, selectedClass, language, duration, context, question, idempotencyKey]);
+  }, [mode, provider, trial, subjectId, classId, topicId, topic, selectedClass, language, duration, context, question, idempotencyKey]);
 
   const saveQuizDraft = async (): Promise<void> => {
     if (!quizDraft) return;
@@ -358,10 +363,7 @@ export function AssistantScreen(): ReactNode {
     }
   };
 
-  const quotaExhausted = quota?.quota
-    ? quota.quota.teacherUsed >= quota.quota.teacherLimit ||
-      quota.quota.workspaceUsed >= quota.quota.workspaceLimit
-    : false;
+  const quotaExhausted = quota?.quota ? aiQuotaExhausted(quota.quota) : false;
 
   return (
     <div className="stack workspace-form">
@@ -391,8 +393,8 @@ export function AssistantScreen(): ReactNode {
 
       {quotaExhausted ? (
         <Callout tone="warning">
-          Today's free AI allowance has been used. Planning, editing, Class Mode and every saved
-          lesson still work; the allowance resets tomorrow.
+          The school&rsquo;s daily AI cap has been reached. Planning, editing, Class Mode and saved
+          lessons still work.
         </Callout>
       ) : null}
 
@@ -410,6 +412,22 @@ export function AssistantScreen(): ReactNode {
             </button>
           ))}
         </div>
+
+        {providers.length > 0 ? (
+          <div className="stack">
+            <AiProviderPicker
+              providers={providers}
+              provider={provider}
+              disabled={busy}
+              onSelect={(name) => {
+                if (name === provider) return;
+                selectProvider(name);
+                setIdempotencyKey(newIdempotencyKey());
+              }}
+            />
+            {trial ? <p className="text-sm text-muted">NVIDIA trial. Enter a sample topic or question and use sample material only.</p> : null}
+          </div>
+        ) : null}
 
         <div style={{ marginTop: 'var(--space-4)' }}>
           <SelectField
@@ -430,7 +448,7 @@ export function AssistantScreen(): ReactNode {
             hint="Choosing a class fills in the grade."
           />
 
-          {topics.length > 0 ? (
+          {!trial && topics.length > 0 ? (
             <SelectField
               label="Topic from your syllabus"
               value={topicId}
@@ -441,9 +459,9 @@ export function AssistantScreen(): ReactNode {
             />
           ) : null}
 
-          {!topicId ? (
+          {trial || !topicId ? (
             <TextField
-              label="Topic"
+              label={trial ? 'Sample topic' : 'Topic'}
               value={topic}
               onChange={setTopic}
               placeholder="For example, multiplication as repeated addition"
@@ -498,7 +516,9 @@ export function AssistantScreen(): ReactNode {
             size="lg"
             onClick={() => void generate()}
             loading={busy}
-            disabled={!online || !subjectId || quotaExhausted || quota?.reason === 'not_configured'}
+            disabled={!online || !subjectId || quotaExhausted ||
+              (!trial && quota?.reason === 'not_configured') ||
+              (trial && mode !== 'ask' && !topic.trim())}
           >
             {mode === 'ask' ? 'Ask' : 'Create a draft'}
           </Button>
@@ -731,16 +751,20 @@ export function AssistantScreen(): ReactNode {
 function QuotaBar({
   quota,
 }: {
-  quota: { teacherUsed: number; teacherLimit: number; workspaceUsed: number; workspaceLimit: number };
+  quota: QuotaSnapshot;
 }): ReactNode {
-  const remaining = Math.max(0, quota.teacherLimit - quota.teacherUsed);
-  const fraction = quota.teacherLimit > 0 ? quota.teacherUsed / quota.teacherLimit : 1;
+  const limit = quota.teacherLimit ?? quota.workspaceLimit;
+  if (limit === null) return null;
+
+  const used = quota.teacherLimit === null ? quota.workspaceUsed : quota.teacherUsed;
+  const remaining = Math.max(0, limit - used);
+  const fraction = limit > 0 ? used / limit : 1;
   const tone = remaining === 0 ? 'none' : fraction > 0.75 ? 'low' : '';
 
   return (
     <div className="quota-bar">
       <span>
-        {remaining} of {quota.teacherLimit} AI requests left today
+        {remaining} of {limit} {quota.teacherLimit === null ? 'school AI requests' : 'AI requests'} left today
       </span>
       <span className="quota-meter" role="img" aria-label={`${remaining} remaining`}>
         <span
@@ -748,9 +772,9 @@ function QuotaBar({
           style={{ width: `${Math.min(100, fraction * 100)}%` }}
         />
       </span>
-      <span className="text-sm">
-        School: {quota.workspaceUsed}/{quota.workspaceLimit}
-      </span>
+      {quota.teacherLimit !== null && quota.workspaceLimit !== null ? (
+        <span className="text-sm">School usage {quota.workspaceUsed}/{quota.workspaceLimit}</span>
+      ) : null}
     </div>
   );
 }
@@ -763,7 +787,7 @@ function describeAiError(caught: unknown): string {
   }
   switch (caught.code) {
     case 'ai_quota_exhausted':
-      return 'The free daily AI allowance has been used up. You can still write and edit lessons yourself; the allowance resets tomorrow.';
+      return 'The school’s daily AI cap has been reached. You can still write and edit lessons.';
     case 'ai_timeout':
       return 'The assistant took too long. Try a shorter topic or less pasted material.';
     case 'ai_invalid_output':

@@ -147,6 +147,9 @@ describe('UpdateSchoolSettingsSchema', () => {
     expect(UpdateSchoolSettingsSchema.safeParse({ aiPerWorkspacePerDay: 2001 }).success).toBe(false);
     expect(UpdateSchoolSettingsSchema.safeParse({ aiPerTeacherPerDay: -1 }).success).toBe(false);
     expect(UpdateSchoolSettingsSchema.safeParse({ aiPerTeacherPerDay: 0 }).success).toBe(true);
+    expect(UpdateSchoolSettingsSchema.parse({
+      aiPerTeacherPerDay: null, aiPerWorkspacePerDay: null,
+    })).toEqual({ aiPerTeacherPerDay: null, aiPerWorkspacePerDay: null });
   });
 });
 

@@ -6,8 +6,8 @@
  *   1. RESERVE  — `app_ai_reserve` runs in Postgres under a per-workspace lock. It
  *                 returns `replay` for a repeated idempotency key, `in_flight` for a
  *                 double submission, a quota verdict, or `allowed` with a pending
- *                 request row. Two concurrent requests cannot both pass a limit,
- *                 because the counting happens inside the lock.
+ *                 request row. The lock serializes reservation decisions.
+ *                 Daily caps count completed attempts.
  *   2. CALL     — the provider runs with a hard timeout and no authority.
  *   3. COMPLETE — `app_ai_complete` stores the response for replay and writes the
  *                 usage row. A usage row is written for EVERY terminal outcome,
@@ -27,16 +27,18 @@
  * (`choice.fallbackProvider`), never both -- see the comments at each.
  */
 
+import type { QuotaSnapshot } from '../../shared/ai-quota.js';
 import { ApiError } from '../../shared/errors.js';
-import { availableAiProviders } from '../env.js';
+import { availableAiProviders, nvidiaChatTrialEnabled, nvidiaChatTrialKey, nvidiaProductionConfig } from '../env.js';
 import type { Config, Env } from '../env.js';
 import type { Logger } from '../log.js';
 import type { Principal } from '../auth.js';
-import type { AiProviderName } from '../../shared/constants.js';
+import type { AiProviderName, ChatAiProvider } from '../../shared/constants.js';
 import { serviceClient } from '../supabase.js';
 import { todayInZone } from '../../shared/time.js';
 import { createGeminiProvider } from './gemini.js';
 import { createGroqProvider } from './groq.js';
+import { createNvidiaProvider } from './nvidia.js';
 import type { AiOutcome, AiProvider, AiRequest } from './provider.js';
 
 /** The adapter default when no model is pinned. Mirrors worker/env.ts. */
@@ -265,16 +267,9 @@ interface ReserveRow {
   request_id: string | null;
   response: unknown;
   teacher_used: number;
-  teacher_limit: number;
+  teacher_limit: number | null;
   workspace_used: number;
-  workspace_limit: number;
-}
-
-export interface QuotaSnapshot {
-  readonly teacherUsed: number;
-  readonly teacherLimit: number;
-  readonly workspaceUsed: number;
-  readonly workspaceLimit: number;
+  workspace_limit: number | null;
 }
 
 export interface AiRunResult {
@@ -287,32 +282,7 @@ export interface AiRunResult {
   readonly quota: QuotaSnapshot | null;
 }
 
-/**
- * What a caller may believe about their allowance, given what the reservation
- * actually did.
- *
- * THE BUG THIS FIXES, which was visible on a real screen. `app_ai_reserve`
- * hardcodes `0, 0, 0, 0` on its `replay` branch (migration 0005, repeated in
- * 0018) because a replay reserves nothing -- there is no new count to report.
- * Those zeros were passed to the client as a quota, and
- * `src/screens/Assistant.tsx` computes `teacherUsed >= teacherLimit`, which
- * `0 >= 0` satisfies. So after any replayed answer -- a refreshed tab, a
- * double-submitted form, a retried request -- the teacher was told "0 of 0 AI
- * requests left today" and the Assistant was disabled until they reloaded the
- * page. Their real allowance was untouched.
- *
- * `null`, not the real numbers. Returning the truth would mean a second query
- * on every replay, and "I am not telling you" is both cheaper and more
- * accurate: the client keeps the figure it already had, which is still correct
- * because a replay spent nothing. Every client site already guards on the
- * field being present.
- *
- * Not fixed in SQL, deliberately. `app_ai_reserve` runs inside a per-workspace
- * advisory lock and is the one function standing between two concurrent
- * requests and a double-spent free quota; replacing 150 lines of it to change
- * four literals is the wrong risk. The zeros are honest at that layer -- it
- * reserved nothing -- and this is the boundary where they stopped being honest.
- */
+/** A replay has no updated usage to report. Keep the snapshot the client already has. */
 export function quotaFromReserve(
   decision: string,
   snapshot: QuotaSnapshot,
@@ -341,10 +311,19 @@ export interface RunOptions {
    * `fallback`). See `groqKeyChain`.
    */
   readonly apiKeyOverride?: string;
+  readonly selectedProvider?: ChatAiProvider;
+  readonly nvidiaKeyOverride?: string;
 }
 
 export async function runAiRequest(options: RunOptions): Promise<AiRunResult> {
   const { principal, env, config, log, mode, idempotencyKey } = options;
+  const nvidiaProduction = options.selectedProvider === 'nvidia' ? nvidiaProductionConfig(env) : undefined;
+  const nvidiaKey = options.selectedProvider === 'nvidia' && nvidiaChatTrialEnabled(env)
+    ? options.nvidiaKeyOverride ?? nvidiaChatTrialKey(env)
+    : undefined;
+  if (options.selectedProvider === 'nvidia' && !nvidiaProduction && !nvidiaKey) {
+    throw new ApiError('feature_not_configured');
+  }
   const db = serviceClient(env);
   const today = todayInZone(config.timezone);
   const requestHash = await hashRequest(options.requestFingerprint);
@@ -372,9 +351,9 @@ export async function runAiRequest(options: RunOptions): Promise<AiRunResult> {
     aiMode: mode,
     quotaDecision: row.decision,
     teacherUsed: quota.teacherUsed,
-    teacherLimit: quota.teacherLimit,
+    teacherLimit: quota.teacherLimit ?? undefined,
     workspaceUsed: quota.workspaceUsed,
-    workspaceLimit: quota.workspaceLimit,
+    workspaceLimit: quota.workspaceLimit ?? undefined,
   });
 
   switch (row.decision) {
@@ -453,7 +432,14 @@ export async function runAiRequest(options: RunOptions): Promise<AiRunResult> {
    */
   const keyChain = groqKeyChain(env, options.apiKeyOverride);
   const firstKey = keyChain[0];
-  let provider = resolveProvider(env, config, choice, firstKey?.key);
+  if (options.selectedProvider === 'groq' && choice.provider !== 'groq') {
+    choice = { provider: 'groq' };
+  }
+  let provider = nvidiaProduction
+    ? createNvidiaProvider(nvidiaProduction.apiKey, nvidiaProduction.endpoint, nvidiaProduction.model)
+    : nvidiaKey
+      ? createNvidiaProvider(nvidiaKey)
+      : resolveProvider(env, config, choice, firstKey?.key);
   const usingKeyChain = provider.name === 'groq' && firstKey !== undefined;
   let keyRef: AiKeyRef | undefined = usingKeyChain ? firstKey?.ref : undefined;
   let outcome = await provider.generate(options.aiRequest);
@@ -540,6 +526,7 @@ export async function runAiRequest(options: RunOptions): Promise<AiRunResult> {
   if (
     // The one retry attempt is already spent on another key of this provider.
     !retried &&
+    !options.selectedProvider &&
     !teacherOwnLimitSpent &&
     fallbackName &&
     fallbackName !== provider.name &&
@@ -678,11 +665,21 @@ export async function readQuota(
   const today = todayInZone(config.timezone);
 
   const [workspace] = await db.select<{
-    ai_per_teacher_per_day: number;
-    ai_per_workspace_per_day: number;
+    ai_per_teacher_per_day: number | null;
+    ai_per_workspace_per_day: number | null;
   }>('workspaces', {
     select: 'ai_per_teacher_per_day,ai_per_workspace_per_day',
     filters: [['id', 'eq', principal.membership.workspaceId]],
+    limit: 1,
+  });
+
+  // The banner must show the same effective cap as app_ai_reserve.
+  const [membership] = await db.select<{ ai_daily_limit: number | null }>('memberships', {
+    select: 'ai_daily_limit',
+    filters: [
+      ['workspace_id', 'eq', principal.membership.workspaceId],
+      ['user_id', 'eq', principal.user.userId],
+    ],
     limit: 1,
   });
 
@@ -707,8 +704,8 @@ export async function readQuota(
 
   return {
     teacherUsed: mine.length,
-    teacherLimit: workspace?.ai_per_teacher_per_day ?? 0,
+    teacherLimit: membership?.ai_daily_limit ?? workspace?.ai_per_teacher_per_day ?? null,
     workspaceUsed: all.length,
-    workspaceLimit: workspace?.ai_per_workspace_per_day ?? 0,
+    workspaceLimit: workspace?.ai_per_workspace_per_day ?? null,
   };
 }

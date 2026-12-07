@@ -72,8 +72,8 @@ interface Settings {
   timezone: string;
   teaching_days: string[];
   default_language: Language;
-  ai_per_teacher_per_day: number;
-  ai_per_workspace_per_day: number;
+  ai_per_teacher_per_day: number | null;
+  ai_per_workspace_per_day: number | null;
   ai_provider: AiProviderName;
   ai_model: string | null;
   ai_reasoning_effort: AiReasoningEffort | null;
@@ -95,8 +95,8 @@ interface SettingsPatch {
   timezone?: string;
   teachingDays?: string[];
   defaultLanguage?: Language;
-  aiPerTeacherPerDay?: number;
-  aiPerWorkspacePerDay?: number;
+  aiPerTeacherPerDay?: number | null;
+  aiPerWorkspacePerDay?: number | null;
   aiProvider?: AiProviderName;
   aiModel?: string | null;
   aiReasoningEffort?: AiReasoningEffort | null;
@@ -818,25 +818,25 @@ function SettingsPanel(): ReactNode {
 
       <Card title="AI limits">
         <Callout tone="info">
-          These are ceilings, not an allowance to buy. LessonWell never enables billing or falls
-          back to a paid provider; when a limit is reached the assistant stops and everything else
-          keeps working.
+          Daily caps are optional. Leave a field blank for no LessonWell cap, or enter 0 to
+          pause AI for that scope. Your provider’s free usage limits still apply.
         </Callout>
         <TextField
           label="Requests per teacher per day"
           type="number"
-          value={String(settings.ai_per_teacher_per_day)}
+          value={settings.ai_per_teacher_per_day?.toString() ?? ''}
+          placeholder="No daily cap"
           onChange={(value) =>
-            setSettings({ ...settings, ai_per_teacher_per_day: Number(value) || 0 })
+            setSettings({ ...settings, ai_per_teacher_per_day: value === '' ? null : Number(value) })
           }
-          hint="Keep this at or below what your provider's free tier actually allows — check it in your provider console, not from documentation."
         />
         <TextField
           label="Requests across the school per day"
           type="number"
-          value={String(settings.ai_per_workspace_per_day)}
+          value={settings.ai_per_workspace_per_day?.toString() ?? ''}
+          placeholder="No daily cap"
           onChange={(value) =>
-            setSettings({ ...settings, ai_per_workspace_per_day: Number(value) || 0 })
+            setSettings({ ...settings, ai_per_workspace_per_day: value === '' ? null : Number(value) })
           }
         />
         <Button

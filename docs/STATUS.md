@@ -21,6 +21,69 @@ test, the test is named.
 
 ## 1. Verification actually performed
 
+### Provider choice across teacher AI actions · 2026-12-07
+
+- **Implemented.** The teacher AI picker supports chat, lesson, quiz and
+  worksheet drafts, answers, sectional rewrites and translation. Groq is the
+  default when configured. Production NVIDIA requires dedicated Worker bindings.
+- **Verified locally.** `npm run verify` passed all 900 tests and the build.
+  Chromium verified the two chat choices, Groq preselection, and that selecting
+  NVIDIA sends the provider for a quiz, a section rewrite and a translation.
+  Browser and production-configuration tests use synthetic responses.
+- **Pending.** Live structured output from a production-authorized NVIDIA
+  endpoint has yet to be verified. No production credential or deployment was
+  added.
+
+### Optional daily AI caps · 2026-12-07
+
+- **Implemented.** Migration 0033 switches fresh workspaces and those with the
+  old default pair to no app-specific daily cap. Custom limits and individual
+  teacher overrides remain in place. AI requests use the general API throttle.
+- **Verified locally.** `npm run verify` passed all 899 tests and the build.
+  The Postgres test allowed a request after 61 completed attempts under the
+  default settings and rejected a new request after an explicit pause. Chromium
+  verified that the Assistant correctly enables or disables drafting based on
+  the configured cap.
+- **Pending.** The migration has not been applied to the deployed database.
+
+### Personal AI provider keys · 2026-12-07
+
+- **Implemented.** Teacher Settings stores independent Groq and NVIDIA keys.
+  Encryption binds the key to its owner, workspace and provider slot. NVIDIA's
+  hosted trial is available in development for evaluation.
+- **Verified locally.** `npm run verify` passed all 898 tests and the build.
+  The RLS suite checked that replacing and deleting NVIDIA preserves Groq and
+  that other teachers and the school owner cannot read either personal key.
+  Chromium at 390 CSS pixels checked switching chat providers by keyboard and
+  saving and removing NVIDIA while retaining Groq, using synthetic API fixtures.
+- **Pending.** The new key workflow has yet to be tested with a fresh live NVIDIA
+  credential through an authenticated teacher session. Migration 0032 has not
+  been applied to the deployed database.
+
+### Teaching chat model selector · 2026-12-07
+
+- **Verified locally.** Playwright covered selection of Groq and NVIDIA, and
+  confirmed that NVIDIA trial messages and school-provider messages use
+  separate histories. Unit tests covered the production and kill-switch
+  gates, structured replies, and provider error handling.
+- **Verified against the provider APIs.** Groq GPT-OSS 120B and NVIDIA Inkling
+  2 Small both answered a synthetic arithmetic prompt correctly and picked
+  7/12 for 3/4 minus 1/6 in a synthetic Grade 6 quiz prompt. This was a
+  two-prompt smoke check.
+- **Pending.** The selector has yet to be deployed or used with a real teacher
+  session. The NVIDIA Build trial is restricted to development evaluation.
+
+### Teaching chat follow-ups and retries · 2026-12-07
+
+- **Verified locally.** The Playwright chat test used synthetic replies to
+  check that follow-ups include the latest reply and send up to four prior
+  teaching messages. Both sides of built-in help and failed attempts stay out
+  of that history. The retry sends the exact original payload and key after
+  the teacher changes the answer language. Built-in help made no AI calls.
+- **Verified locally.** `npm run verify` passed all 892 tests and the build.
+- **Pending.** The change has yet to be deployed. English and Telugu
+  follow-up quality with a live AI provider still needs a test teacher account.
+
 ### Multi-day teacher Planner · 2026-12-05
 
 - **Verified locally.** Chromium at 320, 390 and 1440 CSS pixels checked
@@ -44,8 +107,11 @@ test, the test is named.
   wrong-workspace message at the office URL.
 - **Verified locally.** `npm run verify` passed all 886 tests and the build.
   Playwright discovered the updated role-specific browser suite.
-- **Pending.** The routing update has yet to be deployed or checked with
-  live accounts.
+- **Verified in production.** Wrangler deployed commit `754defa` as version
+  `deceac39-0ac0-4a57-80a1-0e7b2cd38b8b`. Public requests to Teaching,
+  School office, and Planner served the matching build. The deep health
+  check reported the database reachable and zero configuration problems.
+  Signed-in routing with live accounts remains unverified.
 
 ### Movable teaching assistant · 2026-12-04
 
@@ -634,6 +700,15 @@ Honest list of what I would fix next, in priority order.
 
 ## 10. What the owner needs to do next
 
+**Current priority — online classroom pilot.** Start with one teacher and one
+scheduled lesson, then repeat during the school week if the first lesson runs
+successfully. The pilot is awaiting a teacher and a scheduled lesson.
+[Classroom pilot runbook](CLASSROOM_PILOT.html)
+
+**Preflight, 2026-12-05.** Public requests to Teaching, School office and
+`/api/health` returned HTTP 200. Signed-in lesson access and classroom
+projector use remain to be checked with the pilot teacher.
+
 Steps 1 to 4 of the original list are **done**, and public signup has since
 been closed: the Supabase project exists in `ap-south-1` with all 28
 migrations applied, the workspace and Super Admin
@@ -650,7 +725,10 @@ remains, in order:
    ([TEACHER_ONBOARDING.md](TEACHER_ONBOARDING.md)).
 3. Take a backup and **restore it into a second, throwaway Supabase project**
    before relying on it ([BACKUP_RESTORE.md](BACKUP_RESTORE.md)).
-4. Install the PWA on an Android phone, save a lesson offline, and test it in
-   airplane mode.
-5. Only after a classroom pilot: package the APK
-   ([APK_PACKAGING.md](APK_PACKAGING.md)).
+
+### Future tasks
+
+- Fix fresh offline startup so a signed-in teacher can reopen Downloads.
+  Verify the fix in airplane mode on a physical phone with the installed PWA.
+- Package the Android APK after the classroom pilot.
+  [Android packaging guide](APK_PACKAGING.md)

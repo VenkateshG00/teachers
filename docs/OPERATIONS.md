@@ -108,41 +108,15 @@ Supabase project pauses itself if it goes quiet**.
 
 ## 2. When the AI quota is exhausted
 
-Symptom: teachers see *The free daily AI limit has been reached. Planning, editing and
-saved lessons still work.* (`ai_quota_exhausted`, HTTP 429).
+For `ai_quota_exhausted`, check the optional daily caps under **School
+settings → AI limits**. The log gives a `quotaDecision` of `teacher_quota` or
+`workspace_quota`. A blank cap lets the provider decide, and zero pauses AI
+for that scope.
 
-There are two different limits that produce the same message, and it is worth knowing
-which one you hit.
-
-1. **Your own workspace quota.** The limit you set in the Admin area was reached. No
-   provider call was made, so the provider allowance is untouched. The log line for
-   the refused request carries `quotaDecision` of `teacher_quota` or
-   `workspace_quota`.
-2. **The provider's own daily cap**, which on the free tier can bite before yours
-   does. The adapter turns the provider's 429 into the same teacher-facing message,
-   and the log line shows `aiStatus":"quota"`.
-
-What to do:
-
-1. Tell teachers plainly that drafting is unavailable until tomorrow and that
-   everything else works. The in-app message already says this; repeating it stops
-   the "the app is broken" conversation.
-2. Decide whether the quotas are set sensibly. If one teacher consumed the school's
-   whole allowance, lower the **per teacher per day** figure; if the school as a whole
-   is simply over the provider's limit, there is nothing to tune — the free tier is
-   the free tier.
-3. If you want AI off for longer than today, use the kill switch
-   (`docs/AI_PROVIDER.md` section 5) rather than leaving teachers to discover the
-   limit each morning.
-4. Allowances reset at **local midnight in the workspace's timezone**, not UTC
-   midnight.
-5. Do not enable billing on the Google project. There is no paid fallback in this
-   system, and adding one is a budget decision, not an incident response.
-
-Related failures that are **not** quota, and should not be treated as such:
-`ai_timeout` (try a shorter request), `ai_unavailable` (provider or network),
-`ai_invalid_output` (the model returned something unusable). All three are listed with
-their messages in `docs/AI_PROVIDER.md` section 6.
+For `ai_busy`, check provider usage and the retry after time. A Groq
+`ai.key_failover` event indicates the Worker tried the configured backup
+key. Keys in the same Groq organization share the organization quota.
+Planning and editing remain available during either condition.
 
 ---
 

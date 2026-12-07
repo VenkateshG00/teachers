@@ -14,6 +14,36 @@ if it were finished; [docs/STATUS.md](docs/STATUS.md) holds the full picture.
 
 ## [Unreleased]
 
+### Added — Groq and NVIDIA for teacher AI actions
+
+Groq is preselected in the chatbot, Assistant, and lesson editor. Teachers
+can select NVIDIA for questions, quiz and lesson drafts, worksheets, rewrites
+and translation when an NVIDIA connection is configured. Production uses
+separate Worker bindings for a production-authorized endpoint.
+
+### Changed — optional daily AI caps
+
+LessonWell starts with no daily AI cap and uses the shared API write throttle.
+The school owner may still set daily caps or pause AI from School settings.
+Groq’s primary-to-backup key retry continues when the primary key runs out of
+provider capacity.
+
+### Added — model choice in teaching chat
+
+Teachers can manage separate personal keys in Settings. Teaching chat offers
+the school default and Groq, with its own button and badge for NVIDIA's Inkling
+2 Small trial in development. The trial uses a separate chat history and
+receives no automatically attached school records. Both choices use the
+existing school quota. Existing Groq keys stay readable.
+
+### Fixed — teaching chat follow-ups and retries
+
+The assistant includes its latest teaching reply in follow-up requests. It
+uses up to four prior teaching messages, leaving built-in help and failed
+attempts out of the model context. **Retry question** reuses the original
+question, answer language, history, and request key so the quota service can
+replay an answer that already completed.
+
 ### Added — schedule a period across the school week
 
 The teacher Planner can add a recurring period on several weekdays in one save.
