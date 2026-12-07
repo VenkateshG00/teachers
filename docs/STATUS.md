@@ -30,9 +30,14 @@ test, the test is named.
   Chromium verified the two chat choices, Groq preselection, and that selecting
   NVIDIA sends the provider for a quiz, a section rewrite and a translation.
   Browser and production-configuration tests use synthetic responses.
-- **Pending.** Live structured output from a production-authorized NVIDIA
-  endpoint has yet to be verified. No production credential or deployment was
-  added.
+- **Deployed.** Git commit `803a24a` is live on the `teachers` Worker
+  (Cloudflare version `3ff6d7fe-6703-4681-ae79-5c3981df440c`). Both pages
+  served the new build, the PWA manifest and service worker passed, and
+  `/api/health?deep=1` reached Supabase.
+- **Pending.** The production Worker has the primary and backup Groq keys.
+  It needs a production NVIDIA credential and endpoint before a teacher can
+  select NVIDIA on the live site. Authenticated generation was verified
+  locally with fixtures and still needs a live teacher session.
 
 ### Optional daily AI caps · 2026-12-07
 
@@ -44,7 +49,8 @@ test, the test is named.
   default settings and rejected a new request after an explicit pause. Chromium
   verified that the Assistant correctly enables or disables drafting based on
   the configured cap.
-- **Pending.** The migration has not been applied to the deployed database.
+- **Deployed.** Migration 0033 applied to production. The post-deployment
+  migration check found no pending migrations.
 
 ### Personal AI provider keys · 2026-12-07
 
@@ -56,9 +62,9 @@ test, the test is named.
   that other teachers and the school owner cannot read either personal key.
   Chromium at 390 CSS pixels checked switching chat providers by keyboard and
   saving and removing NVIDIA while retaining Groq, using synthetic API fixtures.
-- **Pending.** The new key workflow has yet to be tested with a fresh live NVIDIA
-  credential through an authenticated teacher session. Migration 0032 has not
-  been applied to the deployed database.
+- **Deployed.** Migration 0032 applied to production.
+- **Pending.** The personal NVIDIA key workflow still needs a fresh trial
+  credential and an authenticated test teacher session in development.
 
 ### Teaching chat model selector · 2026-12-07
 
