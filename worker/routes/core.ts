@@ -27,8 +27,15 @@ import {
 } from '../crypto.js';
 import type { AuthedContext, PublicContext } from '../context.js';
 import type { Logger } from '../log.js';
-import { NVIDIA_CHAT_URL, NVIDIA_CHAT_MODEL } from '../ai/nvidia.js';
-import { configProblems, nvidiaChatTrialEnabled } from '../env.js';
+import { configProblems, nvidiaPersonalConnection, nvidiaProductionConfig } from '../env.js';
+import type { Env } from '../env.js';
+
+function teacherKeySlot(env: Env, provider: ChatAiProvider) {
+  if (provider === 'groq') return provider;
+  return env.ENVIRONMENT === 'development' && !nvidiaProductionConfig(env)
+    ? 'nvidia'
+    : 'nvidia_production';
+}
 
 const UpdateProfileSchema = z
   .object({
@@ -44,29 +51,32 @@ const UpdateProfileSchema = z
  * would not type-check its way into a response body.
  */
 interface TeacherAiKeyRow {
-  readonly provider: string;
   readonly hint: string;
   readonly updated_at: string;
 }
 
 /**
  * Groq validates a key without generating tokens. NVIDIA gets a short synthetic
- * completion so verification also checks access to the configured trial model.
+ * completion so verification also checks access to the configured model.
  * Provider response bodies can contain request content and are never logged.
  */
-async function verifyProviderKey(provider: ChatAiProvider, apiKey: string, log: Logger): Promise<void> {
+async function verifyProviderKey(
+  provider: ChatAiProvider,
+  apiKey: string,
+  log: Logger,
+  nvidia?: { endpoint: string; model: string },
+): Promise<void> {
   const label = CHAT_AI_PROVIDER_LABELS[provider];
-  const trial = provider === 'nvidia';
   let response: Response;
   try {
-    response = await fetch(trial ? NVIDIA_CHAT_URL : 'https://api.groq.com/openai/v1/models', {
-      headers: { authorization: `Bearer ${apiKey}`, ...(trial ? { 'content-type': 'application/json' } : {}) },
+    response = await fetch(nvidia?.endpoint ?? 'https://api.groq.com/openai/v1/models', {
+      headers: { authorization: `Bearer ${apiKey}`, ...(nvidia ? { 'content-type': 'application/json' } : {}) },
       redirect: 'error',
-      signal: AbortSignal.timeout(trial ? 15_000 : 8000),
-      ...(trial ? {
+      signal: AbortSignal.timeout(nvidia ? 15_000 : 8000),
+      ...(nvidia ? {
         method: 'POST',
         body: JSON.stringify({
-          model: NVIDIA_CHAT_MODEL,
+          model: nvidia.model,
           messages: [{ role: 'user', content: 'Reply OK.' }],
           max_tokens: 16,
           stream: false,
@@ -315,9 +325,13 @@ export function registerMeRoutes(router: Router<AuthedContext>): void {
     const keySecret = requireAiKeySecret(ctx.env);
 
     const input = await readJson(ctx.request, SetAiKeySchema);
-    if (input.provider === 'nvidia' && !nvidiaChatTrialEnabled(ctx.env)) {
-      throw new ApiError('feature_not_configured');
+    const nvidia = input.provider === 'nvidia' ? nvidiaPersonalConnection(ctx.env) : undefined;
+    if (input.provider === 'nvidia' && !nvidia) throw new ApiError('feature_not_configured');
+    if (nvidia?.trial && !/^nvapi-[A-Za-z0-9_-]+$/.test(input.apiKey)) {
+      throw new ApiError('validation_failed', { fields: { apiKey: 'An NVIDIA Build trial key starts with nvapi-.' } });
     }
+    const providerSlot = teacherKeySlot(ctx.env, input.provider);
+    const connectionScope = nvidia && !nvidia.trial ? JSON.stringify([nvidia.endpoint, nvidia.model]) : undefined;
 
     /*
      * A tighter bucket than the `write` one index.ts already applied, because
@@ -332,7 +346,7 @@ export function registerMeRoutes(router: Router<AuthedContext>): void {
      */
     await enforceRateLimit(ctx.env, ctx.log, 'upload', `aikey:${ctx.principal.user.userId}`);
 
-    await verifyProviderKey(input.provider, input.apiKey, ctx.log);
+    await verifyProviderKey(input.provider, input.apiKey, ctx.log, nvidia);
 
     /*
      * Sealed AGAINST THIS ROW. See the aad note in worker/crypto.ts: without
@@ -343,7 +357,7 @@ export function registerMeRoutes(router: Router<AuthedContext>): void {
     const sealed = await encryptSecret(
       input.apiKey,
       keySecret,
-      aiKeyAad(ctx.principal.membership.workspaceId, ctx.principal.user.userId, input.provider),
+      aiKeyAad(ctx.principal.membership.workspaceId, ctx.principal.user.userId, providerSlot, connectionScope),
     );
     const hint = secretHint(input.apiKey);
 
@@ -355,12 +369,12 @@ export function registerMeRoutes(router: Router<AuthedContext>): void {
       {
         workspace_id: ctx.principal.membership.workspaceId,
         owner_id: ctx.principal.user.userId,
-        provider: input.provider,
+        provider: providerSlot,
         ciphertext: sealed.ciphertext,
         iv: sealed.iv,
         hint,
       },
-      { select: 'provider,hint,updated_at', onConflict: 'workspace_id,owner_id,provider' },
+      { select: 'hint,updated_at', onConflict: 'workspace_id,owner_id,provider' },
     );
     // The hint is four characters and is what Settings displays; it is not a
     // secret. `note` is developer-written, as worker/log.ts requires.
@@ -368,7 +382,7 @@ export function registerMeRoutes(router: Router<AuthedContext>): void {
 
     return json({
       hint: saved?.hint ?? hint,
-      provider: saved?.provider ?? input.provider,
+      provider: input.provider,
       updatedAt: saved?.updated_at ?? null,
     });
   });
@@ -392,22 +406,23 @@ export function registerMeRoutes(router: Router<AuthedContext>): void {
     const { provider } = parseQuery(new URL(ctx.request.url), AiKeyProviderQuerySchema);
     const db = userClient(ctx.principal, ctx.env);
     const [row] = await db.select<TeacherAiKeyRow>('teacher_ai_keys', {
-      select: 'provider,hint,updated_at',
+      select: 'hint,updated_at',
       filters: [
         // Both, so this row is the same one POST writes and DELETE removes.
         ['workspace_id', 'eq', ctx.principal.membership.workspaceId],
         ['owner_id', 'eq', ctx.principal.user.userId],
-        ['provider', 'eq', provider],
+        ['provider', 'eq', teacherKeySlot(ctx.env, provider)],
       ],
       limit: 1,
     });
 
+    const nvidia = nvidiaPersonalConnection(ctx.env);
     return json({
       configured: Boolean(row),
       hint: row?.hint ?? null,
-      provider: row?.provider ?? null,
+      provider: row ? provider : null,
       updatedAt: row?.updated_at ?? null,
-      nvidiaTrialEnabled: nvidiaChatTrialEnabled(ctx.env),
+      nvidiaKeyMode: nvidia ? (nvidia.trial ? 'trial' : 'production') : null,
     });
   });
 
@@ -426,7 +441,7 @@ export function registerMeRoutes(router: Router<AuthedContext>): void {
       filters: [
         ['workspace_id', 'eq', ctx.principal.membership.workspaceId],
         ['owner_id', 'eq', ctx.principal.user.userId],
-        ['provider', 'eq', provider],
+        ['provider', 'eq', teacherKeySlot(ctx.env, provider)],
       ],
     });
     ctx.log.info({ code: 'ai.teacher_key_cleared', aiProvider: provider, note: 'removed' });

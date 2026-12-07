@@ -12,7 +12,7 @@
  */
 
 import { z } from 'zod';
-import { nvidiaChatTrialEnabled, nvidiaChatTrialKey, nvidiaProductionConfig } from '../env.js';
+import { nvidiaChatTrialEnabled, nvidiaChatTrialKey, nvidiaPersonalConnection, nvidiaProductionConfig } from '../env.js';
 import type { ChatAiProvider } from '../../shared/constants.js';
 import { ApiError } from '../../shared/errors.js';
 import {
@@ -35,6 +35,7 @@ import type { QuizBody } from '../../shared/quiz.js';
 import { findArithmeticErrors } from '../ai/arithmetic.js';
 import { filterValidDiagrams } from '../../shared/diagram.js';
 import { buildContextPack } from '../ai/context-pack.js';
+import type { StoredAiKeyProvider } from '../crypto.js';
 import { aiKeyAad, canSealSecrets, decryptSecret, requireAiKeySecret } from '../crypto.js';
 import { json, readJson, Router } from '../http.js';
 import { userClient } from '../supabase.js';
@@ -199,7 +200,8 @@ interface LessonDraftResponse {
  */
 async function loadTeacherAiKey(
   ctx: AuthedContext,
-  provider: ChatAiProvider = 'groq',
+  provider: StoredAiKeyProvider = 'groq',
+  connectionScope?: string,
 ): Promise<string | undefined> {
   if (!canSealSecrets(ctx.env)) return undefined;
 
@@ -225,7 +227,7 @@ async function loadTeacherAiKey(
       row.ciphertext,
       row.iv,
       requireAiKeySecret(ctx.env),
-      aiKeyAad(ctx.principal.membership.workspaceId, ctx.principal.user.userId, provider),
+      aiKeyAad(ctx.principal.membership.workspaceId, ctx.principal.user.userId, provider, connectionScope),
     );
   } catch (error) {
     // Logged without the row, the ciphertext or the reason text — any of which
@@ -236,15 +238,22 @@ async function loadTeacherAiKey(
   }
 }
 
+async function loadProductionNvidiaKey(ctx: AuthedContext): Promise<string | undefined> {
+  const connection = nvidiaPersonalConnection(ctx.env);
+  if (!connection || connection.trial) return undefined;
+  return loadTeacherAiKey(ctx, 'nvidia_production', JSON.stringify([connection.endpoint, connection.model]));
+}
+
 /** Resolve only the requested provider's personal key before reserving quota. */
 async function requestProvider(ctx: AuthedContext, provider?: ChatAiProvider) {
   const nvidia = provider === 'nvidia';
-  const nvidiaProduction = nvidia && Boolean(nvidiaProductionConfig(ctx.env));
+  const nvidiaProduction = nvidia ? nvidiaProductionConfig(ctx.env) : undefined;
   const nvidiaTrial = nvidia && !nvidiaProduction;
   if (nvidia ? !nvidiaProduction && !nvidiaChatTrialEnabled(ctx.env) : !ctx.config.capabilities.ai) {
     throw new ApiError('feature_not_configured');
   }
-  const personalKey = nvidiaProduction ? undefined : await loadTeacherAiKey(ctx, provider);
+  const personalKey = nvidiaProduction ? await loadProductionNvidiaKey(ctx) : await loadTeacherAiKey(ctx, provider);
+  if (nvidiaProduction && !personalKey && !nvidiaProduction.apiKey) throw new ApiError('feature_not_configured');
   if (nvidiaTrial && !personalKey && !nvidiaChatTrialKey(ctx.env)) throw new ApiError('feature_not_configured');
   if (provider === 'groq' && !personalKey && !ctx.env.GROQ_API_KEY?.trim()) {
     throw new ApiError('feature_not_configured');
@@ -252,7 +261,7 @@ async function requestProvider(ctx: AuthedContext, provider?: ChatAiProvider) {
   return {
     selectedProvider: provider,
     apiKeyOverride: nvidia ? undefined : personalKey,
-    nvidiaKeyOverride: nvidiaTrial ? personalKey : undefined,
+    nvidiaKeyOverride: nvidia ? personalKey : undefined,
     nvidiaTrial,
   };
 }
@@ -456,7 +465,9 @@ export function registerAiRoutes(router: Router<AuthedContext>): void {
     const nvidiaProduction = nvidiaProductionConfig(ctx.env);
     const nvidiaTrial = !nvidiaProduction && nvidiaChatTrialEnabled(ctx.env) &&
       Boolean(nvidiaChatTrialKey(ctx.env) || await loadTeacherAiKey(ctx, 'nvidia'));
-    if (nvidiaProduction || nvidiaTrial) providers.push('nvidia');
+    if (nvidiaTrial || (nvidiaProduction && (nvidiaProduction.apiKey || await loadProductionNvidiaKey(ctx)))) {
+      providers.push('nvidia');
+    }
     return json({ providers, nvidiaTrial });
   });
 

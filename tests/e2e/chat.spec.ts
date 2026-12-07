@@ -47,6 +47,7 @@ test('teaching chat keeps recent replies and retries the original request', asyn
 
   const keys = new Map([['groq', 'GROQ']]);
   let workspaceLimit: number | null = null;
+  let nvidiaReady = true;
   await page.route('**/api/**', async (route) => {
     switch (new URL(route.request().url()).pathname) {
       case '/api/config':
@@ -110,11 +111,11 @@ test('teaching chat keeps recent replies and retries the original request', asyn
         return route.fulfill({ json: {
           configured: keys.has(provider), hint: keys.get(provider) ?? null,
           provider: keys.has(provider) ? provider : null, updatedAt: '2026-12-07T10:00:00Z',
-          nvidiaTrialEnabled: true,
+          nvidiaKeyMode: nvidiaReady ? 'production' : null,
         } });
       }
       case '/api/ai/chat/options':
-        return route.fulfill({ json: { providers: ['groq', 'nvidia'] } });
+        return route.fulfill({ json: { providers: nvidiaReady ? ['groq', 'nvidia'] : ['groq'] } });
       case '/api/ai/chat': {
         const payload = AiChatSchema.parse(route.request().postDataJSON());
         requests.push(payload);
@@ -254,4 +255,13 @@ test('teaching chat keeps recent replies and retries the original request', asyn
   await page.getByRole('button', { name: 'Rewrite', exact: true }).first().click();
   await page.getByRole('button', { name: 'Rewrite this section' }).click();
   await expect.poll(() => rewriteRequests[0]?.provider).toBe('nvidia');
+
+  nvidiaReady = false;
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Ask the assistant' }).click();
+  await page.getByRole('link', { name: 'NVIDIA setup' }).click();
+  await expect(page.getByRole('group', { name: 'AI key provider' })
+    .getByRole('button', { name: 'NVIDIA' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByText(/Personal NVIDIA keys need a school-approved/)).toBeVisible();
+  await expect(page.getByLabel('Your NVIDIA API key')).toHaveCount(0);
 });

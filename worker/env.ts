@@ -12,6 +12,7 @@
 
 import { AI_PROVIDERS } from '../shared/constants.js';
 import type { AiProviderName } from '../shared/constants.js';
+import { NVIDIA_CHAT_MODEL, NVIDIA_CHAT_URL } from './ai/nvidia.js';
 
 export interface Env {
   // Static assets, bound in wrangler.jsonc.
@@ -149,7 +150,7 @@ export function nvidiaProductionConfig(env: Env) {
   const apiKey = env.NVIDIA_PRODUCTION_API_KEY?.trim();
   const model = env.NVIDIA_PRODUCTION_MODEL?.trim();
   const endpoint = env.NVIDIA_PRODUCTION_CHAT_URL?.trim();
-  if (!apiKey || !model || !endpoint) return undefined;
+  if (!model || !endpoint) return undefined;
 
   try {
     const url = new URL(endpoint);
@@ -158,6 +159,26 @@ export function nvidiaProductionConfig(env: Env) {
   } catch {
     return undefined;
   }
+}
+
+/**
+ * Personal keys are checked against the school's HTTPS endpoint. The public
+ * Build hostname cannot establish that a teacher key is entitled to production.
+ */
+export function nvidiaPersonalConnection(env: Env) {
+  const production = nvidiaProductionConfig(env);
+  if (production) {
+    if (new URL(production.endpoint).hostname === new URL(NVIDIA_CHAT_URL).hostname) return undefined;
+    return { endpoint: production.endpoint, model: production.model, trial: false } as const;
+  }
+  if (nvidiaChatTrialEnabled(env)) {
+    return {
+      endpoint: NVIDIA_CHAT_URL,
+      model: NVIDIA_CHAT_MODEL,
+      trial: true,
+    } as const;
+  }
+  return undefined;
 }
 
 export function readConfig(env: Env): Config {

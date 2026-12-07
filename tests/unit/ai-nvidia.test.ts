@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { createNvidiaProvider } from '../../worker/ai/nvidia.js';
 import type { AiRequest } from '../../worker/ai/provider.js';
-import { nvidiaChatTrialKey, nvidiaProductionConfig } from '../../worker/env.js';
+import { nvidiaChatTrialKey, nvidiaPersonalConnection, nvidiaProductionConfig } from '../../worker/env.js';
 import type { Env } from '../../worker/env.js';
 
 const request: AiRequest = {
@@ -23,7 +23,7 @@ it('enables the NVIDIA trial only in development and respects the AI kill switch
   expect(nvidiaChatTrialKey({ ...env, ENVIRONMENT: 'development' })).toBe('trial-key');
 });
 
-it('requires a dedicated HTTPS endpoint, model and key for production', async () => {
+it('uses a dedicated HTTPS endpoint and model for production', async () => {
   const env = {
     ENVIRONMENT: 'production',
     NVIDIA_API_KEY: 'trial-key',
@@ -31,11 +31,15 @@ it('requires a dedicated HTTPS endpoint, model and key for production', async ()
     NVIDIA_PRODUCTION_MODEL: 'configured-model',
     NVIDIA_PRODUCTION_API_KEY: 'production-key',
   } as Env;
-  expect(nvidiaProductionConfig({ ...env, NVIDIA_PRODUCTION_API_KEY: '' })).toBeUndefined();
+  const personalOnly = { ...env, NVIDIA_PRODUCTION_API_KEY: undefined };
+  expect(nvidiaPersonalConnection(personalOnly)).toMatchObject({ trial: false, model: 'configured-model' });
+  expect(nvidiaPersonalConnection({ ...env, NVIDIA_PRODUCTION_CHAT_URL: 'https://integrate.api.nvidia.com/v1/chat/completions' })).toBeUndefined();
+  expect(nvidiaPersonalConnection({ ENVIRONMENT: 'production', NVIDIA_API_KEY: 'trial-key' } as Env)).toBeUndefined();
   expect(nvidiaProductionConfig({ ...env, NVIDIA_PRODUCTION_CHAT_URL: 'http://inference.example.test' })).toBeUndefined();
   expect(nvidiaProductionConfig({ ...env, AI_ENABLED: 'false' })).toBeUndefined();
   expect(nvidiaChatTrialKey(env)).toBeUndefined();
-  const config = nvidiaProductionConfig(env)!;
+  const config = nvidiaProductionConfig(env);
+  if (!config?.apiKey) throw new Error('Expected configured production credentials');
   const fetch = vi.fn((_url: string, _init: RequestInit) => Promise.resolve(Response.json({
     choices: [{ message: { content: '{"answer":"12"}' } }],
   })));

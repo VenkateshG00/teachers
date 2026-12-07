@@ -312,12 +312,21 @@ actions. Syllabus entry and import remain manual.
 
 For production, configure an authorized NVIDIA OpenAI-compatible chat
 completions endpoint and model with `NVIDIA_PRODUCTION_CHAT_URL` and
-`NVIDIA_PRODUCTION_MODEL`. Add the credential as the Worker secret
-`NVIDIA_PRODUCTION_API_KEY`. The endpoint must use HTTPS and support structured
-JSON output for the selected model. Configure only an endpoint approved for
-school data and compatible with the $0 operating budget. Teachers use the
-school’s production NVIDIA connection when selecting it. The regular prompt
-and output validation apply to both providers.
+`NVIDIA_PRODUCTION_MODEL`. The endpoint must use HTTPS and support structured
+JSON output. Use a connection approved for school data and compatible with the
+$0 budget. A shared `NVIDIA_PRODUCTION_API_KEY` Worker secret is optional.
+
+Teachers open **Settings → Your own AI keys → NVIDIA** to add a personal key
+issued for the school’s approved endpoint. The key is checked with a synthetic
+prompt and stored encrypted. The next time the teacher opens an AI tool,
+NVIDIA appears when their personal key or the shared key is available. The
+chatbot links to this Settings page when NVIDIA is unavailable.
+
+The public NVIDIA Build hostname does not establish whether a personal key
+is authorized for production, so production personal keys require another
+school-approved endpoint. Production and development credentials occupy
+separate slots. If the production endpoint or model changes, teachers must
+save a key for the new connection.
 
 The NVIDIA Build credential is separate. It can be stored in personal Settings
 or provided via `NVIDIA_API_KEY` for local development. Start Wrangler with

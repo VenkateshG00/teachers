@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
+import { useRoute } from '../lib/router.js';
 import { api, ApiClientError } from '../lib/api.js';
 import {
   setPassword,
@@ -109,8 +110,10 @@ export function SettingsScreen(): ReactNode {
   }, [refreshFactors]);
 
   /* -------------------------------------------------------- the teacher's own AI key */
-  const [aiKeyProvider, setAiKeyProvider] = useState<ChatAiProvider>('groq');
-  const [nvidiaTrialEnabled, setNvidiaTrialEnabled] = useState(false);
+  const requestedNvidia = useRoute().search.get('ai') === 'nvidia';
+  const [aiKeyProvider, setAiKeyProvider] = useState<ChatAiProvider>(requestedNvidia ? 'nvidia' : 'groq');
+  const [nvidiaKeyMode, setNvidiaKeyMode] = useState<AiKeyStatus['nvidiaKeyMode']>(null);
+  const canSaveAiKey = aiKeyProvider === 'groq' || Boolean(nvidiaKeyMode);
   const aiKeyLabel = CHAT_AI_PROVIDER_LABELS[aiKeyProvider];
   const aiKeyPath = `/api/me/ai-key?provider=${aiKeyProvider}`;
   const [aiKey, setAiKey] = useState<AiKeyStatus | null>(null);
@@ -130,7 +133,7 @@ export function SettingsScreen(): ReactNode {
     setAiKeyLoad('loading');
     try {
       const status = await api.get<AiKeyStatus>(aiKeyPath);
-      setNvidiaTrialEnabled(status.nvidiaTrialEnabled ?? false);
+      setNvidiaKeyMode(status.nvidiaKeyMode);
       setAiKey(status);
       setAiKeyLoad('ready');
     } catch (caught) {
@@ -154,6 +157,10 @@ export function SettingsScreen(): ReactNode {
   useEffect(() => {
     void loadAiKey();
   }, [loadAiKey]);
+
+  useEffect(() => {
+    if (requestedNvidia) document.getElementById('ai-keys')?.scrollIntoView({ block: 'start' });
+  }, [requestedNvidia]);
 
   /**
    * Saves the teacher’s own provider key.
@@ -551,31 +558,29 @@ export function SettingsScreen(): ReactNode {
       </Card>
 
       <Card title="Your own AI keys">
-        {nvidiaTrialEnabled ? (
-          <div className="row-wrap" role="group" aria-label="AI key provider">
-            {CHAT_AI_PROVIDERS.map((name) => (
-              <Button
-                key={name}
-                variant={aiKeyProvider === name ? 'primary' : 'secondary'}
-                aria-pressed={aiKeyProvider === name}
-                disabled={aiKeyBusy || aiKeyLoad === 'loading'}
-                onClick={() => {
-                  if (name === aiKeyProvider) return;
-                  setAiKeyLoad('loading');
-                  setAiKey(null);
-                  setAiKeyInput('');
-                  setAiKeyEditing(false);
-                  setAiKeyError(null);
-                  setAiKeyNotice(null);
-                  setAiKeyFieldError(undefined);
-                  setAiKeyProvider(name);
-                }}
-              >
-                {CHAT_AI_PROVIDER_LABELS[name]}
-              </Button>
-            ))}
-          </div>
-        ) : null}
+        <div id="ai-keys" className="row-wrap" role="group" aria-label="AI key provider">
+          {CHAT_AI_PROVIDERS.map((name) => (
+            <Button
+              key={name}
+              variant={aiKeyProvider === name ? 'primary' : 'secondary'}
+              aria-pressed={aiKeyProvider === name}
+              disabled={aiKeyBusy || aiKeyLoad === 'loading'}
+              onClick={() => {
+                if (name === aiKeyProvider) return;
+                setAiKeyLoad('loading');
+                setAiKey(null);
+                setAiKeyInput('');
+                setAiKeyEditing(false);
+                setAiKeyError(null);
+                setAiKeyNotice(null);
+                setAiKeyFieldError(undefined);
+                setAiKeyProvider(name);
+              }}
+            >
+              {CHAT_AI_PROVIDER_LABELS[name]}
+            </Button>
+          ))}
+        </div>
         {aiKeyLoad === 'loading' ? (
           <Loading label="Checking" />
         ) : aiKeyLoad === 'unconfigured' ? (
@@ -597,11 +602,20 @@ export function SettingsScreen(): ReactNode {
           </>
         ) : (
           <>
-            <p className="text-sm text-muted">
-              {aiKeyProvider === 'groq'
-                ? 'Optional. Add a key from console.groq.com to use your own Groq account. Provider usage limits and any school caps still apply.'
-                : 'NVIDIA Build trial. Add a key from build.nvidia.com, then select NVIDIA in teaching chat to try Inkling 2 Small with sample prompts.'}
-            </p>
+            {aiKeyProvider === 'nvidia' && !canSaveAiKey ? (
+              <Callout tone="info">
+                Personal NVIDIA keys need a school-approved NVIDIA connection. Ask your school
+                owner to enable it. Groq is available for your teaching work.
+              </Callout>
+            ) : (
+              <p className="text-sm text-muted">
+                {aiKeyProvider === 'groq'
+                  ? 'Optional. Add a key from console.groq.com to use your own Groq account. Provider usage limits and any school caps still apply.'
+                  : nvidiaKeyMode === 'trial'
+                    ? 'NVIDIA Build trial. Use a trial key and sample material.'
+                    : 'Paste the key issued for your school’s NVIDIA connection. Select NVIDIA in teaching chat, the Assistant, or the lesson editor after saving.'}
+              </p>
+            )}
 
             {aiKeyNotice ? <Callout tone="success">{aiKeyNotice}</Callout> : null}
             {aiKeyError ? <Callout tone="danger">{aiKeyError}</Callout> : null}
@@ -616,7 +630,7 @@ export function SettingsScreen(): ReactNode {
                 </p>
                 <div className="row-wrap">
                   <Button
-                    disabled={aiKeyBusy}
+                    disabled={aiKeyBusy || !canSaveAiKey}
                     onClick={() => {
                       setAiKeyEditing(true);
                       setAiKeyError(null);
@@ -631,7 +645,7 @@ export function SettingsScreen(): ReactNode {
                   </Button>
                 </div>
               </>
-            ) : (
+            ) : canSaveAiKey ? (
               <>
                 <TextField
                   label={`Your ${aiKey?.configured ? 'new ' : ''}${aiKeyLabel} API key`}
@@ -676,7 +690,7 @@ export function SettingsScreen(): ReactNode {
                   ) : null}
                 </div>
               </>
-            )}
+            ) : null}
           </>
         )}
       </Card>
@@ -745,7 +759,7 @@ interface AiKeyStatus {
   readonly configured: boolean;
   readonly hint: string | null;
   readonly provider: ChatAiProvider | null;
-  readonly nvidiaTrialEnabled?: boolean;
+  readonly nvidiaKeyMode?: 'trial' | 'production' | null;
   readonly updatedAt: string | null;
 }
 

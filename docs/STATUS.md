@@ -21,6 +21,18 @@ test, the test is named.
 
 ## 1. Verification actually performed
 
+### Production NVIDIA personal keys · 2026-12-07
+
+- **Implemented.** Settings always lists NVIDIA. The chatbot links to setup
+  when NVIDIA is unavailable. Teachers can save keys for a school-approved
+  endpoint after the school configures its URL and model. Trial keys remain
+  isolated.
+- **Verified locally.** `npm run verify` passed 901 tests and the build.
+  Chromium covered saving a personal NVIDIA key with a simulated connection
+  and reaching the unavailable setup state from the chatbot.
+- **Pending.** Live teacher generation requires a school-approved endpoint
+  and a credential issued for it.
+
 ### Provider choice across teacher AI actions · 2026-12-07
 
 - **Implemented.** The teacher AI picker supports chat, lesson, quiz and

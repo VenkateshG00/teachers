@@ -659,12 +659,12 @@ export const SetAiKeySchema = z
   .superRefine(({ provider, apiKey }, ctx) => {
     const valid = provider === 'groq'
       ? /^gsk_[A-Za-z0-9]+$/.test(apiKey)
-      : /^nvapi-[A-Za-z0-9_-]+$/.test(apiKey);
+      : /^[A-Za-z0-9._~+/-]+=*$/.test(apiKey);
     if (!valid) {
       ctx.addIssue({
         code: 'custom',
         path: ['apiKey'],
-        message: provider === 'groq' ? 'A Groq key starts with gsk_' : 'An NVIDIA key starts with nvapi-',
+        message: provider === 'groq' ? 'A Groq key starts with gsk_' : 'Paste the complete NVIDIA key, without spaces or a Bearer prefix.',
       });
     }
   });

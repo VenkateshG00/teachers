@@ -318,10 +318,12 @@ export interface RunOptions {
 export async function runAiRequest(options: RunOptions): Promise<AiRunResult> {
   const { principal, env, config, log, mode, idempotencyKey } = options;
   const nvidiaProduction = options.selectedProvider === 'nvidia' ? nvidiaProductionConfig(env) : undefined;
-  const nvidiaKey = options.selectedProvider === 'nvidia' && nvidiaChatTrialEnabled(env)
-    ? options.nvidiaKeyOverride ?? nvidiaChatTrialKey(env)
-    : undefined;
-  if (options.selectedProvider === 'nvidia' && !nvidiaProduction && !nvidiaKey) {
+  const nvidiaKey = nvidiaProduction
+    ? options.nvidiaKeyOverride ?? nvidiaProduction.apiKey
+    : options.selectedProvider === 'nvidia' && nvidiaChatTrialEnabled(env)
+      ? options.nvidiaKeyOverride ?? nvidiaChatTrialKey(env)
+      : undefined;
+  if (options.selectedProvider === 'nvidia' && !nvidiaKey) {
     throw new ApiError('feature_not_configured');
   }
   const db = serviceClient(env);
@@ -435,11 +437,9 @@ export async function runAiRequest(options: RunOptions): Promise<AiRunResult> {
   if (options.selectedProvider === 'groq' && choice.provider !== 'groq') {
     choice = { provider: 'groq' };
   }
-  let provider = nvidiaProduction
-    ? createNvidiaProvider(nvidiaProduction.apiKey, nvidiaProduction.endpoint, nvidiaProduction.model)
-    : nvidiaKey
-      ? createNvidiaProvider(nvidiaKey)
-      : resolveProvider(env, config, choice, firstKey?.key);
+  let provider = nvidiaKey
+    ? createNvidiaProvider(nvidiaKey, nvidiaProduction?.endpoint, nvidiaProduction?.model)
+    : resolveProvider(env, config, choice, firstKey?.key);
   const usingKeyChain = provider.name === 'groq' && firstKey !== undefined;
   let keyRef: AiKeyRef | undefined = usingKeyChain ? firstKey?.ref : undefined;
   let outcome = await provider.generate(options.aiRequest);

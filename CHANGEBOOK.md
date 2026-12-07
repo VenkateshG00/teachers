@@ -14,6 +14,13 @@ if it were finished; [docs/STATUS.md](docs/STATUS.md) holds the full picture.
 
 ## [Unreleased]
 
+### Fixed — NVIDIA setup in Teacher Settings
+
+Teacher Settings shows the NVIDIA key tab alongside Groq. The chatbot links
+to setup when NVIDIA is unavailable. A personal key issued for the school’s
+approved production endpoint can enable NVIDIA for that teacher without a
+shared NVIDIA key. Production and trial credentials are stored separately.
+
 ### Added — Groq and NVIDIA for teacher AI actions
 
 Groq is preselected in the chatbot, Assistant, and lesson editor. Teachers

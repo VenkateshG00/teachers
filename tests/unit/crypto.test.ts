@@ -32,6 +32,17 @@ const BOB = '595f50f5-0000-4000-8000-00000000000b';
 const AAD = aiKeyAad(WORKSPACE, ALICE);
 
 describe('sealing and opening a secret', () => {
+  it('isolates production NVIDIA keys from trials and endpoint changes', async () => {
+    const production = aiKeyAad(WORKSPACE, ALICE, 'nvidia_production', 'approved-connection');
+    const sealed = await encryptSecret(KEY, SECRET, production);
+    await expect(decryptSecret(sealed.ciphertext, sealed.iv, SECRET, aiKeyAad(WORKSPACE, ALICE, 'nvidia')))
+      .rejects.toThrow();
+    await expect(decryptSecret(
+      sealed.ciphertext, sealed.iv, SECRET, aiKeyAad(WORKSPACE, ALICE, 'nvidia_production', 'different-connection'),
+    )).rejects.toThrow();
+    await expect(decryptSecret(sealed.ciphertext, sealed.iv, SECRET, production)).resolves.toBe(KEY);
+  });
+
   it('keeps Groq and NVIDIA ciphertext bound to separate provider slots', async () => {
     const nvidiaAad = aiKeyAad(WORKSPACE, ALICE, 'nvidia');
     const nvidia = await encryptSecret(KEY, SECRET, nvidiaAad);
