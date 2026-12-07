@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
-import { CHAT_AI_PROVIDER_LABELS } from '../../shared/constants.js';
+import { CHAT_AI_PROVIDERS, CHAT_AI_PROVIDER_LABELS } from '../../shared/constants.js';
 import type { ChatAiProvider } from '../../shared/constants.js';
+import { Link } from '../lib/router.js';
 import { api } from '../lib/api.js';
 
 export function useAiProvider(enabled: boolean) {
@@ -34,32 +35,51 @@ export function AiProviderPicker({
   onSelect,
   disabled,
   label = 'AI model',
+  onSetup,
 }: {
   providers: ChatAiProvider[];
   provider: ChatAiProvider | undefined;
   onSelect: (provider: ChatAiProvider) => void;
   disabled?: boolean;
   label?: string;
+  onSetup?: () => void;
 }): ReactNode {
-  if (providers.length === 0) return null;
-
   return (
     <div className="chat-provider-options" role="group" aria-label={label}>
-      {providers.map((name) => (
-        <button
-          key={name}
-          type="button"
-          className="chat-mode"
-          disabled={disabled}
-          aria-pressed={provider === name}
-          onClick={() => onSelect(name)}
-        >
+      {CHAT_AI_PROVIDERS.map((name) => {
+        const available = providers.includes(name);
+        const mark = (
           <span className={`chat-provider-mark chat-provider-mark--${name}`} aria-hidden="true">
             {CHAT_AI_PROVIDER_LABELS[name][0]}
           </span>
-          {CHAT_AI_PROVIDER_LABELS[name]}
-        </button>
-      ))}
+        );
+        if (name === 'nvidia' && !available && !disabled) {
+          return (
+            <Link
+              key={name}
+              className="chat-mode chat-provider-setup"
+              to="/settings?ai=nvidia"
+              onClick={onSetup}
+              aria-label="Set up NVIDIA"
+            >
+              {mark} NVIDIA <span className="text-muted">Set up</span>
+            </Link>
+          );
+        }
+        return (
+          <button
+            key={name}
+            type="button"
+            className="chat-mode"
+            disabled={disabled || !available}
+            aria-pressed={provider === name}
+            onClick={() => onSelect(name)}
+          >
+            {mark}
+            {CHAT_AI_PROVIDER_LABELS[name]}
+          </button>
+        );
+      })}
     </div>
   );
 }

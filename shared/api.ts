@@ -654,9 +654,13 @@ export const SetAiKeySchema = z
   .object({
     provider: z.enum(CHAT_AI_PROVIDERS),
     apiKey: z.string().trim().min(20).max(200),
+    deferVerification: z.literal(true).optional(),
   })
   .strict()
-  .superRefine(({ provider, apiKey }, ctx) => {
+  .superRefine(({ provider, apiKey, deferVerification }, ctx) => {
+    if (provider === 'groq' && deferVerification) {
+      ctx.addIssue({ code: 'custom', path: ['deferVerification'], message: 'Groq keys are verified before saving.' });
+    }
     const valid = provider === 'groq'
       ? /^gsk_[A-Za-z0-9]+$/.test(apiKey)
       : /^[A-Za-z0-9._~+/-]+=*$/.test(apiKey);

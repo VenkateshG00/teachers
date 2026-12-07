@@ -737,7 +737,7 @@ export function LessonEditorScreen({ lessonId }: { lessonId: string }): ReactNod
         </div>
       </Card>
 
-      {online && !isShared && providers.length > 0 ? (
+      {online && !isShared ? (
         <Card title="AI model for rewriting and translation">
           <AiProviderPicker
             providers={providers}

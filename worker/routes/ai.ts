@@ -213,6 +213,7 @@ async function loadTeacherAiKey(
         ['workspace_id', 'eq', ctx.principal.membership.workspaceId],
         ['owner_id', 'eq', ctx.principal.user.userId],
         ['provider', 'eq', provider],
+        ['pending_verification', 'eq', false],
       ],
       limit: 1,
     });

@@ -16,12 +16,14 @@ import { CHAT_AI_PROVIDER_LABELS, LANGUAGES } from '../../shared/constants.js';
 import type { ChatAiProvider } from '../../shared/constants.js';
 import { json, noContent, parseQuery, readJson, Router } from '../http.js';
 import { userClient, preMembershipClient } from '../supabase.js';
+import type { QueryOptions } from '../supabase.js';
 import { authenticate } from '../auth.js';
 import { enforceRateLimit } from '../ratelimit.js';
 import {
   aiKeyAad,
   canSealSecrets,
   encryptSecret,
+  decryptSecret,
   requireAiKeySecret,
   secretHint,
 } from '../crypto.js';
@@ -36,6 +38,11 @@ function teacherKeySlot(env: Env, provider: ChatAiProvider) {
     ? 'nvidia'
     : 'nvidia_production';
 }
+
+const VerifySavedNvidiaKeySchema = z.object({
+  endpoint: z.string().url().max(500),
+  model: z.string().min(1).max(200),
+}).strict();
 
 const UpdateProfileSchema = z
   .object({
@@ -53,6 +60,7 @@ const UpdateProfileSchema = z
 interface TeacherAiKeyRow {
   readonly hint: string;
   readonly updated_at: string;
+  readonly pending_verification: boolean;
 }
 
 /**
@@ -315,100 +323,62 @@ export function registerMeRoutes(router: Router<AuthedContext>): void {
 
   /* ------------------------------------------- the teacher's own AI key */
 
-  // Upsert one write-only credential per provider for the signed-in teacher.
+  // Keep cleartext in this Worker and bind it to the session and destination.
   router.post('/api/me/ai-key', async (ctx) => {
-    /*
-     * Checked FIRST, before the body is read and before Groq is called. An
-     * unconfigured deployment should refuse immediately rather than verify a
-     * key against a provider and then discover it has nowhere safe to put it.
-     */
     const keySecret = requireAiKeySecret(ctx.env);
-
     const input = await readJson(ctx.request, SetAiKeySchema);
     const nvidia = input.provider === 'nvidia' ? nvidiaPersonalConnection(ctx.env) : undefined;
-    if (input.provider === 'nvidia' && !nvidia) throw new ApiError('feature_not_configured');
+    const providerSlot = teacherKeySlot(ctx.env, input.provider);
+    const pending = providerSlot === 'nvidia_production' && (input.deferVerification === true || !nvidia);
+    if (input.provider === 'nvidia' && !nvidia && !pending) throw new ApiError('feature_not_configured');
     if (nvidia?.trial && !/^nvapi-[A-Za-z0-9_-]+$/.test(input.apiKey)) {
       throw new ApiError('validation_failed', { fields: { apiKey: 'An NVIDIA Build trial key starts with nvapi-.' } });
     }
-    const providerSlot = teacherKeySlot(ctx.env, input.provider);
-    const connectionScope = nvidia && !nvidia.trial ? JSON.stringify([nvidia.endpoint, nvidia.model]) : undefined;
 
-    /*
-     * A tighter bucket than the `write` one index.ts already applied, because
-     * this handler makes an OUTBOUND call on someone else's service.
-     *
-     * `upload` rather than `ai`: the comment on the `diksha` bucket in
-     * worker/ratelimit.ts makes the argument already — an outbound call that is
-     * not a generation should not share the counter that exists to protect the
-     * provider's generation quota, or twelve key pastes would leave a teacher
-     * unable to draft a lesson. 12 per five minutes is far beyond what pasting
-     * a key legitimately needs.
-     */
-    await enforceRateLimit(ctx.env, ctx.log, 'upload', `aikey:${ctx.principal.user.userId}`);
-
-    await verifyProviderKey(input.provider, input.apiKey, ctx.log, nvidia);
-
-    /*
-     * Sealed AGAINST THIS ROW. See the aad note in worker/crypto.ts: without
-     * it, a teacher could paste a colleague's ciphertext and iv into their own
-     * row -- a write their own RLS policy permits -- and spend the colleague's
-     * key. Both ids come from the session.
-     */
-    const sealed = await encryptSecret(
-      input.apiKey,
-      keySecret,
-      aiKeyAad(ctx.principal.membership.workspaceId, ctx.principal.user.userId, providerSlot, connectionScope),
-    );
+    if (!pending) {
+      await enforceRateLimit(ctx.env, ctx.log, 'upload', `aikey:${ctx.principal.user.userId}`);
+      await verifyProviderKey(input.provider, input.apiKey, ctx.log, nvidia);
+    }
+    const connectionScope = pending ? 'pending' :
+      nvidia && !nvidia.trial ? JSON.stringify([nvidia.endpoint, nvidia.model]) : undefined;
+    const workspaceId = ctx.principal.membership.workspaceId;
+    const ownerId = ctx.principal.user.userId;
+    const sealed = await encryptSecret(input.apiKey, keySecret, aiKeyAad(workspaceId, ownerId, providerSlot, connectionScope));
     const hint = secretHint(input.apiKey);
 
     const db = userClient(ctx.principal, ctx.env);
-
-    // Session fields and RLS bind this upsert to the teacher's own provider slot.
     const [saved] = await db.insert<TeacherAiKeyRow>(
       'teacher_ai_keys',
       {
-        workspace_id: ctx.principal.membership.workspaceId,
-        owner_id: ctx.principal.user.userId,
+        workspace_id: workspaceId,
+        owner_id: ownerId,
         provider: providerSlot,
         ciphertext: sealed.ciphertext,
         iv: sealed.iv,
         hint,
+        pending_verification: pending,
       },
-      { select: 'hint,updated_at', onConflict: 'workspace_id,owner_id,provider' },
+      { select: 'hint,updated_at,pending_verification', onConflict: 'workspace_id,owner_id,provider' },
     );
-    // The hint is four characters and is what Settings displays; it is not a
-    // secret. `note` is developer-written, as worker/log.ts requires.
-    ctx.log.info({ code: 'ai.teacher_key_set', aiProvider: input.provider, note: 'stored' });
+    if (!saved) throw new ApiError('internal_error', { detail: 'key upsert returned no row' });
+    ctx.log.info({ code: 'ai.teacher_key_set', aiProvider: input.provider, note: pending ? 'saved pending verification' : 'verified' });
 
     return json({
-      hint: saved?.hint ?? hint,
+      configured: true,
+      hint: saved.hint,
       provider: input.provider,
-      updatedAt: saved?.updated_at ?? null,
+      updatedAt: saved.updated_at,
+      pendingVerification: pending,
     });
   });
 
-  /**
-   * Whether a key is configured, and which one it is — never the key itself,
-   * and never the ciphertext. The select list is the enforcement.
-   */
   router.get('/api/me/ai-key', async (ctx) => {
-    /*
-     * Checked HERE as well as on the write, and that ordering is the point.
-     *
-     * Without it, a deployment with no AI_KEY_SECRET answered
-     * `{configured: false}`, Settings rendered the paste form, and the refusal
-     * arrived only after the teacher had typed their real Groq key and pressed
-     * Save. Offering a control the server will refuse is this codebase's most
-     * repeated defect; doing it with somebody's credential in the box is the
-     * worst version of it.
-     */
     if (!canSealSecrets(ctx.env)) throw new ApiError('feature_not_configured');
-    const { provider } = parseQuery(new URL(ctx.request.url), AiKeyProviderQuerySchema);
+    const { provider } = parseQuery(ctx.url, AiKeyProviderQuerySchema);
     const db = userClient(ctx.principal, ctx.env);
     const [row] = await db.select<TeacherAiKeyRow>('teacher_ai_keys', {
-      select: 'hint,updated_at',
+      select: 'hint,updated_at,pending_verification',
       filters: [
-        // Both, so this row is the same one POST writes and DELETE removes.
         ['workspace_id', 'eq', ctx.principal.membership.workspaceId],
         ['owner_id', 'eq', ctx.principal.user.userId],
         ['provider', 'eq', teacherKeySlot(ctx.env, provider)],
@@ -422,8 +392,63 @@ export function registerMeRoutes(router: Router<AuthedContext>): void {
       hint: row?.hint ?? null,
       provider: row ? provider : null,
       updatedAt: row?.updated_at ?? null,
+      pendingVerification: row?.pending_verification ?? false,
       nvidiaKeyMode: nvidia ? (nvidia.trial ? 'trial' : 'production') : null,
+      nvidiaConnection: provider === 'nvidia' && nvidia && !nvidia.trial
+        ? { endpoint: nvidia.endpoint, model: nvidia.model }
+        : null,
     });
+  });
+
+  // Verify only the teacher's own saved credential, after they confirm its destination.
+  router.post('/api/me/ai-key/nvidia/verify', async (ctx) => {
+    const keySecret = requireAiKeySecret(ctx.env);
+    const nvidia = nvidiaPersonalConnection(ctx.env);
+    if (!nvidia || nvidia.trial) throw new ApiError('feature_not_configured');
+    const input = await readJson(ctx.request, VerifySavedNvidiaKeySchema);
+    if (input.endpoint !== nvidia.endpoint || input.model !== nvidia.model) {
+      throw new ApiError('conflict', { detail: 'NVIDIA connection changed. Reload Settings.' });
+    }
+
+    await enforceRateLimit(ctx.env, ctx.log, 'upload', `aikey:${ctx.principal.user.userId}`);
+    const workspaceId = ctx.principal.membership.workspaceId;
+    const ownerId = ctx.principal.user.userId;
+    const filters: NonNullable<QueryOptions['filters']> = [
+      ['workspace_id', 'eq', workspaceId],
+      ['owner_id', 'eq', ownerId],
+      ['provider', 'eq', 'nvidia_production'],
+      ['pending_verification', 'eq', true],
+    ];
+    const db = userClient(ctx.principal, ctx.env);
+    const [row] = await db.select<{ ciphertext: string; iv: string; updated_at: string }>('teacher_ai_keys', {
+      select: 'ciphertext,iv,updated_at',
+      filters,
+      limit: 1,
+    });
+    if (!row) throw new ApiError('not_found');
+
+    let apiKey: string;
+    try {
+      apiKey = await decryptSecret(
+        row.ciphertext, row.iv, keySecret, aiKeyAad(workspaceId, ownerId, 'nvidia_production', 'pending'),
+      );
+    } catch {
+      throw new ApiError('validation_failed', { fields: { apiKey: 'Replace this saved key before verifying it.' } });
+    }
+    await verifyProviderKey('nvidia', apiKey, ctx.log, nvidia);
+    const scope = JSON.stringify([nvidia.endpoint, nvidia.model]);
+    const sealed = await encryptSecret(apiKey, keySecret, aiKeyAad(workspaceId, ownerId, 'nvidia_production', scope));
+    const [saved] = await db.update<{ updated_at: string }>('teacher_ai_keys', {
+      ciphertext: sealed.ciphertext,
+      iv: sealed.iv,
+      pending_verification: false,
+    }, {
+      // A concurrent replace or remove wins over this verification attempt.
+      filters: [...filters, ['updated_at', 'eq', row.updated_at]],
+      select: 'updated_at',
+    });
+    if (!saved) throw new ApiError('conflict');
+    return noContent();
   });
 
   /**

@@ -1240,6 +1240,17 @@ teacherLimit, workspaceUsed, workspaceLimit }, provider, model }`. Each limit is
   quota **decision** happens inside `app_ai_reserve`, not here.
 - **Side effects.** None.
 
+### Personal AI keys
+
+- `GET /api/me/ai-key?provider=groq|nvidia` reads the teacher's own key hint and
+  status. `POST /api/me/ai-key` saves an encrypted personal key. `DELETE` with the
+  provider query removes it.
+- A production NVIDIA key can be saved as `pendingVerification: true` before
+  the endpoint is configured. Pending credentials cannot authorize generation.
+- `POST /api/me/ai-key/nvidia/verify` accepts the confirmed `{ endpoint, model }`
+  from Settings. It verifies the teacher's pending key with a sample prompt at the
+  matching school-approved endpoint before making it available. It returns 204.
+
 ### `GET /api/ai/chat/options`
 
 - **Permission.** Active member.

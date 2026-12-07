@@ -48,6 +48,7 @@ test('teaching chat keeps recent replies and retries the original request', asyn
   const keys = new Map([['groq', 'GROQ']]);
   let workspaceLimit: number | null = null;
   let nvidiaReady = true;
+  let nvidiaPending = false;
   await page.route('**/api/**', async (route) => {
     switch (new URL(route.request().url()).pathname) {
       case '/api/config':
@@ -102,7 +103,8 @@ test('teaching chat keeps recent replies and retries the original request', asyn
           const input = SetAiKeySchema.parse(request.postDataJSON());
           const hint = input.apiKey.slice(-4);
           keys.set(input.provider, hint);
-          return route.fulfill({ json: { provider: input.provider, hint, updatedAt: '2026-12-07T10:00:00Z' } });
+          if (input.provider === 'nvidia') nvidiaPending = !nvidiaReady;
+          return route.fulfill({ json: { provider: input.provider, hint, updatedAt: '2026-12-07T10:00:00Z', pendingVerification: input.provider === 'nvidia' && nvidiaPending } });
         }
         if (request.method() === 'DELETE') {
           keys.delete(provider);
@@ -112,10 +114,15 @@ test('teaching chat keeps recent replies and retries the original request', asyn
           configured: keys.has(provider), hint: keys.get(provider) ?? null,
           provider: keys.has(provider) ? provider : null, updatedAt: '2026-12-07T10:00:00Z',
           nvidiaKeyMode: nvidiaReady ? 'production' : null,
+          pendingVerification: provider === 'nvidia' && nvidiaPending,
+          nvidiaConnection: nvidiaReady ? { endpoint: 'https://inference.example.test/v1/chat/completions', model: 'example-model' } : null,
         } });
       }
+      case '/api/me/ai-key/nvidia/verify':
+        nvidiaPending = false;
+        return route.fulfill({ status: 204 });
       case '/api/ai/chat/options':
-        return route.fulfill({ json: { providers: nvidiaReady ? ['groq', 'nvidia'] : ['groq'] } });
+        return route.fulfill({ json: { providers: nvidiaReady && !nvidiaPending ? ['groq', 'nvidia'] : ['groq'] } });
       case '/api/ai/chat': {
         const payload = AiChatSchema.parse(route.request().postDataJSON());
         requests.push(payload);
@@ -234,7 +241,10 @@ test('teaching chat keeps recent replies and retries the original request', asyn
   await expect(assistantPicker.getByRole('button', { name: 'Groq' })).toHaveAttribute('aria-pressed', 'true');
   await createDraft.click();
   await expect.poll(() => draftRequests[0]?.provider).toBe('groq');
-  await assistantPicker.getByRole('button', { name: 'NVIDIA' }).press('Enter');
+  const nvidiaInAssistant = assistantPicker.getByRole('button', { name: 'NVIDIA' });
+  await expect(nvidiaInAssistant).toBeEnabled();
+  await nvidiaInAssistant.press('Enter');
+  await expect(nvidiaInAssistant).toHaveAttribute('aria-pressed', 'true');
   await page.getByRole('button', { name: 'Generate a Quiz' }).click();
   await createDraft.click();
   await expect.poll(() => draftRequests[1]?.provider).toBe('nvidia');
@@ -259,9 +269,24 @@ test('teaching chat keeps recent replies and retries the original request', asyn
   nvidiaReady = false;
   await page.goto('/');
   await page.getByRole('button', { name: 'Ask the assistant' }).click();
-  await page.getByRole('link', { name: 'NVIDIA setup' }).click();
+  await page.getByRole('link', { name: 'Set up NVIDIA' }).click();
   await expect(page.getByRole('group', { name: 'AI key provider' })
     .getByRole('button', { name: 'NVIDIA' })).toHaveAttribute('aria-pressed', 'true');
-  await expect(page.getByText(/Personal NVIDIA keys need a school-approved/)).toBeVisible();
-  await expect(page.getByLabel('Your NVIDIA API key')).toHaveCount(0);
+  await expect(page.getByText(/You can save your key now/)).toBeVisible();
+  await page.getByLabel('Your NVIDIA API key').fill('synthetic-nvidia-production-PEND');
+  await page.getByRole('button', { name: 'Save my key' }).click();
+  await expect(page.getByText(/Waiting for the school/)).toBeVisible();
+
+  await page.goto('/assistant');
+  await expect(page.getByRole('group', { name: 'AI model' }).getByRole('link', { name: 'Set up NVIDIA' }))
+    .toBeVisible();
+
+  nvidiaReady = true;
+  await page.goto('/settings?ai=nvidia');
+  await expect(page.getByText(/Verify this key with inference.example.test/)).toBeVisible();
+  await page.getByRole('button', { name: 'Verify saved key' }).click();
+  await expect(page.getByText(/NVIDIA key verified/)).toBeVisible();
+  await page.goto('/assistant');
+  await expect(page.getByRole('group', { name: 'AI model' }).getByRole('button', { name: 'NVIDIA' }))
+    .toBeEnabled();
 });

@@ -316,11 +316,18 @@ completions endpoint and model with `NVIDIA_PRODUCTION_CHAT_URL` and
 JSON output. Use a connection approved for school data and compatible with the
 $0 budget. A shared `NVIDIA_PRODUCTION_API_KEY` Worker secret is optional.
 
-Teachers open **Settings → Your own AI keys → NVIDIA** to add a personal key
-issued for the school’s approved endpoint. The key is checked with a synthetic
-prompt and stored encrypted. The next time the teacher opens an AI tool,
-NVIDIA appears when their personal key or the shared key is available. The
-chatbot links to this Settings page when NVIDIA is unavailable.
+Teachers open **Settings → Manage AI keys → NVIDIA** to save their personal
+key. When a school connection is already configured, LessonWell verifies the key
+against it before saving. Teachers can also save the key before the school has a
+connection. LessonWell encrypts this key and marks it pending. It cannot be used
+for any AI request while pending. Once the school connects an endpoint, the
+teacher sees the destination and selects **Verify saved key**. LessonWell checks
+with a synthetic prompt and binds the key to the verified endpoint and model.
+
+Teaching chat, the Assistant, and the lesson editor always show Groq and NVIDIA
+while online. If NVIDIA is unavailable, its control opens the Settings flow.
+The teacher can select it for AI work once a personal key has been verified or
+the school has configured a shared key. Groq remains the initial selection.
 
 The public NVIDIA Build hostname does not establish whether a personal key
 is authorized for production, so production personal keys require another

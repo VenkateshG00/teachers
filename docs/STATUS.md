@@ -21,6 +21,21 @@ test, the test is named.
 
 ## 1. Verification actually performed
 
+### NVIDIA setup and provider choices · 2026-12-07
+
+- **Implemented.** Every online teacher AI tool shows Groq and NVIDIA.
+  If NVIDIA is unavailable, its control opens Settings. Teachers can save
+  an encrypted key before the school configures the approved connection.
+  A pending key cannot authorize AI requests. The teacher explicitly verifies
+  it after the connection is configured.
+- **Verified locally.** `npm run verify` passed 904 tests. Chromium verified
+  that the provider choice opens Settings, that an encrypted key can be saved
+  pending setup, and that the teacher can verify it once the simulated
+  connection is ready. Worker route tests checked that a pending save makes
+  no provider call and that verification uses the confirmed destination.
+- **Pending.** Production NVIDIA generation still requires an approved endpoint
+  and a key issued for it.
+
 ### Production NVIDIA personal keys · 2026-12-07
 
 - **Implemented.** Settings always lists NVIDIA. The chatbot links to setup

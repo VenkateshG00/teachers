@@ -14,6 +14,12 @@ if it were finished; [docs/STATUS.md](docs/STATUS.md) holds the full picture.
 
 ## [Unreleased]
 
+### Improved — find and add NVIDIA from any teacher AI tool
+
+Teaching chat, Assistant and the lesson editor show both provider choices. The
+NVIDIA option leads to setup when unavailable. Teachers can save a key before
+the school connects NVIDIA and verify it from Settings once the connection is ready.
+
 ### Fixed — NVIDIA setup in Teacher Settings
 
 Teacher Settings shows the NVIDIA key tab alongside Groq. The chatbot links

@@ -413,7 +413,7 @@ export function AssistantScreen(): ReactNode {
           ))}
         </div>
 
-        {providers.length > 0 ? (
+        {online ? (
           <div className="stack">
             <AiProviderPicker
               providers={providers}

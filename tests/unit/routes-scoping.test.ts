@@ -25,6 +25,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { callRoute, filterValue, filterValues, IDS } from '../support/route-harness.js';
+import { aiKeyAad, decryptSecret, encryptSecret } from '../../worker/crypto.js';
 import { LIMITS } from '../../shared/constants.js';
 import { ROLES } from '../../shared/constants.js';
 import type { Capture } from '../support/route-harness.js';
@@ -431,5 +432,76 @@ describe('weekly period batches', () => {
     const read = result.calls[1]!;
     expect(filterValue(read, 'owner_id')).toBe(`eq.${IDS.caller}`);
     expect(filterValue(read, 'weekday')).toBe('in.(monday,tuesday,wednesday,thursday,friday,saturday)');
+  });
+});
+
+
+describe('personal NVIDIA key setup', () => {
+  const key = 'synthetic-key-for-the-test-2026';
+  const secret = 'synthetic-secret-for-the-test-2026';
+  const endpoint = 'https://inference.example.test/v1/chat/completions';
+  const model = 'approved-model';
+  const updatedAt = '2026-12-07T12:00:00+00:00';
+  const env = { ENVIRONMENT: 'production', AI_ENABLED: 'true', AI_KEY_SECRET: secret };
+
+  it('saves a pending key without sending it to any NVIDIA endpoint', async () => {
+    const saved = await callRoute({
+      method: 'POST',
+      path: '/api/me/ai-key',
+      env: { ...env, NVIDIA_PRODUCTION_CHAT_URL: endpoint, NVIDIA_PRODUCTION_MODEL: model },
+      body: { provider: 'nvidia', apiKey: key, deferVerification: true },
+      reply: () => ({ rows: [{ hint: '2026', updated_at: updatedAt, pending_verification: true }] }),
+    });
+    expect(saved.status).toBe(200);
+    expect(saved.calls).toHaveLength(1);
+    const row = saved.one('teacher_ai_keys').body as {
+      provider: string; pending_verification: boolean; ciphertext: string; iv: string;
+    };
+    expect(row).toMatchObject({ provider: 'nvidia_production', pending_verification: true });
+    expect(JSON.stringify(row)).not.toContain(key);
+    expect(JSON.stringify(saved.json)).not.toContain(key);
+    const aad = aiKeyAad(IDS.workspace, IDS.caller, 'nvidia_production', 'pending');
+    await expect(decryptSecret(row.ciphertext, row.iv, secret, aad)).resolves.toBe(key);
+    expect(saved.json).toMatchObject({ hint: '2026', pendingVerification: true });
+  });
+
+  it('checks the confirmed destination before reading a pending credential', async () => {
+    const result = await callRoute({
+      method: 'POST',
+      path: '/api/me/ai-key/nvidia/verify',
+      env: { ...env, NVIDIA_PRODUCTION_CHAT_URL: endpoint, NVIDIA_PRODUCTION_MODEL: model },
+      body: { endpoint: 'https://different.example.test/v1/chat/completions', model },
+    });
+    expect(result.status).toBe(409);
+    expect(result.calls).toHaveLength(0);
+  });
+
+  it('verifies with the approved endpoint and updates only the unchanged pending row', async () => {
+    const pending = await encryptSecret(key, secret, aiKeyAad(IDS.workspace, IDS.caller, 'nvidia_production', 'pending'));
+    const result = await callRoute({
+      method: 'POST',
+      path: '/api/me/ai-key/nvidia/verify',
+      env: { ...env, NVIDIA_PRODUCTION_CHAT_URL: endpoint, NVIDIA_PRODUCTION_MODEL: model },
+      body: { endpoint, model },
+      reply: (call) => {
+        if (call.rpc === 'app_rate_limit_hit') return { rows: true };
+        if (call.method === 'GET') return { rows: [{ ...pending, updated_at: updatedAt }] };
+        if (call.method === 'PATCH') return { rows: [{ updated_at: updatedAt }] };
+        return { rows: { choices: [{ message: { content: 'OK' } }] } };
+      },
+    });
+    expect(result.status).toBe(204);
+    const providerCall = result.calls.find((call) => call.url.href === endpoint);
+    expect(providerCall?.headers.authorization).toBe(`Bearer ${key}`);
+    expect(providerCall?.body).toMatchObject({ model, messages: [{ role: 'user', content: 'Reply OK.' }] });
+    const write = result.calls.find((call) => call.method === 'PATCH');
+    if (!write) throw new Error('Expected verified key update');
+    expect(filterValue(write, 'owner_id')).toBe(`eq.${IDS.caller}`);
+    expect(filterValue(write, 'pending_verification')).toBe('eq.true');
+    expect(filterValue(write, 'updated_at')).toBe(`eq.${updatedAt}`);
+    const row = write.body as { pending_verification: boolean; ciphertext: string; iv: string };
+    expect(row.pending_verification).toBe(false);
+    const aad = aiKeyAad(IDS.workspace, IDS.caller, 'nvidia_production', JSON.stringify([endpoint, model]));
+    await expect(decryptSecret(row.ciphertext, row.iv, secret, aad)).resolves.toBe(key);
   });
 });

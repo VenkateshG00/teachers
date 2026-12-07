@@ -128,6 +128,7 @@ export interface RouteCall {
 
 export interface CallOptions {
   readonly method?: 'GET' | 'POST' | 'PATCH' | 'DELETE';
+  readonly env?: Partial<Env>;
   /** Path with query string, as a client would send it. */
   readonly path: string;
   readonly role?: Role;
@@ -263,7 +264,7 @@ export async function callRoute(options: CallOptions): Promise<RouteCall> {
     const ctx: AuthedContext = {
       request,
       url,
-      env: testEnv(),
+      env: { ...testEnv(), ...options.env },
       config: {
         appName: 'LessonWell',
         timezone: 'Asia/Kolkata',

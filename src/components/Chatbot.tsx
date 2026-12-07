@@ -35,7 +35,6 @@ import { useEffect, useRef, useState } from 'react';
 import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, PointerEvent, ReactNode } from 'react';
 import { api, newIdempotencyKey } from '../lib/api.js';
 import { AiProviderPicker, useAiProvider } from './AiProviderPicker.js';
-import { Link } from '../lib/router.js';
 import { useAppState } from '../lib/app-state.js';
 import { CHAT_STYLES, CHAT_STYLE_LABELS } from '../../shared/constants.js';
 import type { ChatAiProvider, ChatStyle } from '../../shared/constants.js';
@@ -535,7 +534,7 @@ export function Chatbot(): ReactNode {
             ) : null}
           </div>
 
-          {effectiveMode === 'teaching' && providers.length > 0 ? (
+          {effectiveMode === 'teaching' ? (
             <div className="chat-controls chat-model">
               <AiProviderPicker
                 label="Chat model"
@@ -543,10 +542,8 @@ export function Chatbot(): ReactNode {
                 provider={provider}
                 onSelect={selectProvider}
                 disabled={busy}
+                onSetup={() => setOpen(false)}
               />
-              {!providers.includes('nvidia') ? (
-                <Link to="/settings?ai=nvidia" onClick={() => setOpen(false)}>NVIDIA setup</Link>
-              ) : null}
               {provider === 'nvidia' && nvidiaTrial ? (
                 <p className="chat-meta">Inkling 2 Small trial. Use sample prompts only.</p>
               ) : null}
