@@ -1192,3 +1192,11 @@
 }
 
 .chat-input button:disabled { opacity: 0.5; cursor: not-allowed; }
+
+/* Teacher tasks */
+.task-list { list-style: none; padding-inline-start: 0; }
+.task-row { align-items: flex-start; padding-block: var(--space-2); }
+.task-row .grow { min-width: 0; overflow-wrap: anywhere; }
+.task-title-done { text-decoration: line-through; }
+.task-notes { margin-block-start: var(--space-1); }
+.task-notes p { white-space: pre-wrap; overflow-wrap: anywhere; }

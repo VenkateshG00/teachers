@@ -3,8 +3,9 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { api } from '../lib/api.js';
-import { Button, Callout, Card, EmptyState, SelectField, SkeletonLines, TextField } from '../components/ui.js';
+import { Button, Callout, Card, Dialog, EmptyState, SelectField, SkeletonLines, TextArea, TextField } from '../components/ui.js';
 import { TASK_CATEGORIES } from '../../shared/api.js';
+import { LIMITS } from '../../shared/constants.js';
 
 interface Task {
   id: string;
@@ -31,6 +32,8 @@ export function TasksScreen(): ReactNode {
   const [title, setTitle] = useState('');
   const [category, setCategory] = useState<string>('other');
   const [dueDate, setDueDate] = useState('');
+  const [notes, setNotes] = useState('');
+  const [notesTask, setNotesTask] = useState<Task | null>(null);
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async (): Promise<void> => {
@@ -60,10 +63,11 @@ export function TasksScreen(): ReactNode {
         dueDate: dueDate || null,
         classId: null,
         lessonId: null,
-        notes: '',
+        notes: notes.trim(),
       });
       setTitle('');
       setDueDate('');
+      setNotes('');
       await load();
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'Could not add the task.');
@@ -87,6 +91,40 @@ export function TasksScreen(): ReactNode {
   const open = tasks.filter((t) => !t.completed);
   const done = tasks.filter((t) => t.completed);
 
+  const renderTask = (task: Task): ReactNode => (
+    <li key={task.id} className="row task-row">
+      <input
+        type="checkbox"
+        checked={task.completed}
+        onChange={() => void toggle(task)}
+        aria-label={`Mark "${task.title}" as ${task.completed ? 'not done' : 'done'}`}
+      />
+      <div className="grow">
+        <span className={task.completed ? 'task-title-done text-muted' : undefined}>{task.title}</span>
+        {!task.completed ? (
+          <div className="text-sm text-muted">
+            {CATEGORY_LABELS[task.category] ?? task.category}
+            {task.due_date ? ` · due ${task.due_date}` : ''}
+          </div>
+        ) : null}
+        {task.notes?.trim() ? (
+          <details className="task-notes">
+            <summary>Notes</summary>
+            <p>{task.notes}</p>
+          </details>
+        ) : null}
+      </div>
+      <Button
+        variant="ghost"
+        size="sm"
+        aria-label={`${task.notes?.trim() ? 'Edit' : 'Add'} notes for ${task.title}`}
+        onClick={() => setNotesTask(task)}
+      >
+        {task.notes?.trim() ? 'Edit notes' : 'Add notes'}
+      </Button>
+    </li>
+  );
+
   return (
     <div className="stack">
       <h1>Tasks</h1>
@@ -108,6 +146,7 @@ export function TasksScreen(): ReactNode {
             <TextField label="Due" type="date" value={dueDate} onChange={setDueDate} />
           </div>
         </div>
+        <TextArea label="Task notes (optional)" value={notes} onChange={setNotes} maxLength={LIMITS.noteChars} rows={2} />
         <Button variant="primary" onClick={() => void add()} loading={busy} disabled={!title.trim()}>
           Add task
         </Button>
@@ -129,50 +168,68 @@ export function TasksScreen(): ReactNode {
             {open.length === 0 ? (
               <p className="text-muted">Everything is done.</p>
             ) : (
-              <ul style={{ listStyle: 'none', paddingLeft: 0 }}>
-                {open.map((task) => (
-                  <li key={task.id} className="row" style={{ padding: 'var(--space-2) 0' }}>
-                    <input
-                      type="checkbox"
-                      checked={task.completed}
-                      onChange={() => void toggle(task)}
-                      aria-label={`Mark "${task.title}" as done`}
-                    />
-                    <span className="grow">
-                      {task.title}
-                      <br />
-                      <span className="text-sm text-muted">
-                        {CATEGORY_LABELS[task.category] ?? task.category}
-                        {task.due_date ? ` · due ${task.due_date}` : ''}
-                      </span>
-                    </span>
-                  </li>
-                ))}
-              </ul>
+              <ul className="task-list">{open.map(renderTask)}</ul>
             )}
           </Card>
 
           {done.length > 0 ? (
             <Card title={`Done (${done.length})`}>
-              <ul style={{ listStyle: 'none', paddingLeft: 0 }}>
-                {done.slice(0, 20).map((task) => (
-                  <li key={task.id} className="row" style={{ padding: 'var(--space-2) 0' }}>
-                    <input
-                      type="checkbox"
-                      checked
-                      onChange={() => void toggle(task)}
-                      aria-label={`Mark "${task.title}" as not done`}
-                    />
-                    <span className="grow text-muted" style={{ textDecoration: 'line-through' }}>
-                      {task.title}
-                    </span>
-                  </li>
-                ))}
-              </ul>
+              <ul className="task-list">{done.slice(0, 20).map(renderTask)}</ul>
             </Card>
           ) : null}
         </>
       )}
+      {notesTask ? (
+        <TaskNotesDialog
+          key={notesTask.id}
+          task={notesTask}
+          onClose={() => setNotesTask(null)}
+          onSaved={(notes) => {
+            setTasks((current) => current.map((task) => task.id === notesTask.id ? { ...task, notes } : task));
+            setNotesTask(null);
+          }}
+        />
+      ) : null}
     </div>
+  );
+}
+
+function TaskNotesDialog({ task, onClose, onSaved }: {
+  task: Task;
+  onClose: () => void;
+  onSaved: (notes: string) => void;
+}): ReactNode {
+  const [notes, setNotes] = useState(task.notes ?? '');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const save = async (): Promise<void> => {
+    setBusy(true);
+    setError(null);
+    try {
+      const response = await api.patch<{ task: Task }>(`/api/tasks/${task.id}`, { notes: notes.trim() });
+      onSaved(response.task.notes);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'Could not save the task notes.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Dialog
+      open
+      title={`Notes for ${task.title}`}
+      onClose={() => { if (!busy) onClose(); }}
+      footer={
+        <>
+          <Button variant="ghost" disabled={busy} onClick={onClose}>Cancel</Button>
+          <Button variant="primary" loading={busy} onClick={() => void save()}>Save notes</Button>
+        </>
+      }
+    >
+      {error ? <Callout tone="danger">{error}</Callout> : null}
+      <TextArea label="Task notes" value={notes} onChange={setNotes} disabled={busy} maxLength={LIMITS.noteChars} rows={5} />
+    </Dialog>
   );
 }

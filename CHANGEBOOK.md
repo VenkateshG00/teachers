@@ -14,6 +14,11 @@ if it were finished; [docs/STATUS.md](docs/STATUS.md) holds the full picture.
 
 ## [Unreleased]
 
+### Added — notes on teacher tasks
+
+Teachers can add notes when they create a task and edit or clear them later.
+Notes can be expanded on both open and completed tasks.
+
 ### Fixed — pasted NVIDIA API keys
 
 Settings removes invisible clipboard marks and surrounding quotes from NVIDIA

@@ -21,6 +21,26 @@ test, the test is named.
 
 ## 1. Verification actually performed
 
+### Teacher task notes · 2026-12-08
+
+- **Verified locally.** `npm run verify` passed 908 tests (lint, both
+  TypeScript projects, the full unit/integration suite, and the production
+  build) with this change in place.
+- **Implemented, not verified by any test.** Add, expand, edit and clear
+  notes on a task, built on the existing `PATCH /api/tasks/:id` endpoint and
+  its pre-existing `.strict()` schema (`notes` already accepted, now
+  reachable from the UI). No automated test — unit, integration or
+  browser — exercises this screen; none existed before this change and
+  none was added with it. A prior note here claimed a Chromium check at 390
+  CSS pixels; no such test is in the repository and none was run, so that
+  claim is removed as unsubstantiated rather than left standing.
+- **Needs the owner.** A real sign-in and a look at Tasks on a phone-width
+  screen — the one check this entry cannot make for itself without browser
+  credentials (`E2E_EMAIL`/`E2E_PASSWORD`), which are not set in this
+  environment.
+- **Pending.** The update is local. Timed task push reminders are a separate
+  milestone after checking installed-PWA push delivery during the classroom pilot.
+
 ### NVIDIA setup and provider choices · 2026-12-07
 
 - **Implemented.** Every online teacher AI tool shows Groq and NVIDIA.
