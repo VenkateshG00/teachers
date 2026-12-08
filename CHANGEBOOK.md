@@ -14,6 +14,39 @@ if it were finished; [docs/STATUS.md](docs/STATUS.md) holds the full picture.
 
 ## [Unreleased]
 
+### Added — a one-shot reminder on a task
+
+A teacher can set a date and time on a task's details and get a push
+notification at that moment, delivered by the same 15-minute cron sweep and
+VAPID push machinery the morning reminder already uses (migration 0036). It
+fires once: no recurrence, no snooze. Editing or clearing a fired reminder
+lets it fire again; completing a task drops any pending reminder, so it
+cannot resurface stale when the task is later reopened.
+
+Built with a fork writing and debugging the integration tests and the
+`code-review` skill reviewing the diff independently, in parallel with the
+implementation. The review caught four real bugs before this shipped: the
+reminder was claimed (and so permanently lost) before delivery was confirmed,
+rather than only after; a failure in one workspace's task-reminder step could
+abort the whole sweep, including every other workspace's unrelated morning
+reminder; `GET /api/push/status` counted a disabled subscription as evidence
+push was on; and the UI could show a reminder line on an already-completed
+task.
+
+### Fixed — a silent mass-assignment bug in two PATCH endpoints
+
+`UpdateTaskSchema` and `UpdateSubjectSchema` were both built as
+`CreateSchema.partial()`. zod re-applies a field's `.default()` when that
+field is omitted from the request rather than leaving it alone, which made
+every `PATCH /api/tasks/:id` that only sent `{ completed: true }` also
+silently reset that task's `category` to `'other'` and its due date, class
+link, lesson link and notes to empty — and every `PATCH /api/subjects/:id`
+that only sent `{ archived: true }` silently reset that subject's Telugu
+name and colour. Live since each endpoint shipped; caught only while writing
+a test for the reminder feature's own partial update, which was the first
+test either endpoint's PATCH body ever got. Both schemas are now hand-written
+with `.optional()` fields and no defaults.
+
 ### Added — notes on teacher tasks
 
 Teachers can add notes when they create a task and edit or clear them later.

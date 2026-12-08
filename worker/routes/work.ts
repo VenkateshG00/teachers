@@ -22,7 +22,7 @@ import { userClient } from '../supabase.js';
 import type { AuthedContext } from '../context.js';
 
 const TASK_FIELDS =
-  'id,title,category,due_date,class_id,lesson_id,notes,completed,completed_at,created_at';
+  'id,title,category,due_date,class_id,lesson_id,notes,remind_at,reminder_sent_at,completed,completed_at,created_at';
 const LOG_FIELDS =
   'id,class_id,subject_id,topic_id,term_id,lesson_id,taught_on,what_was_taught,what_worked,common_mistakes,next_step,created_at';
 
@@ -60,6 +60,7 @@ export function registerWorkRoutes(router: Router<AuthedContext>): void {
       class_id: input.classId,
       lesson_id: input.lessonId,
       notes: input.notes,
+      remind_at: input.remindAt,
     }, { select: TASK_FIELDS });
     return json({ task: row }, 201);
   });
@@ -76,11 +77,29 @@ export function registerWorkRoutes(router: Router<AuthedContext>): void {
     if (input.classId !== undefined) patch.class_id = input.classId;
     if (input.lessonId !== undefined) patch.lesson_id = input.lessonId;
     if (input.notes !== undefined) patch.notes = input.notes;
+    if (input.remindAt !== undefined) {
+      patch.remind_at = input.remindAt;
+      // A new or cleared reminder is allowed to fire again: without this, editing
+      // the time on an already-sent reminder would silently do nothing, because
+      // `app_claim_task_reminder` only ever claims a row once.
+      patch.reminder_sent_at = null;
+    }
     if (input.completed !== undefined) {
       patch.completed = input.completed;
       // The table's check constraint requires these to agree, so they are set
       // together rather than relying on the caller to send both.
       patch.completed_at = input.completed ? new Date().toISOString() : null;
+      // Completing a task drops any pending reminder, unless this same request
+      // also set one explicitly. Without this, a reminder set before the task
+      // was completed would sit dormant and then fire -- for a time that is by
+      // then stale -- the moment the task is later reopened, which is a worse
+      // surprise than simply losing it. Only on the true transition: reopening
+      // (`completed: false`) has nothing to clear that completing didn't
+      // already clear.
+      if (input.completed && input.remindAt === undefined) {
+        patch.remind_at = null;
+        patch.reminder_sent_at = null;
+      }
     }
     if (Object.keys(patch).length === 0) throw new ApiError('invalid_request');
 

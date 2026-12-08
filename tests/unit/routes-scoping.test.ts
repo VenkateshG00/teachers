@@ -505,3 +505,99 @@ describe('personal NVIDIA key setup', () => {
     await expect(decryptSecret(row.ciphertext, row.iv, secret, aad)).resolves.toBe(key);
   });
 });
+
+describe('PATCH /api/tasks/:id — the reminder business logic in the handler', () => {
+  function patchedRow(call: Capture): Record<string, unknown> {
+    const body = call.body;
+    expect(Array.isArray(body)).toBe(false);
+    return body as Record<string, unknown>;
+  }
+
+  it('a new remindAt resets reminder_sent_at, so an edited reminder can fire again', async () => {
+    const result = await callRoute({
+      method: 'PATCH',
+      path: `/api/tasks/${IDS.task}`,
+      role: 'teacher',
+      body: { remindAt: '2026-12-10T09:00:00.000Z' },
+      reply: () => ({ rows: [{ id: IDS.task }] }),
+    });
+    expect(result.status).toBe(200);
+    const row = patchedRow(result.one('tasks'));
+    expect(row.remind_at).toBe('2026-12-10T09:00:00.000Z');
+    expect(row.reminder_sent_at).toBeNull();
+  });
+
+  it('clearing a reminder also clears reminder_sent_at', async () => {
+    const result = await callRoute({
+      method: 'PATCH',
+      path: `/api/tasks/${IDS.task}`,
+      role: 'teacher',
+      body: { remindAt: null },
+      reply: () => ({ rows: [{ id: IDS.task }] }),
+    });
+    const row = patchedRow(result.one('tasks'));
+    expect(row.remind_at).toBeNull();
+    expect(row.reminder_sent_at).toBeNull();
+  });
+
+  it('completing a task drops any pending reminder', async () => {
+    /*
+     * Without this, a reminder set before the task was completed sits
+     * dormant and fires -- for a time that is by then stale -- the moment
+     * the task is reopened. See worker/routes/work.ts.
+     */
+    const result = await callRoute({
+      method: 'PATCH',
+      path: `/api/tasks/${IDS.task}`,
+      role: 'teacher',
+      body: { completed: true },
+      reply: () => ({ rows: [{ id: IDS.task }] }),
+    });
+    const row = patchedRow(result.one('tasks'));
+    expect(row.completed).toBe(true);
+    expect(row.remind_at).toBeNull();
+    expect(row.reminder_sent_at).toBeNull();
+  });
+
+  it('completing a task does not clobber a reminder also set in the same request', async () => {
+    const result = await callRoute({
+      method: 'PATCH',
+      path: `/api/tasks/${IDS.task}`,
+      role: 'teacher',
+      body: { completed: true, remindAt: '2026-12-10T09:00:00.000Z' },
+      reply: () => ({ rows: [{ id: IDS.task }] }),
+    });
+    const row = patchedRow(result.one('tasks'));
+    expect(row.remind_at).toBe('2026-12-10T09:00:00.000Z');
+    expect(row.reminder_sent_at).toBeNull();
+  });
+
+  it('reopening a task touches neither reminder column', async () => {
+    const result = await callRoute({
+      method: 'PATCH',
+      path: `/api/tasks/${IDS.task}`,
+      role: 'teacher',
+      body: { completed: false },
+      reply: () => ({ rows: [{ id: IDS.task }] }),
+    });
+    const row = patchedRow(result.one('tasks'));
+    expect('remind_at' in row).toBe(false);
+    expect('reminder_sent_at' in row).toBe(false);
+  });
+
+  it('reminderSentAt in the body is rejected outright, not ignored', async () => {
+    /*
+     * The mass-assignment guard (AGENTS.md rule 2): a teacher must not be able
+     * to forge "this reminder was already sent" themselves. UpdateTaskSchema
+     * has no such field, and it is `.strict()`.
+     */
+    const result = await callRoute({
+      method: 'PATCH',
+      path: `/api/tasks/${IDS.task}`,
+      role: 'teacher',
+      body: { reminderSentAt: '2026-01-01T00:00:00.000Z' },
+    });
+    expect(result.status).toBe(400);
+    expect(result.calls).toHaveLength(0);
+  });
+});

@@ -685,7 +685,13 @@ export function registerMeRoutes(router: Router<AuthedContext>): void {
     const db = userClient(ctx.principal, ctx.env);
     const rows = await db.select('push_subscriptions', {
       select: 'id,reminder_time,enabled,failure_count,last_success_at,created_at',
-      filters: [['user_id', 'eq', ctx.principal.user.userId]],
+      // Only ENABLED rows: a disabled one (expired, or too many failures) will
+      // not receive anything, and a caller asking "is push on for me" wants
+      // that answer, not a dead row that happens to still exist.
+      filters: [
+        ['user_id', 'eq', ctx.principal.user.userId],
+        ['enabled', 'eq', true],
+      ],
       limit: 10,
     });
     return json({ available: true, subscriptions: rows });

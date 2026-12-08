@@ -115,7 +115,7 @@ Full code table from `ERROR_CODES` and `ERROR_MESSAGES`:
 | `quiz_has_results`       | 409    | This quiz has recorded class results, so it is part of the term’s record. Archive it instead — it stays out of your way and the results stay accurate. |
 | `already_exists`         | 409    | That already exists.                                                                                                                                   |
 | `rate_limited`           | 429    | Too many requests. Please wait a moment and try again.                                                                                                 |
-| `ai_quota_exhausted`     | 429    | The school’s daily AI cap has been reached. Planning, editing and saved lessons still work.                                                              |
+| `ai_quota_exhausted`     | 429    | The school’s daily AI cap has been reached. Planning, editing and saved lessons still work.                                                            |
 | `ai_busy`                | 429    | The school's AI is busy right now. Try again in a minute — planning, editing and saved lessons still work.                                             |
 | `internal_error`         | 500    | Something went wrong. Please try again.                                                                                                                |
 | `ai_invalid_output`      | 502    | The AI returned something unusable. Try again or write the section yourself.                                                                           |
@@ -421,9 +421,11 @@ true` rewrites the timestamp on each call.
 - **Response `200`.** `{ available: false, subscriptions: [] }` when
   `capabilities.push` is false — a normal `200`, not an error. Otherwise
   `{ available: true, subscriptions: [{ id, reminder_time, enabled, failure_count,
-last_success_at, created_at }] }`, capped at 10 rows. The `endpoint`, `p256dh` and
-  `auth` values are **not** selected, so the per-browser secrets never return to the
-  client.
+last_success_at, created_at }] }`, capped at 10 rows and filtered to `enabled = true` —
+  a disabled row (expired, or retired after repeated failures) will not receive
+  anything, so it is not counted as "subscribed" (migration 0036). The `endpoint`,
+  `p256dh` and `auth` values are **not** selected, so the per-browser secrets never
+  return to the client.
 
 ### `GET /api/quotes`
 
@@ -558,11 +560,17 @@ code: 2–40 lowercased, `^[a-z0-9][a-z0-9_-]*$`, visibility?: 'private'|'shared
   `visibility = 'private'` in its `WITH CHECK`, so a teacher cannot promote their
   subject into the catalogue.
 - **Path.** `id` — uuid.
-- **Request body.** `UpdateSubjectSchema` — `CreateSubjectSchema.partial()` extended with
-  `archived?: boolean`, `.strict()`. The handler builds its patch from an explicit
-  allowlist of `name`, `nameTe`, `colour` and `archived`; `code` and `visibility` are
-  accepted by the schema but **silently ignored**, so a subject's code cannot be changed
-  through this endpoint.
+- **Request body.** `UpdateSubjectSchema` — **hand-written, not**
+  `CreateSubjectSchema.partial()`: zod re-applies a field's `.default()` when it is
+  omitted, which made archiving a subject (`{ archived: true }` alone) also silently
+  reset `nameTe` and `colour` to their create-time defaults (found while building
+  migration 0036's per-task reminders, which hit the identical bug in
+  `UpdateTaskSchema`; see the comment in `shared/api.ts`). The schema now declares
+  exactly the fields the handler's allowlist reads — `name?`, `nameTe?`, `colour?`,
+  `archived?: boolean` — each `.optional()` with no default, `.strict()`. `code` and
+  `visibility` are no longer accepted at all: they were previously accepted by the
+  schema and then silently ignored by the handler's allowlist, so a subject's code
+  could never be changed through this endpoint either way.
 - **Response `200`.** `{ subject: { … } }`.
 - **Errors.** `400 invalid_request` when the patch is empty. `404 not_found` when no row
   matched — which covers both a missing row and one RLS hid.
@@ -1126,7 +1134,7 @@ Registered by `registerWorkRoutes` in
 - **Permission.** Owner — `tasks_select_own`.
 - **Query.** `ListQuerySchema`; uses `classId`, `limit`, `offset`.
 - **Response `200`.** `{ tasks: [{ id, title, category, due_date, class_id, lesson_id,
-notes, completed, completed_at, created_at }] }`, ordered
+notes, remind_at, reminder_sent_at, completed, completed_at, created_at }] }`, ordered
   `completed.asc,due_date.asc,created_at.desc` — so open tasks come first and the sort
   matches `tasks_owner_idx`.
 
@@ -1134,21 +1142,34 @@ notes, completed, completed_at, created_at }] }`, ordered
 
 - **Request body.** `CreateTaskSchema`: `{ title: 1–200, category?: 'worksheet_prep'|
 'marking'|'school_event'|'meeting'|'follow_up'|'other' (default 'other'), dueDate?:
-date|null, classId?: uuid|null, lessonId?: uuid|null, notes?: ≤5000 }`, `.strict()`.
+date|null, classId?: uuid|null, lessonId?: uuid|null, notes?: ≤5000, remindAt?:
+ISO datetime|null (default null) }`, `.strict()`.
 - **Response `201`.** `{ task: { … } }`.
 - **Idempotency.** Not idempotent; no unique key.
 
 ### `PATCH /api/tasks/:id`
 
-- **Request body.** `UpdateTaskSchema` — `CreateTaskSchema.partial()` extended with
-  `completed?: boolean`, `.strict()`.
+- **Request body.** `UpdateTaskSchema` — **hand-written, not**
+  `CreateTaskSchema.partial()`: zod re-applies a field's `.default()` when it is
+  omitted, which would make an update that only sends `{ completed: true }` also
+  reset `category`, `dueDate`, `classId`, `lessonId`, `notes` and `remindAt` to their
+  create-time defaults (found and fixed as part of migration 0036; see the comment
+  in `shared/api.ts`). Every field is `.optional()` with no default, plus
+  `completed?: boolean`; `.strict()`. There is no `reminderSentAt` field — the sweep
+  is the only writer of that column, via `app_claim_task_reminder`.
 - **Response `200`.** `{ task: { … } }`.
 - **Errors.** `400 invalid_request` on an empty patch. `404 not_found` when no row
   matched.
-- **Side effects.** When `completed` is present the handler sets `completed_at` **in the
-  same patch** — the current timestamp for `true`, `null` for `false` — because the
-  `tasks_completed_pair` CHECK requires the two to agree and the caller is not trusted to
-  send both.
+- **Side effects.**
+  - When `completed` is present the handler sets `completed_at` **in the same patch**
+    — the current timestamp for `true`, `null` for `false` — because the
+    `tasks_completed_pair` CHECK requires the two to agree and the caller is not
+    trusted to send both. Completing a task (`completed: true`, with no `remindAt` in
+    the same request) also clears `remind_at` and `reminder_sent_at`, so a reminder
+    set before completion cannot resurface — firing for a stale time — if the task is
+    later reopened.
+  - When `remindAt` is present the handler also resets `reminder_sent_at` to `null`,
+    so editing or clearing an already-fired reminder lets it fire again.
 - **Idempotency.** Idempotent except that re-completing an already-complete task rewrites
   `completed_at`.
 

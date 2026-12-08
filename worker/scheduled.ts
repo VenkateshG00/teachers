@@ -23,8 +23,10 @@
 import type { Config, Env } from './env.js';
 import type { Logger } from './log.js';
 import { serviceClient } from './supabase.js';
+import type { SupabaseClient } from './supabase.js';
 import { zonedParts, minutesOfDay } from '../shared/time.js';
 import { sendPushNotification } from './push/vapid.js';
+import type { PushResult } from './push/vapid.js';
 import { weekdayFromIsoDow } from '../shared/constants.js';
 import type { Weekday } from '../shared/constants.js';
 
@@ -223,6 +225,175 @@ interface SubscriptionRow {
   enabled: boolean;
 }
 
+interface TaskDueRow {
+  id: string;
+  workspace_id: string;
+  owner_id: string;
+}
+
+/**
+ * Sends one push payload to one device and reconciles `push_subscriptions`
+ * with the outcome -- the bookkeeping the morning reminder and the task
+ * reminder both need identically, so it is written once rather than twice.
+ * Returns the raw result so each caller can still record its own outcome
+ * (the morning reminder writes it into `reminder_runs`; the task reminder,
+ * with no such table, does not).
+ */
+async function deliverPush(
+  db: SupabaseClient,
+  env: Env,
+  subscription: Pick<SubscriptionRow, 'id' | 'endpoint' | 'p256dh' | 'auth'>,
+  payload: string,
+): Promise<PushResult> {
+  const result = await sendPushNotification(
+    { endpoint: subscription.endpoint, p256dh: subscription.p256dh, auth: subscription.auth },
+    payload,
+    {
+      publicKey: env.VAPID_PUBLIC_KEY!,
+      privateKey: env.VAPID_PRIVATE_KEY!,
+      subject: env.VAPID_SUBJECT!,
+    },
+  );
+
+  if (result.ok) {
+    await db.update('push_subscriptions', {
+      last_success_at: new Date().toISOString(),
+      failure_count: 0,
+    }, { filters: [['id', 'eq', subscription.id]], select: 'id' });
+    return result;
+  }
+
+  if (result.expired) {
+    // The browser discarded this subscription; stop trying.
+    await db.update('push_subscriptions', { enabled: false }, {
+      filters: [['id', 'eq', subscription.id]],
+      select: 'id',
+    });
+  } else {
+    // A transient failure. The counter need not be exact, so a read-modify-write
+    // is fine here, and the subscription is retired after repeated failures
+    // rather than retried every morning forever.
+    const [row] = await db.select<{ failure_count: number }>('push_subscriptions', {
+      select: 'failure_count',
+      filters: [['id', 'eq', subscription.id]],
+      limit: 1,
+    });
+    const failures = (row?.failure_count ?? 0) + 1;
+    await db.update(
+      'push_subscriptions',
+      { failure_count: failures, enabled: failures < 10 },
+      { filters: [['id', 'eq', subscription.id]], select: 'id' },
+    );
+  }
+  return result;
+}
+
+/**
+ * Task reminders, one workspace at a time -- called from inside
+ * `runReminderSweep`'s workspace loop so it can reuse that loop's
+ * already-fetched `activeUsers` set rather than re-querying membership.
+ *
+ * Unlike the morning reminder, this has no teaching-day or holiday check: a
+ * teacher asked to be reminded about one task at one moment, not "on the next
+ * teaching day", so it owes no deference to the timetable.
+ */
+async function runTaskReminderSweep(
+  db: SupabaseClient,
+  env: Env,
+  config: Config,
+  log: Logger,
+  workspaceId: string,
+  activeUsers: Set<string>,
+): Promise<{ sent: number; skipped: number; failed: number }> {
+  let sent = 0;
+  let skipped = 0;
+  let failed = 0;
+
+  const due = await db.select<TaskDueRow>('tasks', {
+    select: 'id,workspace_id,owner_id',
+    filters: [
+      ['workspace_id', 'eq', workspaceId],
+      ['remind_at', 'lte', new Date().toISOString()],
+      ['reminder_sent_at', 'is', null],
+      ['completed', 'eq', false],
+    ],
+    limit: 50,
+  });
+
+  for (const task of due) {
+    if (!activeUsers.has(task.owner_id)) {
+      skipped += 1;
+      continue;
+    }
+
+    // Exactly one caller claims this task, however many invocations overlap.
+    const claimed = await db.rpc<boolean>('app_claim_task_reminder', { p_task: task.id });
+    if (!claimed) {
+      skipped += 1;
+      continue;
+    }
+
+    const subscriptions = await db.select<SubscriptionRow>('push_subscriptions', {
+      select: 'id,endpoint,p256dh,auth',
+      filters: [
+        ['workspace_id', 'eq', workspaceId],
+        ['user_id', 'eq', task.owner_id],
+        ['enabled', 'eq', true],
+      ],
+      limit: 10,
+    });
+
+    let delivered = false;
+    if (subscriptions.length > 0) {
+      // The payload stays generic for the same reason the morning reminder's
+      // does: a push payload sits on a lock screen, where the task's own title
+      // does not belong (brief §6, security check 35).
+      const payload = JSON.stringify({
+        title: config.appName,
+        body: 'You asked to be reminded about a task. Open Tasks to see it.',
+        url: '/tasks',
+        tag: `task-${task.id}`,
+      });
+
+      for (const subscription of subscriptions) {
+        const result = await deliverPush(db, env, subscription, payload);
+        delivered = delivered || result.ok;
+      }
+    }
+
+    if (delivered) {
+      sent += 1;
+      continue;
+    }
+
+    /*
+     * Nothing was actually delivered -- no enabled device, or every send
+     * failed -- so the claim above is undone. Leaving `reminder_sent_at` set
+     * here would be the lost-forever bug this whole function exists to
+     * avoid: a push failure is routine (a cold push service, a device that
+     * just uninstalled, a teacher who hasn't granted permission yet), and
+     * this is a ONE-SHOT reminder with no other retry path. The only
+     * process that could be racing this undo is a second cron invocation,
+     * and it cannot be running this same claimed task -- `app_claim_task_reminder`
+     * already gave this caller exclusive ownership of it.
+     *
+     * The honest limit: a task whose owner never has an enabled subscription
+     * is retried every tick, forever, with no backoff -- the same batch of 50
+     * rows this query can return. Acceptable at one school's worth of tasks;
+     * worth revisiting only if `tasks_due_reminder_idx` (migration 0036) ever
+     * shows up as large in practice.
+     */
+    if (subscriptions.length === 0) skipped += 1; else failed += 1;
+    await db.update('tasks', { reminder_sent_at: null }, {
+      filters: [['id', 'eq', task.id]],
+      select: 'id',
+    });
+  }
+
+  log.info({ note: 'task reminder sweep', count: sent, skipped, failed });
+  return { sent, skipped, failed };
+}
+
 export async function runReminderSweep(
   env: Env,
   config: Config,
@@ -271,7 +442,34 @@ export async function runReminderSweep(
     const here = zonedParts(now, workspace.timezone);
     const weekday = here.weekday;
 
-    // Not a teaching day for this school: nothing to remind anybody about.
+    // Only ACTIVE members get reminders. A suspended teacher stops receiving them
+    // without any separate cleanup step. Computed before either reminder kind,
+    // because a task reminder owes no deference to the timetable below and must
+    // not be skipped by the morning reminder's own early exits.
+    const members = await db.select<{ user_id: string }>('memberships', {
+      select: 'user_id',
+      filters: [
+        ['workspace_id', 'eq', workspace.id],
+        ['status', 'eq', 'active'],
+      ],
+      limit: 200,
+    });
+    const activeUsers = new Set(members.map((m) => m.user_id));
+
+    // Own try/catch, same reason the trash purge above has one: this shares a
+    // tick with every other workspace's morning reminder, and one workspace's
+    // malformed subscription or network error must not cost every other
+    // workspace theirs.
+    try {
+      const taskResult = await runTaskReminderSweep(db, env, config, log, workspace.id, activeUsers);
+      sent += taskResult.sent;
+      skipped += taskResult.skipped;
+      failed += taskResult.failed;
+    } catch (error) {
+      log.exception({ code: 'task_reminder.sweep_failed' }, error);
+    }
+
+    // Not a teaching day for this school: nothing else to remind anybody about.
     if (!workspace.teaching_days.includes(weekday)) {
       skipped += 1;
       continue;
@@ -299,18 +497,6 @@ export async function runReminderSweep(
       limit: 200,
     });
     if (subscriptions.length === 0) continue;
-
-    // Only ACTIVE members get reminders. A suspended teacher stops receiving them
-    // without any separate cleanup step.
-    const members = await db.select<{ user_id: string }>('memberships', {
-      select: 'user_id',
-      filters: [
-        ['workspace_id', 'eq', workspace.id],
-        ['status', 'eq', 'active'],
-      ],
-      limit: 200,
-    });
-    const activeUsers = new Set(members.map((m) => m.user_id));
 
     for (const subscription of subscriptions) {
       if (!activeUsers.has(subscription.user_id)) {
@@ -349,55 +535,17 @@ export async function runReminderSweep(
         tag: `today-${here.date}`,
       });
 
-      const result = await sendPushNotification(
-        {
-          endpoint: subscription.endpoint,
-          p256dh: subscription.p256dh,
-          auth: subscription.auth,
-        },
-        payload,
-        {
-          publicKey: env.VAPID_PUBLIC_KEY!,
-          privateKey: env.VAPID_PRIVATE_KEY!,
-          subject: env.VAPID_SUBJECT!,
-        },
-      );
+      const result = await deliverPush(db, env, subscription, payload);
 
       if (result.ok) {
         sent += 1;
-        await db.update('push_subscriptions', {
-          last_success_at: new Date().toISOString(),
-          failure_count: 0,
-        }, { filters: [['id', 'eq', subscription.id]], select: 'id' });
         continue;
       }
 
       failed += 1;
 
-      if (result.expired) {
-        // The browser discarded this subscription; stop trying.
-        await db.update('push_subscriptions', { enabled: false }, {
-          filters: [['id', 'eq', subscription.id]],
-          select: 'id',
-        });
-      } else {
-        // A transient failure. The counter need not be exact, so a
-        // read-modify-write is fine here, and the subscription is retired after
-        // repeated failures rather than retried every morning forever.
-        const [row] = await db.select<{ failure_count: number }>('push_subscriptions', {
-          select: 'failure_count',
-          filters: [['id', 'eq', subscription.id]],
-          limit: 1,
-        });
-        const failures = (row?.failure_count ?? 0) + 1;
-        await db.update(
-          'push_subscriptions',
-          { failure_count: failures, enabled: failures < 10 },
-          { filters: [['id', 'eq', subscription.id]], select: 'id' },
-        );
-      }
-
       // Record the attempt's real outcome, overwriting the optimistic 'sent'.
+      // `deliverPush` has already reconciled `push_subscriptions` itself.
       await db.update('reminder_runs', { status: 'failed', detail: `status ${result.status}` }, {
         filters: [
           ['subscription_id', 'eq', subscription.id],

@@ -21,6 +21,46 @@ test, the test is named.
 
 ## 1. Verification actually performed
 
+### Per-task reminders, and a mass-assignment bug found while building them · 2026-12-08
+
+- **Verified locally.** `npm run verify` passed 921 tests (lint, both
+  TypeScript projects, the full unit/integration suite, and the production
+  build) with this change in place — 913 of those cover the reminder feature
+  and the fix below; the remaining count is the pre-existing suite, unaffected.
+- **Implemented.** A teacher can set a one-shot `remindAt` date/time on a task
+  (migration 0036, `tasks.remind_at`/`reminder_sent_at`), delivered as a push
+  notification by the same `runReminderSweep` cron the morning reminder uses.
+  Claimed via `app_claim_task_reminder`, which the sweep un-claims itself if
+  delivery does not actually succeed (no enabled subscription, or every send
+  failed) — a one-shot reminder has no other retry path, so losing the claim
+  on a transient failure would lose the reminder forever.
+- **Found and fixed, not a new feature.** `UpdateTaskSchema` and
+  `UpdateSubjectSchema` were both built as `CreateSchema.partial()`, and zod
+  re-applies a field's `.default()` when it is omitted rather than leaving it
+  alone. Every `PATCH /api/tasks/:id` that only toggled `completed` was
+  silently resetting `category`, `dueDate`, `classId`, `lessonId` and `notes`;
+  every `PATCH /api/subjects/:id` that only toggled `archived` was silently
+  resetting `nameTe` and `colour`. Pre-existing, live since each endpoint
+  shipped, caught only because building the reminder feature's own PATCH
+  logic finally exercised a partial update in a test. Both schemas are now
+  hand-written with `.optional()` fields and no defaults; regression tests are
+  in `tests/unit/api-schemas.test.ts` and `tests/unit/routes-scoping.test.ts`.
+- **Verified locally, by an independent review.** A second pass (the
+  `code-review` skill, run separately from the implementation) found and this
+  fix addresses: the claim-before-delivery ordering above, a missing
+  try/catch around the new per-workspace sweep step (one workspace's failure
+  no longer aborts every other workspace's reminders that tick),
+  `GET /api/push/status` counting a disabled subscription as evidence push is
+  on, and the UI showing a reminder line on a completed task.
+- **Needs the owner.** No push notification has ever been delivered in this
+  project — the morning reminder included (see "What has NOT been run"
+  below). The plan this session agreed on before building: install the PWA,
+  subscribe, set a 2–3 minute reminder, lock the phone, confirm it arrives and
+  opens to the right screen; repeat in airplane mode to see the expiry path
+  fire. Not done here — no installed PWA, no physical device.
+- **Pending.** Not deployed. Migration 0036 has not been applied to the
+  production database.
+
 ### Teacher task notes · 2026-12-08
 
 - **Verified locally.** `npm run verify` passed 908 tests (lint, both

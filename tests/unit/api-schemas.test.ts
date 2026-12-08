@@ -25,6 +25,8 @@ import {
   UpdateSchoolSettingsSchema,
   UpdateSlotSchema,
   UpdateTopicSchema,
+  UpdateTaskSchema,
+  UpdateSubjectSchema,
 } from '../../shared/api.js';
 import { LIMITS } from '../../shared/constants.js';
 
@@ -354,4 +356,30 @@ describe('personal AI key input', () => {
       expect(SetAiKeySchema.safeParse({ provider: 'nvidia', apiKey }).success).toBe(false);
     },
   );
+});
+
+describe('omitted-means-unchanged, not omitted-means-default', () => {
+  /*
+   * zod re-applies a field's `.default()` when the key is absent from the
+   * input, which means an Update schema built as `CreateSchema.partial()`
+   * does NOT make a defaulted field optional in the sense a route handler's
+   * `if (input.field !== undefined) patch.field = ...` relies on -- it makes
+   * "omitted" indistinguishable from "explicitly set to the default". Found
+   * while building per-task reminders: `UpdateTaskSchema` was built exactly
+   * this way, and toggling a task's `completed` box alone was silently
+   * wiping its category, due date, class, lesson link and notes on every
+   * save. `UpdateSubjectSchema` had the same defect for `nameTe` and
+   * `colour`, on every archive/unarchive. Both are now hand-written with
+   * `.optional()` and no `.default()`; this is the regression test for that
+   * class of bug, not just these two fields.
+   */
+  it('UpdateTaskSchema leaves every field but the one sent as undefined', () => {
+    const parsed = UpdateTaskSchema.parse({ completed: true });
+    expect(parsed).toEqual({ completed: true });
+  });
+
+  it('UpdateSubjectSchema leaves every field but the one sent as undefined', () => {
+    const parsed = UpdateSubjectSchema.parse({ archived: true });
+    expect(parsed).toEqual({ archived: true });
+  });
 });

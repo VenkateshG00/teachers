@@ -14,6 +14,24 @@ interface Task {
   due_date: string | null;
   completed: boolean;
   notes: string;
+  remind_at: string | null;
+  reminder_sent_at: string | null;
+}
+
+/** For a `datetime-local` input: local wall-clock, no timezone suffix. */
+function toLocalInputValue(iso: string): string {
+  const date = new Date(iso);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+function formatReminder(iso: string): string {
+  return new Date(iso).toLocaleString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  });
 }
 
 const CATEGORY_LABELS: Record<string, string> = {
@@ -33,7 +51,7 @@ export function TasksScreen(): ReactNode {
   const [category, setCategory] = useState<string>('other');
   const [dueDate, setDueDate] = useState('');
   const [notes, setNotes] = useState('');
-  const [notesTask, setNotesTask] = useState<Task | null>(null);
+  const [detailsTask, setDetailsTask] = useState<Task | null>(null);
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async (): Promise<void> => {
@@ -113,14 +131,17 @@ export function TasksScreen(): ReactNode {
             <p>{task.notes}</p>
           </details>
         ) : null}
+        {!task.completed && task.remind_at && !task.reminder_sent_at ? (
+          <div className="text-sm text-muted">Reminder: {formatReminder(task.remind_at)}</div>
+        ) : null}
       </div>
       <Button
         variant="ghost"
         size="sm"
-        aria-label={`${task.notes?.trim() ? 'Edit' : 'Add'} notes for ${task.title}`}
-        onClick={() => setNotesTask(task)}
+        aria-label={`Task details for ${task.title}`}
+        onClick={() => setDetailsTask(task)}
       >
-        {task.notes?.trim() ? 'Edit notes' : 'Add notes'}
+        Details
       </Button>
     </li>
   );
@@ -179,14 +200,14 @@ export function TasksScreen(): ReactNode {
           ) : null}
         </>
       )}
-      {notesTask ? (
-        <TaskNotesDialog
-          key={notesTask.id}
-          task={notesTask}
-          onClose={() => setNotesTask(null)}
-          onSaved={(notes) => {
-            setTasks((current) => current.map((task) => task.id === notesTask.id ? { ...task, notes } : task));
-            setNotesTask(null);
+      {detailsTask ? (
+        <TaskDetailsDialog
+          key={detailsTask.id}
+          task={detailsTask}
+          onClose={() => setDetailsTask(null)}
+          onSaved={(saved) => {
+            setTasks((current) => current.map((task) => task.id === detailsTask.id ? { ...task, ...saved } : task));
+            setDetailsTask(null);
           }}
         />
       ) : null}
@@ -194,23 +215,44 @@ export function TasksScreen(): ReactNode {
   );
 }
 
-function TaskNotesDialog({ task, onClose, onSaved }: {
+function TaskDetailsDialog({ task, onClose, onSaved }: {
   task: Task;
   onClose: () => void;
-  onSaved: (notes: string) => void;
+  onSaved: (saved: Pick<Task, 'notes' | 'remind_at' | 'reminder_sent_at'>) => void;
 }): ReactNode {
   const [notes, setNotes] = useState(task.notes ?? '');
+  const [reminder, setReminder] = useState(task.remind_at ? toLocalInputValue(task.remind_at) : '');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [pushAvailable, setPushAvailable] = useState(true);
+
+  useEffect(() => {
+    api
+      .get<{ available: boolean; subscriptions: unknown[] }>('/api/push/status')
+      .then((status) => setPushAvailable(status.available && status.subscriptions.length > 0))
+      .catch(() => setPushAvailable(true)); // Unknown is not the same as "off"; do not warn on a guess.
+  }, []);
 
   const save = async (): Promise<void> => {
     setBusy(true);
     setError(null);
     try {
-      const response = await api.patch<{ task: Task }>(`/api/tasks/${task.id}`, { notes: notes.trim() });
-      onSaved(response.task.notes);
+      // An empty value clears the reminder; `new Date(local).toISOString()`
+      // interprets the input in the device's own timezone, which this
+      // single-school product treats as the school's -- see the plan note on
+      // why a datetime-local field, not a second timezone picker.
+      const remindAt = reminder ? new Date(reminder).toISOString() : null;
+      const response = await api.patch<{ task: Task }>(`/api/tasks/${task.id}`, {
+        notes: notes.trim(),
+        remindAt,
+      });
+      onSaved({
+        notes: response.task.notes,
+        remind_at: response.task.remind_at,
+        reminder_sent_at: response.task.reminder_sent_at,
+      });
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : 'Could not save the task notes.');
+      setError(caught instanceof Error ? caught.message : 'Could not save the task details.');
     } finally {
       setBusy(false);
     }
@@ -219,17 +261,34 @@ function TaskNotesDialog({ task, onClose, onSaved }: {
   return (
     <Dialog
       open
-      title={`Notes for ${task.title}`}
+      title={`Details for ${task.title}`}
       onClose={() => { if (!busy) onClose(); }}
       footer={
         <>
           <Button variant="ghost" disabled={busy} onClick={onClose}>Cancel</Button>
-          <Button variant="primary" loading={busy} onClick={() => void save()}>Save notes</Button>
+          <Button variant="primary" loading={busy} onClick={() => void save()}>Save</Button>
         </>
       }
     >
       {error ? <Callout tone="danger">{error}</Callout> : null}
       <TextArea label="Task notes" value={notes} onChange={setNotes} disabled={busy} maxLength={LIMITS.noteChars} rows={5} />
+      <TextField
+        label="Remind me at"
+        type="datetime-local"
+        value={reminder}
+        onChange={setReminder}
+        disabled={busy}
+        hint={
+          !pushAvailable
+            ? 'Notifications are not turned on for this device. Enable them in Settings first, or the reminder will not be delivered.'
+            : 'Leave blank for no reminder. Fires once, as a push notification.'
+        }
+      />
+      {reminder ? (
+        <Button variant="ghost" size="sm" disabled={busy} onClick={() => setReminder('')}>
+          Clear reminder
+        </Button>
+      ) : null}
     </Dialog>
   );
 }

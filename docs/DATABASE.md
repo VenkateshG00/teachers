@@ -121,8 +121,8 @@ One school. The product launches with a single row, but every table carries
 | `timezone`                 | `text`            | not null, default `'Asia/Kolkata'` |
 | `teaching_days`            | `weekday[]`       | not null, default Monday–Saturday  |
 | `default_language`         | `output_language` | not null, default `'en'`           |
-| `ai_per_teacher_per_day`   | `integer`         | default null, 0–500        |
-| `ai_per_workspace_per_day` | `integer`         | default null, 0–2000       |
+| `ai_per_teacher_per_day`   | `integer`         | default null, 0–500                |
+| `ai_per_workspace_per_day` | `integer`         | default null, 0–2000               |
 | `created_at`, `updated_at` | `timestamptz`     | not null, default `now()`          |
 
 These columns represent optional daily caps read by `app_ai_reserve`. The
@@ -212,21 +212,21 @@ Workspace-wide academic calendar, managed by the Super Admin.
 
 #### `syllabus_topics`
 
-| Column                     | Type           | Notes                                                                         |
-| -------------------------- | -------------- | ----------------------------------------------------------------------------- |
-| `id`                       | `uuid`         | PK                                                                            |
-| `workspace_id`             | `uuid`         | not null, FK → `workspaces` CASCADE                                           |
-| `owner_id`                 | `uuid`         | not null, FK → `auth.users` CASCADE                                           |
-| `subject_id`               | `uuid`         | not null, FK → `subjects` RESTRICT                                            |
-| `class_id`                 | `uuid`         | nullable, FK → `classes` `ON DELETE SET NULL`                                 |
-| `term_id`                  | `uuid`         | nullable, FK → `terms` SET NULL                                               |
-| `unit`                     | `text`         | not null, default `''`, max 120                                               |
-| `title`                    | `text`         | not null, trimmed 1–200                                                       |
-| `title_te`                 | `text`         | not null, default `''`, max 200                                               |
-| `objectives`               | `jsonb`        | not null, default `'[]'`; must be an array of at most 10 entries              |
-| `sequence`                 | `integer`      | not null, default 0, 0–999                                                    |
-| `status`                   | `topic_status` | not null, default `'not_started'`                                             |
-| `created_at`, `updated_at` | `timestamptz`  | not null, default `now()`                                                     |
+| Column                     | Type           | Notes                                                                        |
+| -------------------------- | -------------- | ---------------------------------------------------------------------------- |
+| `id`                       | `uuid`         | PK                                                                           |
+| `workspace_id`             | `uuid`         | not null, FK → `workspaces` CASCADE                                          |
+| `owner_id`                 | `uuid`         | not null, FK → `auth.users` CASCADE                                          |
+| `subject_id`               | `uuid`         | not null, FK → `subjects` RESTRICT                                           |
+| `class_id`                 | `uuid`         | nullable, FK → `classes` `ON DELETE SET NULL`                                |
+| `term_id`                  | `uuid`         | nullable, FK → `terms` SET NULL                                              |
+| `unit`                     | `text`         | not null, default `''`, max 120                                              |
+| `title`                    | `text`         | not null, trimmed 1–200                                                      |
+| `title_te`                 | `text`         | not null, default `''`, max 200                                              |
+| `objectives`               | `jsonb`        | not null, default `'[]'`; must be an array of at most 10 entries             |
+| `sequence`                 | `integer`      | not null, default 0, 0–999                                                   |
+| `status`                   | `topic_status` | not null, default `'not_started'`                                            |
+| `created_at`, `updated_at` | `timestamptz`  | not null, default `now()`                                                    |
 | `deleted_at`               | `timestamptz`  | nullable — null means live; set means in the trash, purged 7 days later (§9) |
 
 ### 4.3 Schedule — [0003_schedule.sql](../supabase/migrations/0003_schedule.sql)
@@ -342,42 +342,42 @@ unrepresentable rather than being a policy mistake waiting to happen.
 
 #### `lessons`
 
-| Column                     | Type             | Notes                                                                         |
-| -------------------------- | ---------------- | ----------------------------------------------------------------------------- |
-| `id`                       | `uuid`           | PK                                                                            |
-| `workspace_id`             | `uuid`           | not null, FK → `workspaces` CASCADE                                           |
-| `owner_id`                 | `uuid`           | not null, FK → `auth.users` CASCADE                                           |
-| `subject_id`               | `uuid`           | not null, FK → `subjects` RESTRICT                                            |
-| `class_id`                 | `uuid`           | nullable, FK → `classes` SET NULL                                             |
-| `topic_id`                 | `uuid`           | nullable, FK → `syllabus_topics` SET NULL                                     |
-| `term_id`                  | `uuid`           | nullable, FK → `terms` SET NULL                                               |
-| `title`                    | `text`           | not null, trimmed 1–200                                                       |
-| `period_key`               | `text`           | nullable, max 120 — `slot:<uuid>:<date>` or `extra:<uuid>`                    |
-| `period_date`              | `date`           | nullable                                                                      |
-| `duration_minutes`         | `integer`        | not null, default 40, 5–240                                                   |
-| `body`                     | `jsonb`          | not null — the section-keyed `LessonBody`                                     |
-| `status`                   | `content_status` | not null, default `'draft'`                                                   |
-| `version`                  | `integer`        | not null, default 0 — optimistic concurrency, maintained by trigger           |
-| `created_at`, `updated_at` | `timestamptz`    | not null, default `now()`                                                     |
+| Column                     | Type             | Notes                                                                        |
+| -------------------------- | ---------------- | ---------------------------------------------------------------------------- |
+| `id`                       | `uuid`           | PK                                                                           |
+| `workspace_id`             | `uuid`           | not null, FK → `workspaces` CASCADE                                          |
+| `owner_id`                 | `uuid`           | not null, FK → `auth.users` CASCADE                                          |
+| `subject_id`               | `uuid`           | not null, FK → `subjects` RESTRICT                                           |
+| `class_id`                 | `uuid`           | nullable, FK → `classes` SET NULL                                            |
+| `topic_id`                 | `uuid`           | nullable, FK → `syllabus_topics` SET NULL                                    |
+| `term_id`                  | `uuid`           | nullable, FK → `terms` SET NULL                                              |
+| `title`                    | `text`           | not null, trimmed 1–200                                                      |
+| `period_key`               | `text`           | nullable, max 120 — `slot:<uuid>:<date>` or `extra:<uuid>`                   |
+| `period_date`              | `date`           | nullable                                                                     |
+| `duration_minutes`         | `integer`        | not null, default 40, 5–240                                                  |
+| `body`                     | `jsonb`          | not null — the section-keyed `LessonBody`                                    |
+| `status`                   | `content_status` | not null, default `'draft'`                                                  |
+| `version`                  | `integer`        | not null, default 0 — optimistic concurrency, maintained by trigger          |
+| `created_at`, `updated_at` | `timestamptz`    | not null, default `now()`                                                    |
 | `deleted_at`               | `timestamptz`    | nullable — null means live; set means in the trash, purged 7 days later (§9) |
 
 #### `quizzes`
 
-| Column                     | Type             | Notes                                                                         |
-| -------------------------- | ---------------- | ----------------------------------------------------------------------------- |
-| `id`                       | `uuid`           | PK                                                                            |
-| `workspace_id`             | `uuid`           | not null, FK → `workspaces` CASCADE                                           |
-| `owner_id`                 | `uuid`           | not null, FK → `auth.users` CASCADE                                           |
-| `subject_id`               | `uuid`           | not null, FK → `subjects` RESTRICT                                            |
-| `class_id`                 | `uuid`           | nullable, FK → `classes` SET NULL                                             |
-| `topic_id`                 | `uuid`           | nullable, FK → `syllabus_topics` SET NULL                                     |
-| `term_id`                  | `uuid`           | nullable, FK → `terms` SET NULL                                               |
-| `lesson_id`                | `uuid`           | nullable, FK → `lessons` SET NULL                                             |
-| `title`                    | `text`           | not null, trimmed 1–200                                                       |
-| `body`                     | `jsonb`          | not null — `QuizBody`, **including the answer key**                           |
-| `status`                   | `content_status` | not null, default `'draft'`                                                   |
-| `version`                  | `integer`        | not null, default 0                                                           |
-| `created_at`, `updated_at` | `timestamptz`    | not null, default `now()`                                                     |
+| Column                     | Type             | Notes                                                                        |
+| -------------------------- | ---------------- | ---------------------------------------------------------------------------- |
+| `id`                       | `uuid`           | PK                                                                           |
+| `workspace_id`             | `uuid`           | not null, FK → `workspaces` CASCADE                                          |
+| `owner_id`                 | `uuid`           | not null, FK → `auth.users` CASCADE                                          |
+| `subject_id`               | `uuid`           | not null, FK → `subjects` RESTRICT                                           |
+| `class_id`                 | `uuid`           | nullable, FK → `classes` SET NULL                                            |
+| `topic_id`                 | `uuid`           | nullable, FK → `syllabus_topics` SET NULL                                    |
+| `term_id`                  | `uuid`           | nullable, FK → `terms` SET NULL                                              |
+| `lesson_id`                | `uuid`           | nullable, FK → `lessons` SET NULL                                            |
+| `title`                    | `text`           | not null, trimmed 1–200                                                      |
+| `body`                     | `jsonb`          | not null — `QuizBody`, **including the answer key**                          |
+| `status`                   | `content_status` | not null, default `'draft'`                                                  |
+| `version`                  | `integer`        | not null, default 0                                                          |
+| `created_at`, `updated_at` | `timestamptz`    | not null, default `now()`                                                    |
 | `deleted_at`               | `timestamptz`    | nullable — null means live; set means in the trash, purged 7 days later (§9) |
 
 The answer key is never served to a student-facing view: `toPresentationQuiz` in
@@ -450,6 +450,8 @@ Private to the teacher who wrote them, and never shareable.
 | `category`                 | `text`        | not null, default `'other'`, CHECK in (`worksheet_prep`, `marking`, `school_event`, `meeting`, `follow_up`, `other`) |
 | `due_date`                 | `date`        | nullable                                                                                                             |
 | `notes`                    | `text`        | not null, default `''`, max 5000                                                                                     |
+| `remind_at`                | `timestamptz` | nullable. A one-shot push reminder; null means none set (migration 0036)                                             |
+| `reminder_sent_at`         | `timestamptz` | nullable. Set once by `app_claim_task_reminder`, never by a client — see §12.3                                       |
 | `completed`                | `boolean`     | not null, default `false`                                                                                            |
 | `completed_at`             | `timestamptz` | nullable                                                                                                             |
 | `created_at`, `updated_at` | `timestamptz` | not null, default `now()`                                                                                            |
@@ -471,22 +473,22 @@ is stored where it is known and left empty otherwise, rather than guessed.
 
 #### `resources`
 
-| Column                     | Type              | Notes                                                                         |
-| -------------------------- | ----------------- | ----------------------------------------------------------------------------- |
-| `id`                       | `uuid`            | PK                                                                            |
-| `workspace_id`             | `uuid`            | not null, FK → `workspaces` CASCADE                                           |
-| `owner_id`                 | `uuid`            | not null, FK → `auth.users` CASCADE                                           |
-| `kind`                     | `text`            | not null, CHECK in (`lesson`, `quiz`, `worksheet`, `link`, `file`)            |
-| `title`                    | `text`            | not null, trimmed 1–200                                                       |
-| `url`                      | `text`            | nullable, max 2000                                                            |
-| `lesson_id`                | `uuid`            | nullable, FK → `lessons` CASCADE                                              |
-| `quiz_id`                  | `uuid`            | nullable, FK → `quizzes` CASCADE                                              |
-| `attachment_id`            | `uuid`            | nullable — **no foreign key**, see note below                                 |
-| `subject_id`               | `uuid`            | nullable, FK → `subjects` SET NULL                                            |
-| `grade`                    | `text`            | not null, default `''`, max 20                                                |
-| `language`                 | `output_language` | not null, default `'en'`                                                      |
-| `notes`                    | `text`            | not null, default `''`, max 5000                                              |
-| `created_at`, `updated_at` | `timestamptz`     | not null, default `now()`                                                     |
+| Column                     | Type              | Notes                                                                        |
+| -------------------------- | ----------------- | ---------------------------------------------------------------------------- |
+| `id`                       | `uuid`            | PK                                                                           |
+| `workspace_id`             | `uuid`            | not null, FK → `workspaces` CASCADE                                          |
+| `owner_id`                 | `uuid`            | not null, FK → `auth.users` CASCADE                                          |
+| `kind`                     | `text`            | not null, CHECK in (`lesson`, `quiz`, `worksheet`, `link`, `file`)           |
+| `title`                    | `text`            | not null, trimmed 1–200                                                      |
+| `url`                      | `text`            | nullable, max 2000                                                           |
+| `lesson_id`                | `uuid`            | nullable, FK → `lessons` CASCADE                                             |
+| `quiz_id`                  | `uuid`            | nullable, FK → `quizzes` CASCADE                                             |
+| `attachment_id`            | `uuid`            | nullable — **no foreign key**, see note below                                |
+| `subject_id`               | `uuid`            | nullable, FK → `subjects` SET NULL                                           |
+| `grade`                    | `text`            | not null, default `''`, max 20                                               |
+| `language`                 | `output_language` | not null, default `'en'`                                                     |
+| `notes`                    | `text`            | not null, default `''`, max 5000                                             |
+| `created_at`, `updated_at` | `timestamptz`     | not null, default `now()`                                                    |
 | `deleted_at`               | `timestamptz`     | nullable — null means live; set means in the trash, purged 7 days later (§9) |
 
 `attachment_id` is declared as a plain `uuid` with no `references attachments (id)`.
@@ -1224,13 +1226,14 @@ All five are SECURITY DEFINER with a pinned `search_path`, and all five are revo
 with elevated rights and write tables that no user token may touch, so the Worker's
 service-role paths are the only callers.
 
-| Function              | Signature                                                                                                                                                                                                                                 | What it guarantees                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `app_rate_limit_hit`  | `(p_bucket text, p_limit integer, p_window_seconds integer) returns boolean`                                                                                                                                                              | Atomicity. The window start is the floor of `now()` to `p_window_seconds`; then one `insert … on conflict (bucket, window_start) do update set count = count + 1 returning count` performs the increment **and** the read as a single statement, so two concurrent callers cannot both observe the same pre-increment value. Returns `count <= p_limit`.                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| `app_ai_reserve` | `(p_workspace uuid, p_user uuid, p_idempotency_key text, p_request_hash text, p_today date)` | Locks the workspace before checking the idempotency key. Returns `replay` with the saved response, `in_flight` for a pending request, or `key_reused` for a different hash. New attempts are checked against any configured daily caps before a pending request is inserted. Returned limit fields are nullable. Usage counts reflect completed attempts. |
-| `app_ai_complete`     | `(p_request_id uuid, p_status text, p_response jsonb, p_mode text, p_model text, p_latency_ms int, p_input_tokens int, p_output_tokens int, p_today date) returns void`                                                                   | That the stored response and the usage row are written together. It locks the `ai_requests` row `FOR UPDATE`, sets `status` to `ok` or `failed`, stores `response` **only** when the status is `ok`, sets `completed_at`, and inserts the `ai_usage` row using the workspace and user from the request row rather than from its arguments. Usage is recorded for every outcome, including failures — but because the row carries `status`, a failed call is distinguishable, and the quota counting in `app_ai_reserve` counts rows regardless of status.                                                                                                                                                                                                                                                             |
-| `app_claim_reminder`  | `(p_workspace uuid, p_subscription uuid, p_run_date date) returns boolean`                                                                                                                                                                | That exactly one caller wins. `insert into reminder_runs … on conflict (subscription_id, run_date) do nothing`, then `get diagnostics row_count` and return whether this call inserted the row. However many 15-minute cron invocations overlap or are retried, one reminder is sent per subscription per date.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| `app_prune_ephemeral` | `() returns void`, `language sql`                                                                                                                                                                                                         | Bounded growth on a free-tier database. Four deletes: `ai_requests` past `expires_at`, `import_previews` past `expires_at`, `rate_limits` with `window_start` older than two hours, and `reminder_runs` with `run_date` older than 90 days. Called on every cron tick, before the push capability is even checked, so housekeeping does not depend on push being configured.                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| Function                  | Signature                                                                                                                                                               | What it guarantees                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `app_rate_limit_hit`      | `(p_bucket text, p_limit integer, p_window_seconds integer) returns boolean`                                                                                            | Atomicity. The window start is the floor of `now()` to `p_window_seconds`; then one `insert … on conflict (bucket, window_start) do update set count = count + 1 returning count` performs the increment **and** the read as a single statement, so two concurrent callers cannot both observe the same pre-increment value. Returns `count <= p_limit`.                                                                                                                                                                                                                           |
+| `app_ai_reserve`          | `(p_workspace uuid, p_user uuid, p_idempotency_key text, p_request_hash text, p_today date)`                                                                            | Locks the workspace before checking the idempotency key. Returns `replay` with the saved response, `in_flight` for a pending request, or `key_reused` for a different hash. New attempts are checked against any configured daily caps before a pending request is inserted. Returned limit fields are nullable. Usage counts reflect completed attempts.                                                                                                                                                                                                                          |
+| `app_ai_complete`         | `(p_request_id uuid, p_status text, p_response jsonb, p_mode text, p_model text, p_latency_ms int, p_input_tokens int, p_output_tokens int, p_today date) returns void` | That the stored response and the usage row are written together. It locks the `ai_requests` row `FOR UPDATE`, sets `status` to `ok` or `failed`, stores `response` **only** when the status is `ok`, sets `completed_at`, and inserts the `ai_usage` row using the workspace and user from the request row rather than from its arguments. Usage is recorded for every outcome, including failures — but because the row carries `status`, a failed call is distinguishable, and the quota counting in `app_ai_reserve` counts rows regardless of status.                          |
+| `app_claim_reminder`      | `(p_workspace uuid, p_subscription uuid, p_run_date date) returns boolean`                                                                                              | That exactly one caller wins. `insert into reminder_runs … on conflict (subscription_id, run_date) do nothing`, then `get diagnostics row_count` and return whether this call inserted the row. However many 15-minute cron invocations overlap or are retried, one reminder is sent per subscription per date.                                                                                                                                                                                                                                                                    |
+| `app_prune_ephemeral`     | `() returns void`, `language sql`                                                                                                                                       | Bounded growth on a free-tier database. Four deletes: `ai_requests` past `expires_at`, `import_previews` past `expires_at`, `rate_limits` with `window_start` older than two hours, and `reminder_runs` with `run_date` older than 90 days. Called on every cron tick, before the push capability is even checked, so housekeeping does not depend on push being configured.                                                                                                                                                                                                       |
+| `app_claim_task_reminder` | `(p_task uuid) returns boolean` ([0036_task_reminders.sql](../supabase/migrations/0036_task_reminders.sql))                                                             | A one-shot sibling of `app_claim_reminder` above, for a single task's reminder rather than a daily one: `update tasks set reminder_sent_at = now() where id = p_task and remind_at is not null and remind_at <= now() and reminder_sent_at is null and not completed`, same `row_count = 1` check. If the Worker's sweep cannot then actually deliver the push — no enabled subscription, or every send fails — it resets `reminder_sent_at` back to `null` itself (not this function): the claim only dedupes overlapping cron ticks, it is not a record that delivery succeeded. |
 
 ### 12.4 Storage path helpers — [0007_storage.sql](../supabase/migrations/0007_storage.sql)
 

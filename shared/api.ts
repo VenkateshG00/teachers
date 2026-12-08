@@ -63,8 +63,26 @@ export const CreateSubjectSchema = z
   .strict();
 export type CreateSubjectInput = z.infer<typeof CreateSubjectSchema>;
 
-export const UpdateSubjectSchema = CreateSubjectSchema.partial()
-  .extend({ archived: z.boolean().optional() })
+/*
+ * NOT `CreateSubjectSchema.partial()`. zod re-applies a field's `.default()`
+ * when the key is absent -- `.partial()` does not turn a defaulted field into
+ * "omitted means leave it alone", it turns it into "omitted means the
+ * default" -- so a `.partial()` of a schema with `.default()` anywhere in it
+ * silently resets that field on every update that does not mention it. Caught
+ * on `UpdateTaskSchema` below while building per-task reminders: toggling
+ * `completed` alone was wiping `nameTe` and `colour` here the same way. Each
+ * field is declared fresh, `.optional()`, with no default.
+ */
+export const UpdateSubjectSchema = z
+  .object({
+    name: shortText(80).optional(),
+    nameTe: z.string().trim().max(80).optional(),
+    colour: z
+      .string()
+      .regex(/^#[0-9a-fA-F]{6}$/)
+      .optional(),
+    archived: z.boolean().optional(),
+  })
   .strict();
 
 export const CreateClassSchema = z
@@ -553,11 +571,36 @@ export const CreateTaskSchema = z
     classId: uuid.nullable().default(null),
     lessonId: uuid.nullable().default(null),
     notes: z.string().trim().max(LIMITS.noteChars).default(''),
+    // Settable; `reminderSentAt` is not -- the sweep writes it through
+    // `app_claim_task_reminder`, never through a client request (migration 0036).
+    remindAt: z.string().datetime().nullable().default(null),
   })
   .strict();
 
-export const UpdateTaskSchema = CreateTaskSchema.partial()
-  .extend({ completed: z.boolean().optional() })
+/*
+ * NOT `CreateTaskSchema.partial()` -- see the comment on `UpdateSubjectSchema`
+ * above, where this exact bug was also found and fixed: zod re-applies a
+ * `.default()` when a field is omitted, so a `.partial()` of
+ * `CreateTaskSchema` would answer `{category:'other', dueDate:null,
+ * classId:null, lessonId:null, notes:'', remindAt:null}` for a body that only
+ * sent `{completed: true}` -- which is indistinguishable, inside the route
+ * handler's `if (input.field !== undefined)` checks, from the caller actually
+ * asking to clear every one of those fields. Every PATCH that only toggled a
+ * task's `completed` box was silently wiping its category, due date, class,
+ * lesson link and notes. Each field is declared fresh, `.optional()`, with no
+ * default.
+ */
+export const UpdateTaskSchema = z
+  .object({
+    title: shortText(LIMITS.taskTitleChars).optional(),
+    category: z.enum(TASK_CATEGORIES).optional(),
+    dueDate: isoDate.nullable().optional(),
+    classId: uuid.nullable().optional(),
+    lessonId: uuid.nullable().optional(),
+    notes: z.string().trim().max(LIMITS.noteChars).optional(),
+    remindAt: z.string().datetime().nullable().optional(),
+    completed: z.boolean().optional(),
+  })
   .strict();
 
 /* ------------------------------------------------------------------- class log */

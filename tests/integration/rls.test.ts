@@ -2290,3 +2290,91 @@ describe('the trash (0030)', () => {
     ).rejects.toSatisfy(isPermissionDenied);
   });
 });
+
+describe('task reminders (0036)', () => {
+  /*
+   * `app_claim_task_reminder` is this feature's whole correctness argument,
+   * the same way `app_claim_reminder` (0005) is the morning reminder's: the
+   * 15-minute cron can overlap or retry, and exactly one caller must win so a
+   * teacher is not pushed the same reminder twice.
+   */
+  // `extra`'s values are interpolated into the statement as SQL EXPRESSIONS,
+  // not bound parameters -- the one place in this file that pattern is needed,
+  // because a due time has to be computed by Postgres itself (`now() -
+  // interval ...`) to survive clock drift between this test and the database.
+  // Every value passed here is a hard-coded literal in this file, never
+  // caller input, which is what makes that safe.
+  const makeTask = async (title: string, extra: Record<string, string> = {}): Promise<string> => {
+    const columns = ['workspace_id', 'owner_id', 'title', ...Object.keys(extra)];
+    const values = ['$1', '$2', '$3', ...Object.values(extra)];
+    const [row] = await db.asService<{ id: string }>(
+      `insert into tasks (${columns.join(', ')}) values (${values.join(', ')}) returning id`,
+      [ws.id, USERS.teacherA, title],
+    );
+    return row!.id;
+  };
+
+  it('claims a due reminder exactly once, however many cron ticks overlap', async () => {
+    const id = await makeTask('Call a parent', { remind_at: "now() - interval '5 minutes'" });
+    const [first] = await db.asService<{ claimed: boolean }>(
+      'select app_claim_task_reminder($1) as claimed', [id],
+    );
+    expect(first!.claimed).toBe(true);
+
+    const [second] = await db.asService<{ claimed: boolean }>(
+      'select app_claim_task_reminder($1) as claimed', [id],
+    );
+    expect(second!.claimed).toBe(false);
+
+    const [row] = await db.asService<{ reminder_sent_at: string | null }>(
+      'select reminder_sent_at from tasks where id = $1',
+      [id],
+    );
+    expect(row!.reminder_sent_at).not.toBeNull();
+  });
+
+  it('does not claim a reminder that is not yet due', async () => {
+    const id = await makeTask('Future reminder', { remind_at: "now() + interval '1 hour'" });
+    const [row] = await db.asService<{ claimed: boolean }>(
+      'select app_claim_task_reminder($1) as claimed', [id],
+    );
+    expect(row!.claimed).toBe(false);
+  });
+
+  it('does not claim a reminder on a task that is already completed', async () => {
+    const id = await makeTask('Completed with a stale reminder', {
+      remind_at: "now() - interval '5 minutes'",
+      completed: 'true',
+      completed_at: 'now()',
+    });
+    const [row] = await db.asService<{ claimed: boolean }>(
+      'select app_claim_task_reminder($1) as claimed', [id],
+    );
+    expect(row!.claimed).toBe(false);
+  });
+
+  it('does not claim a reminder that was already sent', async () => {
+    const id = await makeTask('Already notified', {
+      remind_at: "now() - interval '1 day'",
+      reminder_sent_at: 'now()',
+    });
+    const [row] = await db.asService<{ claimed: boolean }>(
+      'select app_claim_task_reminder($1) as claimed', [id],
+    );
+    expect(row!.claimed).toBe(false);
+  });
+
+  it('keeps the claim function away from anonymous and ordinary callers', async () => {
+    const id = await makeTask('Not yours to claim', { remind_at: "now() - interval '5 minutes'" });
+    await expect(db.asAnon('select app_claim_task_reminder($1)', [id])).rejects.toSatisfy(
+      isPermissionDenied,
+    );
+    // An ordinary teacher reaching this directly would let them force their own
+    // reminder to fire (or silence someone else's, across every workspace --
+    // the function takes no workspace filter because the service role is
+    // trusted to have already scoped the id). Service role only.
+    await expect(
+      db.asUser(USERS.teacherA, 'select app_claim_task_reminder($1)', [id]),
+    ).rejects.toSatisfy(isPermissionDenied);
+  });
+});
