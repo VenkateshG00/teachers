@@ -73,15 +73,21 @@ test, the test is named.
   hardcodes — has no automated guard and will not be caught again without
   a live call. Worth remembering if Gemini chat ever reports "unavailable"
   again: check this file first, a fast failure is the signature.
-- **A real secret was exposed during diagnosis and needs rotation.** While
+- ~~**A real secret was exposed during diagnosis and needs rotation.** While
   tracking this down, the operator's actual `GEMINI_API_KEY` value was
   pasted into the chat transcript twice (once as a curl command, once via
   an IDE text selection). The key must be treated as compromised: revoke it
   in Google AI Studio, generate a new one, and set it as the Worker secret
-  again. **Not yet confirmed done** as of this entry.
+  again.~~ **CLOSED 2026-12-10.** Owner confirmed the key was rotated in
+  Google AI Studio and the new value set as the Worker secret
+  (`wrangler secret list` still shows `GEMINI_API_KEY` present; the value
+  itself is never retrievable, by design).
 - ~~**Pending.** The model-name fix has not been deployed yet.~~ **CLOSED
-  2026-12-10.** Deployed. **Still open:** the exposed `GEMINI_API_KEY` had
-  not been confirmed rotated as of this entry.
+  2026-12-10.** Deployed.
+- **Verified against the live service.** The owner tried Gemini in the
+  teaching chat after the key rotation and confirmed it answers correctly
+  — the first real, successful Gemini response this project has ever
+  produced in production.
 
 ### Per-task reminders, and a mass-assignment bug found while building them · 2026-12-08
 
