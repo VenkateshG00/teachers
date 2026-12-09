@@ -59,16 +59,16 @@ describe('resolveProvider', () => {
 
   it('does not carry a pinned model across a provider change', () => {
     /*
-     * The failure this prevents: a workspace pins `gemini-2.5-flash`, then
+     * The failure this prevents: a workspace pins `gemini-3.5-flash-lite`, then
      * switches to Groq. Sending Gemini's model name to Groq fails every call
      * with a 404 that looks like Groq being broken rather than a stale setting.
      */
     const provider = resolveProvider(env(), config(), {
       provider: 'groq',
-      model: 'gemini-2.5-flash',
+      model: 'gemini-3.5-flash-lite',
     });
     expect(provider.name).toBe('groq');
-    expect(provider.model).toBe('gemini-2.5-flash');
+    expect(provider.model).toBe('gemini-3.5-flash-lite');
 
     // But a model pinned WITHOUT also choosing the provider is ignored, and the
     // adapter default for the chosen provider is used instead.

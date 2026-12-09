@@ -272,7 +272,7 @@ export async function callRoute(options: CallOptions): Promise<RouteCall> {
         environment: 'development',
         isProduction: false,
         aiProvider: 'gemini',
-        aiModel: 'gemini-2.5-flash',
+        aiModel: 'gemini-3.5-flash-lite',
         capabilities: { database: true, ai: false, push: false },
       },
       log: silentLogger(),

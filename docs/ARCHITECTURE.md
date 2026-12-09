@@ -118,7 +118,7 @@ From [wrangler.jsonc](../wrangler.jsonc):
 - `observability` is enabled with `head_sampling_rate: 1`.
 - `triggers.crons` is `["*/15 * * * *"]`.
 - Non-secret vars: `APP_NAME`, `SCHOOL_TIMEZONE` (`Asia/Kolkata`), `AI_PROVIDER`
-  (`gemini`), `AI_MODEL` (`gemini-2.5-flash`), `AI_ENABLED` (`true`), `ENVIRONMENT`
+  (`gemini`), `AI_MODEL` (`gemini-3.5-flash-lite`), `AI_ENABLED` (`true`), `ENVIRONMENT`
   (`production`).
 - Secrets are not listed in the config; the comment names them as `SUPABASE_URL`,
   `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `GEMINI_API_KEY`,

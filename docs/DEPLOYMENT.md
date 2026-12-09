@@ -469,7 +469,7 @@ ever appear in a second place.
 | `APP_NAME` | `wrangler.jsonc` → `vars` | Public | Nothing breaks; the name falls back to `LessonWell` in the UI and in push notification titles. |
 | `SCHOOL_TIMEZONE` | `wrangler.jsonc` → `vars` | Public | Falls back to `Asia/Kolkata`. Used for the AI quota day boundary. The reminder sweep uses each workspace's own stored timezone, not this. |
 | `AI_PROVIDER` | `wrangler.jsonc` → `vars` | Public | Falls back to `gemini`. A value naming a provider that is not implemented makes every AI call return `feature_not_configured` — deliberately, rather than silently falling back to a different (possibly paid) provider. |
-| `AI_MODEL` | `wrangler.jsonc` → `vars` | Public | Falls back to `gemini-2.5-flash`. |
+| `AI_MODEL` | `wrangler.jsonc` → `vars` | Public | Falls back to `gemini-3.5-flash-lite`. |
 | `AI_ENABLED` | `wrangler.jsonc` → `vars` | Public | Absent means enabled. The exact string `false` is the kill switch and forces the `ai` capability off whatever else is configured. |
 | `ENVIRONMENT` | `wrangler.jsonc` → `vars` | Public | Anything other than `development` is treated as production: debug logs are suppressed, exception details are not printed, and `/api/health` reports a problem count instead of a problem list. |
 | `SUPABASE_URL` | Worker secret (`wrangler secret put`) | Returned by `/api/config`, so effectively public — but set it as a secret | Everything. `database` capability false; every authenticated route returns `feature_not_configured`. Must be `https`. |

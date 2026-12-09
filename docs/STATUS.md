@@ -41,9 +41,45 @@ test, the test is named.
   each provider's label — which would have shown "G" for both "Groq" and
   "Google Gemini", making the two indistinguishable at a glance. Fixed with
   an explicit `CHAT_AI_PROVIDER_MARKS` map before it ever shipped.
-- **Pending.** Not yet deployed: migration 0037 has not been applied to the
-  production database, and `GEMINI_API_KEY` is not yet set as a production
-  Worker secret, so Gemini is not actually selectable there yet.
+- ~~**Pending.** Not yet deployed...~~ **CLOSED 2026-12-10.** Migration 0037
+  applied to production, `GEMINI_API_KEY` set, deployed. See the entry
+  immediately below for what was actually found when Gemini was exercised
+  live for the first time.
+
+### Gemini's default model had been retired by Google; generation was silently broken · 2026-12-10
+
+- **Found on first real use, not caught by any test here.** The moment
+  `GEMINI_API_KEY` was set and Gemini became genuinely selectable in
+  production, every Gemini chat request failed with a near-instant
+  `http_404` (tens of milliseconds, not a real round trip). Confirmed
+  directly against the live `generateContent` endpoint with a plain `curl`:
+  Google's own error names the cause — `gemini-2.5-flash` ("This model ...
+  is no longer available to new users") — and names its own replacement,
+  `gemini-3.5-flash-lite`.
+- **This was not a new bug.** `gemini-2.5-flash` was the hardcoded default
+  model for Gemini (`worker/env.ts`, `worker/ai/service.ts`) since before
+  this session's work began, used by lesson/quiz generation
+  (`AI_PROVIDERS`) as well as the new chat picker. It was silently broken
+  for however long Google's retirement has been in effect, invisible
+  because `GEMINI_API_KEY` had never been set in production until this
+  session set it to test the new chat picker — nothing had ever actually
+  called Gemini's API live before today.
+- **Fixed.** Both hardcoded defaults changed to `gemini-3.5-flash-lite`;
+  docs and test fixtures referencing the retired name updated to match.
+- **Verified locally.** `npm run verify` passed; the model string itself is
+  not exercised by any test here in a way that calls the real API (all
+  provider adapters are tested against synthetic HTTP fixtures), so this
+  class of failure — a provider silently retiring a model string this app
+  hardcodes — has no automated guard and will not be caught again without
+  a live call. Worth remembering if Gemini chat ever reports "unavailable"
+  again: check this file first, a fast failure is the signature.
+- **A real secret was exposed during diagnosis and needs rotation.** While
+  tracking this down, the operator's actual `GEMINI_API_KEY` value was
+  pasted into the chat transcript twice (once as a curl command, once via
+  an IDE text selection). The key must be treated as compromised: revoke it
+  in Google AI Studio, generate a new one, and set it as the Worker secret
+  again. **Not yet confirmed done** as of this entry.
+- **Pending.** The model-name fix has not been deployed yet.
 
 ### Per-task reminders, and a mass-assignment bug found while building them · 2026-12-08
 

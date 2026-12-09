@@ -37,7 +37,7 @@ Which secrets and variables are involved:
 | --- | --- | --- |
 | `GEMINI_API_KEY` | Worker secret | Without it the `ai` capability is false and every AI endpoint returns `feature_not_configured`. |
 | `AI_PROVIDER` | `wrangler.jsonc` → `vars` | `gemini` is the only implemented value. Any other value makes every AI call fail with `feature_not_configured` deliberately, rather than silently falling back to something else. |
-| `AI_MODEL` | `wrangler.jsonc` → `vars` | Defaults to `gemini-2.5-flash`. |
+| `AI_MODEL` | `wrangler.jsonc` → `vars` | Defaults to `gemini-3.5-flash-lite` — `gemini-2.5-flash` was the default until Google retired it for new API keys partway through 2026 and started returning 404 for it; confirmed directly against the live `generateContent` endpoint, which names its own replacement in the error body. If Google retires this one too, the same symptom will show: a fast (near-instant) `http_404` from the adapter, not a slow timeout. |
 | `AI_ENABLED` | `wrangler.jsonc` → `vars` | The exact string `false` forces AI off regardless of the key. Section 5. |
 
 ---
@@ -102,7 +102,7 @@ To find your real figure:
    page that lists requests per minute, requests per day and tokens per minute for
    each model, for your tier.
 2. Read the row for the model named in `AI_MODEL` (by default
-   `gemini-2.5-flash`). The **requests per day** figure for that model, on your
+   `gemini-3.5-flash-lite`). The **requests per day** figure for that model, on your
    project, is the only number that matters here. Do not use a figure from a blog
    post, from this document, or from anyone else's project.
 3. Write it down with the date you read it. Re-check it every few months: it has

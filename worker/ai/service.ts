@@ -42,7 +42,7 @@ import type { AiOutcome, AiProvider, AiRequest } from './provider.js';
 
 /** The adapter default when no model is pinned. Mirrors worker/env.ts. */
 function defaultModelFor(provider: string): string {
-  return provider === 'groq' ? 'openai/gpt-oss-120b' : 'gemini-2.5-flash';
+  return provider === 'groq' ? 'openai/gpt-oss-120b' : 'gemini-3.5-flash-lite';
 }
 
 /** What a workspace has chosen, as stored by migrations 0012 and 0013. */
@@ -176,7 +176,7 @@ export function worthFailingOverFor(outcome: AiOutcome): boolean {
  * a deploy-time variable is only the fallback for a workspace that has never
  * chosen -- which is why every override is `?? config...` rather than a merge.
  *
- * A model is NOT inherited across a provider change: pinning `gemini-2.5-flash`
+ * A model is NOT inherited across a provider change: pinning `gemini-3.5-flash-lite`
  * and then switching to Groq must not send Gemini's model name to Groq. So a
  * workspace model only applies when the workspace also chose the provider it
  * was pinned under; otherwise the adapter's own default for the chosen provider

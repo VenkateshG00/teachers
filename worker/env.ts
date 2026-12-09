@@ -173,7 +173,9 @@ export function readConfig(env: Env): Config {
      */
     aiModel:
       env.AI_MODEL?.trim() ||
-      (provider === 'groq' ? 'openai/gpt-oss-120b' : 'gemini-2.5-flash'),
+      // gemini-2.5-flash retired for new users (confirmed against the live
+      // API, Dec 2026); Google's own error names this replacement.
+      (provider === 'groq' ? 'openai/gpt-oss-120b' : 'gemini-3.5-flash-lite'),
     aiReasoningEffort: reasoningEffort,
     capabilities: { database, ai, push },
   };

@@ -14,6 +14,24 @@ if it were finished; [docs/STATUS.md](docs/STATUS.md) holds the full picture.
 
 ## [Unreleased]
 
+### Fixed — Gemini's default model had been silently retired by Google
+
+The hardcoded default Gemini model, `gemini-2.5-flash`, stopped being
+available to new API keys at some point this year and nobody here found
+out, because `GEMINI_API_KEY` had never been set in production until this
+week — nothing had ever actually called Gemini's live API before. The
+moment it was set and Gemini became selectable, every request failed with
+a near-instant `http_404`. Confirmed directly against Google's
+`generateContent` endpoint: the error names its own cause and its own
+replacement, `gemini-3.5-flash-lite`, now the default everywhere Gemini's
+model was hardcoded.
+
+No test here calls a real provider API — every adapter is tested against
+synthetic HTTP fixtures — so a model string a provider quietly retires has
+no automated guard. If Gemini chat ever reports "unavailable" again, a
+fast failure (tens of milliseconds, not a timeout) is the signature to
+check for first.
+
 ### Changed — Gemini replaces NVIDIA as the second chat provider
 
 Removed NVIDIA entirely — the personal-key system, the trial-vs-production

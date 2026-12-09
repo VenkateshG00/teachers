@@ -28,7 +28,7 @@ import { hashRequest } from '../../worker/ai/service.js';
 import type { AiRequest } from '../../worker/ai/provider.js';
 
 const API_KEY = 'AIza-test-key-must-not-leak';
-const MODEL = 'gemini-2.5-flash';
+const MODEL = 'gemini-3.5-flash-lite';
 
 /**
  * A string that appears only in the prompt. Any outcome field containing it

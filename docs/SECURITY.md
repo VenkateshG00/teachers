@@ -357,7 +357,7 @@ missing variable without echoing a value.
 | `APP_NAME` | `wrangler.jsonc` `vars` | |
 | `SCHOOL_TIMEZONE` | `wrangler.jsonc` `vars` | Default `Asia/Kolkata`; per-workspace value in the database wins. |
 | `AI_PROVIDER` | `wrangler.jsonc` `vars` | `gemini`. An unimplemented name is a configuration error, never a silent fallback to another provider (`worker/ai/service.ts:38-43`). |
-| `AI_MODEL` | `wrangler.jsonc` `vars` | `gemini-2.5-flash`. |
+| `AI_MODEL` | `wrangler.jsonc` `vars` | `gemini-3.5-flash-lite`. |
 | `AI_ENABLED` | `wrangler.jsonc` `vars` | `"false"` is the kill switch. |
 | `ENVIRONMENT` | `wrangler.jsonc` `vars` | Anything other than `development` is treated as production (`worker/env.ts:60`), so a missing value fails safe. |
 
