@@ -52,14 +52,19 @@ test, the test is named.
   no longer aborts every other workspace's reminders that tick),
   `GET /api/push/status` counting a disabled subscription as evidence push is
   on, and the UI showing a reminder line on a completed task.
-- **Needs the owner.** No push notification has ever been delivered in this
-  project — the morning reminder included (see "What has NOT been run"
-  below). The plan this session agreed on before building: install the PWA,
-  subscribe, set a 2–3 minute reminder, lock the phone, confirm it arrives and
-  opens to the right screen; repeat in airplane mode to see the expiry path
-  fire. Not done here — no installed PWA, no physical device.
-- **Pending.** Not deployed. Migration 0036 has not been applied to the
-  production database.
+- ~~**Needs the owner.** No push notification has ever been delivered in this
+  project...~~ **CLOSED 2026-12-09.** Verified on the owner's own phone against
+  the live deployment: VAPID secrets set (`wrangler secret put` × 3), the cron
+  temporarily set to `* * * * *` for the test (reverted to `*/15 * * * *`
+  immediately after), a task reminder set a few minutes out, and the push
+  arrived on the locked phone. Confirmed from `wrangler tail`:
+  `{"count":1,"skipped":0,"failed":0,"note":"task reminder sweep"}` at the
+  exact cron tick the reminder was due. This is the first push notification
+  ever delivered by this project, morning reminder included. **Not yet
+  confirmed:** tapping the notification opens to the right screen, and the
+  airplane-mode expiry path (`result.expired` disabling the subscription).
+- ~~**Pending.** Not deployed. Migration 0036 has not been applied to the
+  production database.~~ **CLOSED 2026-12-09.** Applied and deployed.
 
 ### Teacher task notes · 2026-12-08
 
@@ -420,8 +425,9 @@ keep working: they go through the service-role `/auth/v1/invite` endpoint.
 
 - No live Gemini call. The provider adapter has never spoken to Google.
 - No invitation email sent.
-- No push notification delivered.
-- No Android device used: no installed PWA, no airplane-mode test, no APK.
+- ~~No push notification delivered.~~ Delivered 2026-12-09 — see §1.
+- An installed PWA has received one push notification (2026-12-09). Still no
+  airplane-mode test, and no APK.
 - No browser-based end-to-end test suite exists.
 
 ---
