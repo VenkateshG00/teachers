@@ -1565,22 +1565,13 @@ describe('a teacher own provider key (0029)', () => {
     expect(await keysVisibleTo(USERS.teacherB)).toEqual(['BBBB']);
   });
 
-  it('stores, replaces and removes NVIDIA independently of the Groq key', async () => {
-    const putNvidia = (hint: string): Promise<unknown> => db.asUser(
+  it('rejects any provider but groq, now that NVIDIA is gone (migration 0037)', async () => {
+    await expect(db.asUser(
       USERS.teacherA,
       `insert into teacher_ai_keys (workspace_id, owner_id, provider, ciphertext, iv, hint)
-       values ($1, $2, 'nvidia', 'c2VhbGVkYnl0ZXNzZWFs', 'aXYxMjM0NTY3OA==', $3)
-       on conflict (workspace_id, owner_id, provider) do update
-       set ciphertext = excluded.ciphertext, iv = excluded.iv, hint = excluded.hint`,
-      [ws.id, USERS.teacherA, hint],
-    );
-    await putNvidia('NV01');
-    await putNvidia('NV02');
-    expect(await keysVisibleTo(USERS.teacherA)).toEqual(['AAAA', 'NV02']);
-    expect(await keysVisibleTo(USERS.teacherB)).toEqual(['BBBB']);
-    expect(await keysVisibleTo(USERS.admin)).toEqual([]);
-    await db.asUser(USERS.teacherA, "delete from teacher_ai_keys where provider = 'nvidia'");
-    expect(await keysVisibleTo(USERS.teacherA)).toEqual(['AAAA']);
+       values ($1, $2, 'nvidia', 'c2VhbGVkYnl0ZXNzZWFs', 'aXYxMjM0NTY3OA==', 'NV01')`,
+      [ws.id, USERS.teacherA],
+    )).rejects.toThrow();
   });
 
   it('the SUPER ADMIN cannot read a teacher key', async () => {

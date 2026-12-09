@@ -47,7 +47,6 @@
  * would exercise.
  */
 
-import type { ChatAiProvider } from '../shared/constants.js';
 import { ApiError } from '../shared/errors.js';
 import type { Env } from './env.js';
 
@@ -98,19 +97,18 @@ export function canSealSecrets(env: Env): boolean {
  *
  * Both ids come from the verified session at every call site, never from a
  * request body (CLAUDE.md rule 2), so this cannot be aimed at another row.
+ *
+ * Groq is the only provider a teacher ever stores a personal key for now
+ * (NVIDIA's trial/production variants are gone). The byte layout below is
+ * unchanged from before that removal and must stay that way: every Groq key a
+ * teacher already saved was encrypted against exactly this AAD, and changing
+ * it would make every existing row permanently undecryptable, not merely
+ * invalid.
  */
-export type StoredAiKeyProvider = ChatAiProvider | 'nvidia_production';
+export type StoredAiKeyProvider = 'groq';
 
-export function aiKeyAad(
-  workspaceId: string,
-  ownerId: string,
-  provider: StoredAiKeyProvider = 'groq',
-  connectionScope?: string,
-): Uint8Array {
-  // Keep legacy Groq keys readable and bind NVIDIA keys to their own slot.
-  const row = `teacher_ai_key:${workspaceId}:${ownerId}`;
-  const scope = connectionScope === undefined ? provider : `${provider}:${connectionScope}`;
-  return new TextEncoder().encode(provider === 'groq' ? row : `${row}:${scope}`);
+export function aiKeyAad(workspaceId: string, ownerId: string): Uint8Array {
+  return new TextEncoder().encode(`teacher_ai_key:${workspaceId}:${ownerId}`);
 }
 
 function toBase64(bytes: Uint8Array): string {

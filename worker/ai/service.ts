@@ -29,7 +29,7 @@
 
 import type { QuotaSnapshot } from '../../shared/ai-quota.js';
 import { ApiError } from '../../shared/errors.js';
-import { availableAiProviders, nvidiaChatTrialEnabled, nvidiaChatTrialKey, nvidiaProductionConfig } from '../env.js';
+import { availableAiProviders } from '../env.js';
 import type { Config, Env } from '../env.js';
 import type { Logger } from '../log.js';
 import type { Principal } from '../auth.js';
@@ -38,7 +38,6 @@ import { serviceClient } from '../supabase.js';
 import { todayInZone } from '../../shared/time.js';
 import { createGeminiProvider } from './gemini.js';
 import { createGroqProvider } from './groq.js';
-import { createNvidiaProvider } from './nvidia.js';
 import type { AiOutcome, AiProvider, AiRequest } from './provider.js';
 
 /** The adapter default when no model is pinned. Mirrors worker/env.ts. */
@@ -312,20 +311,10 @@ export interface RunOptions {
    */
   readonly apiKeyOverride?: string;
   readonly selectedProvider?: ChatAiProvider;
-  readonly nvidiaKeyOverride?: string;
 }
 
 export async function runAiRequest(options: RunOptions): Promise<AiRunResult> {
   const { principal, env, config, log, mode, idempotencyKey } = options;
-  const nvidiaProduction = options.selectedProvider === 'nvidia' ? nvidiaProductionConfig(env) : undefined;
-  const nvidiaKey = nvidiaProduction
-    ? options.nvidiaKeyOverride ?? nvidiaProduction.apiKey
-    : options.selectedProvider === 'nvidia' && nvidiaChatTrialEnabled(env)
-      ? options.nvidiaKeyOverride ?? nvidiaChatTrialKey(env)
-      : undefined;
-  if (options.selectedProvider === 'nvidia' && !nvidiaKey) {
-    throw new ApiError('feature_not_configured');
-  }
   const db = serviceClient(env);
   const today = todayInZone(config.timezone);
   const requestHash = await hashRequest(options.requestFingerprint);
@@ -434,12 +423,15 @@ export async function runAiRequest(options: RunOptions): Promise<AiRunResult> {
    */
   const keyChain = groqKeyChain(env, options.apiKeyOverride);
   const firstKey = keyChain[0];
-  if (options.selectedProvider === 'groq' && choice.provider !== 'groq') {
-    choice = { provider: 'groq' };
+  /*
+   * An explicit chat-picker choice always wins over the workspace's default
+   * provider setting -- a teacher who picked Gemini in chat must get Gemini,
+   * not whatever the school's generation default happens to be.
+   */
+  if (options.selectedProvider && options.selectedProvider !== choice.provider) {
+    choice = { provider: options.selectedProvider };
   }
-  let provider = nvidiaKey
-    ? createNvidiaProvider(nvidiaKey, nvidiaProduction?.endpoint, nvidiaProduction?.model)
-    : resolveProvider(env, config, choice, firstKey?.key);
+  let provider = resolveProvider(env, config, choice, firstKey?.key);
   const usingKeyChain = provider.name === 'groq' && firstKey !== undefined;
   let keyRef: AiKeyRef | undefined = usingKeyChain ? firstKey?.ref : undefined;
   let outcome = await provider.generate(options.aiRequest);

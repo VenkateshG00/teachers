@@ -35,9 +35,22 @@ export function gradeLabel(grade: string): string {
 export const AI_PROVIDERS = ['groq', 'gemini'] as const;
 export type AiProviderName = (typeof AI_PROVIDERS)[number];
 
-export const CHAT_AI_PROVIDERS = ['groq', 'nvidia'] as const;
-export type ChatAiProvider = (typeof CHAT_AI_PROVIDERS)[number];
-export const CHAT_AI_PROVIDER_LABELS = { groq: 'Groq', nvidia: 'NVIDIA' } as const;
+// The same two providers a teacher can pick in chat, the Assistant, and the
+// lesson editor. One set, not two: NVIDIA used to be the second chat option,
+// with its own personal-key, trial-vs-production machinery (removed). Gemini
+// needs none of that -- it works the same simple, shared-key way Groq already
+// does, so it is the same type as the system-wide provider choice rather than
+// a parallel one.
+export const CHAT_AI_PROVIDERS = AI_PROVIDERS;
+export type ChatAiProvider = AiProviderName;
+export const CHAT_AI_PROVIDER_LABELS = { groq: 'Groq', gemini: 'Google Gemini' } as const;
+
+/**
+ * The single-letter badge in the chat provider picker. NOT the label's first
+ * character: "Groq" and "Google Gemini" both start with G, which would make
+ * the two badges identical and the picker unreadable at a glance.
+ */
+export const CHAT_AI_PROVIDER_MARKS = { groq: 'Q', gemini: 'G' } as const;
 
 
 /**

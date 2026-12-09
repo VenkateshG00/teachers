@@ -303,51 +303,29 @@ To add one:
    require billing to be enabled. There is no paid fallback in this project, and
    enabling billing "just in case" is not an available option.
 
-### Choosing Groq or NVIDIA in teacher workflows
+### Choosing Groq or Gemini in teacher workflows
 
-Groq is preselected when configured. Teachers can switch to NVIDIA in teaching
+Groq is preselected when configured. Teachers can switch to Gemini in teaching
 chat, the Assistant (lesson, quiz, worksheet and question), and the lesson
 editor (rewrite and translation). The choice applies to that screen’s AI
 actions. Syllabus entry and import remain manual.
 
-For production, configure an authorized NVIDIA OpenAI-compatible chat
-completions endpoint and model with `NVIDIA_PRODUCTION_CHAT_URL` and
-`NVIDIA_PRODUCTION_MODEL`. The endpoint must use HTTPS and support structured
-JSON output. Use a connection approved for school data and compatible with the
-$0 budget. A shared `NVIDIA_PRODUCTION_API_KEY` Worker secret is optional.
+**Gemini replaced NVIDIA here (migration 0037).** NVIDIA Build's free tier is
+explicitly for local evaluation, not production use, which meant it needed its
+own personal-key system, a trial-vs-production split, and a "verify this saved
+key against the school's endpoint" step before a teacher could rely on it for
+real classroom work. Gemini needs none of that: it runs on the same shared,
+platform-level key every workspace already uses for lesson and quiz generation
+(`GEMINI_API_KEY`, §1 above). A teacher just picks Groq or Gemini in the chat
+model switcher — whichever is configured is immediately usable, with no
+personal key, no verification step, and no separate trial mode.
 
-Teachers open **Settings → Manage AI keys → NVIDIA** to save their personal
-key. When a school connection is already configured, LessonWell verifies the key
-against it before saving. Teachers can also save the key before the school has a
-connection. LessonWell encrypts this key and marks it pending. It cannot be used
-for any AI request while pending. Once the school connects an endpoint, the
-teacher sees the destination and selects **Verify saved key**. LessonWell checks
-with a synthetic prompt and binds the key to the verified endpoint and model.
+Both providers count toward any daily caps the school chooses to set, and both
+read from the same `GEMINI_API_KEY` / `GROQ_API_KEY` Worker secrets described
+in §1 — there is nothing provider-specific left to configure for the chat
+picker beyond what generation already needed. Groq lists 30 requests per
+minute, 1,000 requests per day, 8,000 tokens per minute, and 200,000 tokens per
+day for GPT-OSS 120B; the Groq organisation Limits page gives the exact quota.
+See Google AI Studio's own rate-limit page for Gemini's current figures.
 
-Teaching chat, the Assistant, and the lesson editor always show Groq and NVIDIA
-while online. If NVIDIA is unavailable, its control opens the Settings flow.
-The teacher can select it for AI work once a personal key has been verified or
-the school has configured a shared key. Groq remains the initial selection.
-
-The public NVIDIA Build hostname does not establish whether a personal key
-is authorized for production, so production personal keys require another
-school-approved endpoint. Production and development credentials occupy
-separate slots. If the production endpoint or model changes, teachers must
-save a key for the new connection.
-
-The NVIDIA Build credential is separate. It can be stored in personal Settings
-or provided via `NVIDIA_API_KEY` for local development. Start Wrangler with
-`--var ENVIRONMENT:development` and use sample material for this trial.
-LessonWell excludes retrieved curriculum and lesson context from trial prompts.
-The trial key never authorizes production requests.
-
-Both providers count toward any daily caps the school chooses to set.
-Provider limits apply independently. Groq lists 30 requests
-per minute, 1,000 requests per day, 8,000 tokens per minute, and 200,000 tokens
-per day for GPT-OSS 120B. The Groq organization Limits page gives the exact quota.
-NVIDIA's Inkling API reference documents a 429 response for rate limits. Its
-public model reference does not specify fixed quotas for all trial keys.
-
-[Groq rate limits](https://console.groq.com/docs/rate-limits) ·
-[NVIDIA API reference](https://build.nvidia.com/thinkingmachines/inkling-2-small/apireference) ·
-[NVIDIA API Trial Terms](https://assets.ngc.nvidia.com/products/api-catalog/legal/NVIDIA%20API%20Trial%20Terms%20of%20Service.pdf)
+[Groq rate limits](https://console.groq.com/docs/rate-limits)

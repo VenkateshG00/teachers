@@ -40,7 +40,7 @@ import { CHAT_STYLES, CHAT_STYLE_LABELS } from '../../shared/constants.js';
 import type { ChatAiProvider, ChatStyle } from '../../shared/constants.js';
 
 type Mode = 'teaching' | 'help';
-type Conversation = Mode | 'nvidia';
+type Conversation = Mode;
 
 /**
  * Mirrors the `.max()` bounds on `AiChatSchema.history`.
@@ -285,7 +285,7 @@ export function Chatbot(): ReactNode {
   const available = phase !== 'loading' && phase !== 'signed_out' && phase !== 'unconfigured';
   const canAskAi = phase === 'ready' && online;
 
-  const { providers, provider, selectProvider, nvidiaTrial } = useAiProvider(open && canAskAi);
+  const { providers, provider, selectProvider } = useAiProvider(open && canAskAi);
 
   useEffect(() => {
     if (open) endRef.current?.scrollIntoView({ block: 'end' });
@@ -335,9 +335,8 @@ export function Chatbot(): ReactNode {
     setBusy(true);
     setAttempt({ request, error: null });
     try {
-      const options = request.provider === 'nvidia' ? { timeoutMs: 55_000 } : undefined;
-      const response = await api.post<{ answer: string }>('/api/ai/chat', request, options);
-      addExchange(request.provider === 'nvidia' ? 'nvidia' : 'teaching', request.question, response.answer);
+      const response = await api.post<{ answer: string }>('/api/ai/chat', request);
+      addExchange('teaching', request.question, response.answer);
       setAttempt(null);
     } catch (caught) {
       const message = caught instanceof Error ? caught.message : 'That did not work.';
@@ -371,10 +370,8 @@ export function Chatbot(): ReactNode {
       return;
     }
 
-    // An earlier school-provider reply may contain school records.
-    const conversation = provider === 'nvidia' ? 'nvidia' : 'teaching';
     const history = turns
-      .filter((turn) => turn.mode === conversation)
+      .filter((turn) => turn.mode === 'teaching')
       .slice(-HISTORY_TURNS)
       .map((turn) => ({ role: turn.from, text: turn.text.slice(0, HISTORY_CHARS) }));
     await sendTeachingRequest({ question: trimmed, style, provider, history, idempotencyKey: newIdempotencyKey() });
@@ -542,11 +539,7 @@ export function Chatbot(): ReactNode {
                 provider={provider}
                 onSelect={selectProvider}
                 disabled={busy}
-                onSetup={() => setOpen(false)}
               />
-              {provider === 'nvidia' && nvidiaTrial ? (
-                <p className="chat-meta">Inkling 2 Small trial. Use sample prompts only.</p>
-              ) : null}
             </div>
           ) : null}
 

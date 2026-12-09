@@ -685,54 +685,44 @@ export const InviteTeacherSchema = z
  * without anyone editing rows one at a time.
  */
 /**
- * A teacher's OWN provider key.
- *
- * The teacher can use a personal key for each provider. School quotas still apply.
+ * A teacher's OWN Groq key. School quotas still apply.
  *
  * The key is WRITE-ONLY from here on: no route returns it, no response carries
  * it, and the only thing ever shown back is the last four characters. See
  * worker/crypto.ts for why the plaintext never reaches Postgres.
  */
-function cleanNvidiaKey(value: string): string {
-  // Clipboard formatting marks are not part of an HTTP credential.
-  const text = value.replace(/[\u200B-\u200D\u2060\uFEFF]/gu, '').trim();
-  const quotePairs = [['"', '"'], ["'", "'"], ['“', '”'], ['‘', '’']] as const;
-  return quotePairs.some(([left, right]) => text.startsWith(left) && text.endsWith(right))
-    ? text.slice(1, -1).trim()
-    : text;
-}
-
+/*
+ * Groq-only, on purpose. Gemini needs no personal key -- it runs on the
+ * school's own shared `GEMINI_API_KEY`, the same simple model `AI_PROVIDERS`
+ * already uses for lesson/quiz generation. A personal key only ever existed
+ * here because NVIDIA Build issues one per developer account with no shared
+ * school tier; Gemini has no such requirement, so there is nothing to collect.
+ */
 export const SetAiKeySchema = z
   .object({
-    provider: z.enum(CHAT_AI_PROVIDERS),
+    provider: z.literal('groq'),
     apiKey: z.string().max(2048),
-    deferVerification: z.literal(true).optional(),
   })
   .strict()
-  .transform(({ provider, apiKey, deferVerification }, ctx) => {
-    const key = provider === 'nvidia' ? cleanNvidiaKey(apiKey) : apiKey.trim();
-    if (provider === 'groq' && deferVerification) {
-      ctx.addIssue({ code: 'custom', path: ['deferVerification'], message: 'Groq keys are verified before saving.' });
-    }
+  .transform(({ provider, apiKey }, ctx) => {
+    const key = apiKey.trim();
 
     let message: string | undefined;
     if (key.length < 20) {
       message = 'This key looks incomplete. Copy the full key from your provider.';
     } else if (key.length > 200) {
       message = 'Paste only the API key. The copied text is longer than 200 characters.';
-    } else if (provider === 'groq' && !/^gsk_[A-Za-z0-9]+$/.test(key)) {
+    } else if (!/^gsk_[A-Za-z0-9]+$/.test(key)) {
       message = 'A Groq key starts with gsk_';
-    } else if (provider === 'nvidia' && (/^(authorization|bearer):/i.test(key) || !/^[!-~]+$/.test(key))) {
-      message = 'The key contains whitespace, a header label, or unsupported characters. Copy only the key from NVIDIA.';
     }
     if (message) ctx.addIssue({ code: 'custom', path: ['apiKey'], message });
 
-    return { provider, apiKey: key, deferVerification };
+    return { provider, apiKey: key };
   });
 export type SetAiKeyInput = z.infer<typeof SetAiKeySchema>;
 
 export const AiKeyProviderQuerySchema = z
-  .object({ provider: z.enum(CHAT_AI_PROVIDERS).default('groq') })
+  .object({ provider: z.literal('groq').default('groq') })
   .strict();
 
 export const SetTeacherAiLimitSchema = z

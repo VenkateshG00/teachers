@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
-import { useNavigate, useRoute } from '../lib/router.js';
 import { api, ApiClientError } from '../lib/api.js';
 import {
   setPassword,
@@ -15,8 +14,8 @@ import {
 import type { MfaEnrollment } from '../lib/auth.js';
 import { useAppState, useMe } from '../lib/app-state.js';
 import { Button, Callout, Card, Loading, SelectField, TextField } from '../components/ui.js';
-import { CHAT_AI_PROVIDERS, CHAT_AI_PROVIDER_LABELS, ROLE_LABELS, LANGUAGES, LANGUAGE_LABELS } from '../../shared/constants.js';
-import type { ChatAiProvider, Language } from '../../shared/constants.js';
+import { CHAT_AI_PROVIDER_LABELS, ROLE_LABELS, LANGUAGES, LANGUAGE_LABELS } from '../../shared/constants.js';
+import type { Language } from '../../shared/constants.js';
 import { getPublicConfig } from '../lib/auth.js';
 
 export function SettingsScreen(): ReactNode {
@@ -109,14 +108,9 @@ export function SettingsScreen(): ReactNode {
     void refreshFactors();
   }, [refreshFactors]);
 
-  /* -------------------------------------------------------- the teacher's own AI key */
-  const navigate = useNavigate();
-  const requestedNvidia = useRoute().search.get('ai') === 'nvidia';
-  const aiKeyProvider = requestedNvidia ? 'nvidia' : 'groq';
-  const [nvidiaKeyMode, setNvidiaKeyMode] = useState<AiKeyStatus['nvidiaKeyMode']>(null);
-  const pendingNvidiaSetup = aiKeyProvider === 'nvidia' && !nvidiaKeyMode;
-  const aiKeyLabel = CHAT_AI_PROVIDER_LABELS[aiKeyProvider];
-  const aiKeyPath = `/api/me/ai-key?provider=${aiKeyProvider}`;
+  /* -------------------------------------------------------- the teacher's own Groq key */
+  const aiKeyLabel = CHAT_AI_PROVIDER_LABELS.groq;
+  const aiKeyPath = '/api/me/ai-key?provider=groq';
   const [aiKey, setAiKey] = useState<AiKeyStatus | null>(null);
   const [aiKeyLoad, setAiKeyLoad] = useState<'loading' | 'ready' | 'unconfigured' | 'offline' | 'failed'>(
     'loading',
@@ -134,7 +128,6 @@ export function SettingsScreen(): ReactNode {
     setAiKeyLoad('loading');
     try {
       const status = await api.get<AiKeyStatus>(aiKeyPath);
-      setNvidiaKeyMode(status.nvidiaKeyMode);
       setAiKey(status);
       setAiKeyLoad('ready');
     } catch (caught) {
@@ -159,10 +152,6 @@ export function SettingsScreen(): ReactNode {
     void loadAiKey();
   }, [loadAiKey]);
 
-  useEffect(() => {
-    if (requestedNvidia) document.getElementById('ai-keys')?.scrollIntoView({ block: 'start' });
-  }, [requestedNvidia]);
-
   /**
    * Saves the teacher’s own provider key.
    *
@@ -179,17 +168,14 @@ export function SettingsScreen(): ReactNode {
     setAiKeyFieldError(undefined);
     try {
       const saved = await api.post<AiKeyStatus>('/api/me/ai-key', {
-        provider: aiKeyProvider,
+        provider: 'groq',
         apiKey: aiKeyInput.trim(),
-        deferVerification: pendingNvidiaSetup ? true : undefined,
       });
       setAiKeyInput('');
       setAiKeyEditing(false);
       setAiKey((status) => ({ ...status, ...saved, configured: true }));
       setAiKeyLoad('ready');
-      setAiKeyNotice(saved.pendingVerification
-        ? 'NVIDIA key saved. Verify it here when the school connection is ready.'
-        : `Saved. LessonWell will try your key first when using ${aiKeyLabel}.`);
+      setAiKeyNotice(`Saved. LessonWell will try your key first when using ${aiKeyLabel}.`);
     } catch (caught) {
       if (caught instanceof ApiClientError && caught.code === 'validation_failed') {
         setAiKeyFieldError(caught.fields.apiKey ?? `Check that you copied the complete ${aiKeyLabel} key.`);
@@ -205,24 +191,6 @@ export function SettingsScreen(): ReactNode {
     }
   };
 
-  const verifySavedNvidiaKey = async (): Promise<void> => {
-    if (!aiKey?.nvidiaConnection) return;
-    setAiKeyBusy(true);
-    setAiKeyError(null);
-    setAiKeyNotice(null);
-    try {
-      await api.post('/api/me/ai-key/nvidia/verify', aiKey.nvidiaConnection);
-      await loadAiKey();
-      setAiKeyNotice('NVIDIA key verified. You can now select NVIDIA in your AI tools.');
-    } catch (caught) {
-      setAiKeyError(caught instanceof ApiClientError
-        ? caught.fields.apiKey ?? caught.message
-        : 'Could not verify the saved key.');
-    } finally {
-      setAiKeyBusy(false);
-    }
-  };
-
   const removeAiKey = async (): Promise<void> => {
     setAiKeyBusy(true);
     setAiKeyError(null);
@@ -231,7 +199,7 @@ export function SettingsScreen(): ReactNode {
     try {
       await api.delete(aiKeyPath);
       setAiKey((status) => ({
-        ...status, configured: false, hint: null, provider: null, updatedAt: null, pendingVerification: false,
+        ...status, configured: false, hint: null, provider: null, updatedAt: null,
       }));
       setAiKeyInput('');
       setAiKeyEditing(false);
@@ -584,30 +552,7 @@ export function SettingsScreen(): ReactNode {
         )}
       </Card>
 
-      <Card title="Your own AI keys">
-        <div id="ai-keys" className="row-wrap" role="group" aria-label="AI key provider">
-          {CHAT_AI_PROVIDERS.map((name) => (
-            <Button
-              key={name}
-              variant={aiKeyProvider === name ? 'primary' : 'secondary'}
-              aria-pressed={aiKeyProvider === name}
-              disabled={aiKeyBusy || aiKeyLoad === 'loading'}
-              onClick={() => {
-                if (name === aiKeyProvider) return;
-                setAiKeyLoad('loading');
-                setAiKey(null);
-                setAiKeyInput('');
-                setAiKeyEditing(false);
-                setAiKeyError(null);
-                setAiKeyNotice(null);
-                setAiKeyFieldError(undefined);
-                navigate(name === 'nvidia' ? '/settings?ai=nvidia' : '/settings', { replace: true });
-              }}
-            >
-              {CHAT_AI_PROVIDER_LABELS[name]}
-            </Button>
-          ))}
-        </div>
+      <Card title="Your own Groq key">
         {aiKeyLoad === 'loading' ? (
           <Loading label="Checking" />
         ) : aiKeyLoad === 'unconfigured' ? (
@@ -629,20 +574,10 @@ export function SettingsScreen(): ReactNode {
           </>
         ) : (
           <>
-            {pendingNvidiaSetup ? (
-              <Callout tone="info">
-                You can save your key now. To use it, your school needs a production NVIDIA
-                connection. NVIDIA Build trial keys are for local evaluation.
-              </Callout>
-            ) : (
-              <p className="text-sm text-muted">
-                {aiKeyProvider === 'groq'
-                  ? 'Optional. Add a key from console.groq.com to use your own Groq account. Provider usage limits and any school caps still apply.'
-                  : nvidiaKeyMode === 'trial'
-                    ? 'NVIDIA Build trial. Use a trial key and sample material.'
-                    : 'Paste the key issued for your school’s NVIDIA connection. Select NVIDIA in teaching chat, the Assistant, or the lesson editor after saving.'}
-              </p>
-            )}
+            <p className="text-sm text-muted">
+              Optional. Add a key from console.groq.com to use your own Groq account. Provider usage
+              limits and any school caps still apply.
+            </p>
 
             {aiKeyNotice ? <Callout tone="success">{aiKeyNotice}</Callout> : null}
             {aiKeyError ? <Callout tone="danger">{aiKeyError}</Callout> : null}
@@ -655,19 +590,7 @@ export function SettingsScreen(): ReactNode {
                 <p>
                   Set on {formatKeyDate(aiKey.updatedAt)} &middot; ending {aiKey.hint ?? '····'}
                 </p>
-                {aiKey.pendingVerification ? (
-                  <Callout tone="info">
-                    {aiKey.nvidiaConnection
-                      ? `Saved. Verify this key with ${new URL(aiKey.nvidiaConnection.endpoint).host} for ${aiKey.nvidiaConnection.model}.`
-                      : 'Saved. Waiting for the school’s NVIDIA connection.'}
-                  </Callout>
-                ) : null}
                 <div className="row-wrap">
-                  {aiKey.pendingVerification && aiKey.nvidiaConnection ? (
-                    <Button variant="primary" loading={aiKeyBusy} onClick={() => void verifySavedNvidiaKey()}>
-                      Verify saved key
-                    </Button>
-                  ) : null}
                   <Button
                     disabled={aiKeyBusy}
                     onClick={() => {
@@ -698,9 +621,7 @@ export function SettingsScreen(): ReactNode {
                   // and never let it be read over a shoulder in a staffroom.
                   autoComplete="off"
                   error={aiKeyFieldError}
-                  hint={pendingNvidiaSetup
-                    ? 'The key stays encrypted until you verify it with the school’s NVIDIA connection.'
-                    : `LessonWell checks the key with ${aiKeyLabel} before saving it.`}
+                  hint={`LessonWell checks the key with ${aiKeyLabel} before saving it.`}
                 />
                 <p className="text-sm text-muted">
                   Once saved, the key cannot be read back &mdash; not by you, not by the office, not
@@ -735,6 +656,7 @@ export function SettingsScreen(): ReactNode {
           </>
         )}
       </Card>
+
 
       <Card title="Morning reminder">
         {pushState === 'unsupported' ? (
@@ -799,10 +721,7 @@ export function SettingsScreen(): ReactNode {
 interface AiKeyStatus {
   readonly configured: boolean;
   readonly hint: string | null;
-  readonly provider: ChatAiProvider | null;
-  readonly nvidiaKeyMode?: 'trial' | 'production' | null;
-  readonly nvidiaConnection?: { endpoint: string; model: string } | null;
-  readonly pendingVerification?: boolean;
+  readonly provider: 'groq' | null;
   readonly updatedAt: string | null;
 }
 

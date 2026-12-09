@@ -12,7 +12,6 @@
  */
 
 import { z } from 'zod';
-import { nvidiaChatTrialEnabled, nvidiaChatTrialKey, nvidiaPersonalConnection, nvidiaProductionConfig } from '../env.js';
 import type { ChatAiProvider } from '../../shared/constants.js';
 import { ApiError } from '../../shared/errors.js';
 import {
@@ -35,7 +34,6 @@ import type { QuizBody } from '../../shared/quiz.js';
 import { findArithmeticErrors } from '../ai/arithmetic.js';
 import { filterValidDiagrams } from '../../shared/diagram.js';
 import { buildContextPack } from '../ai/context-pack.js';
-import type { StoredAiKeyProvider } from '../crypto.js';
 import { aiKeyAad, canSealSecrets, decryptSecret, requireAiKeySecret } from '../crypto.js';
 import { json, readJson, Router } from '../http.js';
 import { userClient } from '../supabase.js';
@@ -198,11 +196,7 @@ interface LessonDraftResponse {
  * bitten seven times by a widened read under an unwidened query, and a
  * credential is the last place to rely on a policy staying narrow.
  */
-async function loadTeacherAiKey(
-  ctx: AuthedContext,
-  provider: StoredAiKeyProvider = 'groq',
-  connectionScope?: string,
-): Promise<string | undefined> {
+async function loadTeacherAiKey(ctx: AuthedContext): Promise<string | undefined> {
   if (!canSealSecrets(ctx.env)) return undefined;
 
   try {
@@ -212,8 +206,7 @@ async function loadTeacherAiKey(
       filters: [
         ['workspace_id', 'eq', ctx.principal.membership.workspaceId],
         ['owner_id', 'eq', ctx.principal.user.userId],
-        ['provider', 'eq', provider],
-        ['pending_verification', 'eq', false],
+        ['provider', 'eq', 'groq'],
       ],
       limit: 1,
     });
@@ -228,7 +221,7 @@ async function loadTeacherAiKey(
       row.ciphertext,
       row.iv,
       requireAiKeySecret(ctx.env),
-      aiKeyAad(ctx.principal.membership.workspaceId, ctx.principal.user.userId, provider, connectionScope),
+      aiKeyAad(ctx.principal.membership.workspaceId, ctx.principal.user.userId),
     );
   } catch (error) {
     // Logged without the row, the ciphertext or the reason text — any of which
@@ -239,38 +232,34 @@ async function loadTeacherAiKey(
   }
 }
 
-async function loadProductionNvidiaKey(ctx: AuthedContext): Promise<string | undefined> {
-  const connection = nvidiaPersonalConnection(ctx.env);
-  if (!connection || connection.trial) return undefined;
-  return loadTeacherAiKey(ctx, 'nvidia_production', JSON.stringify([connection.endpoint, connection.model]));
-}
-
-/** Resolve only the requested provider's personal key before reserving quota. */
+/**
+ * Resolve the requested provider before reserving quota.
+ *
+ * Gemini needs no personal key: it runs on the school's own shared
+ * `GEMINI_API_KEY`, same as Groq's platform key, so there is nothing to load.
+ * Groq alone also accepts a teacher's own key as an override.
+ */
 async function requestProvider(ctx: AuthedContext, provider?: ChatAiProvider) {
-  const nvidia = provider === 'nvidia';
-  const nvidiaProduction = nvidia ? nvidiaProductionConfig(ctx.env) : undefined;
-  const nvidiaTrial = nvidia && !nvidiaProduction;
-  if (nvidia ? !nvidiaProduction && !nvidiaChatTrialEnabled(ctx.env) : !ctx.config.capabilities.ai) {
+  if (provider === 'gemini') {
+    if (ctx.env.AI_ENABLED === 'false' || !ctx.env.GEMINI_API_KEY?.trim()) {
+      throw new ApiError('feature_not_configured');
+    }
+    return { selectedProvider: provider };
+  }
+  if (!ctx.config.capabilities.ai) {
     throw new ApiError('feature_not_configured');
   }
-  const personalKey = nvidiaProduction ? await loadProductionNvidiaKey(ctx) : await loadTeacherAiKey(ctx, provider);
-  if (nvidiaProduction && !personalKey && !nvidiaProduction.apiKey) throw new ApiError('feature_not_configured');
-  if (nvidiaTrial && !personalKey && !nvidiaChatTrialKey(ctx.env)) throw new ApiError('feature_not_configured');
+  const personalKey = await loadTeacherAiKey(ctx);
   if (provider === 'groq' && !personalKey && !ctx.env.GROQ_API_KEY?.trim()) {
     throw new ApiError('feature_not_configured');
   }
-  return {
-    selectedProvider: provider,
-    apiKeyOverride: nvidia ? undefined : personalKey,
-    nvidiaKeyOverride: nvidia ? personalKey : undefined,
-    nvidiaTrial,
-  };
+  return { selectedProvider: provider, apiKeyOverride: personalKey };
 }
 
 export function registerAiRoutes(router: Router<AuthedContext>): void {
   /** Current quota, so the UI can show it before the teacher starts typing. */
   router.get('/api/ai/quota', async (ctx) => {
-    if (!ctx.config.capabilities.ai && !nvidiaProductionConfig(ctx.env) && !nvidiaChatTrialEnabled(ctx.env)) {
+    if (!ctx.config.capabilities.ai && !ctx.env.GEMINI_API_KEY?.trim()) {
       return json({ available: false, reason: 'not_configured', quota: null });
     }
     const quota = await readQuota(ctx.principal, ctx.env, ctx.config);
@@ -287,22 +276,15 @@ export function registerAiRoutes(router: Router<AuthedContext>): void {
   router.post('/api/ai/generate', async (ctx) => {
     const input = await readJson(ctx.request, AiGenerateSchema);
     const provider = await requestProvider(ctx, input.provider);
-    const trial = provider.nvidiaTrial;
-    if (trial && input.mode !== 'ask' && !input.topic) {
-      throw new ApiError('validation_failed', { fields: { topic: 'Enter a sample topic.' } });
-    }
 
-    // The hosted trial receives only material entered directly for evaluation.
-    const gathered = trial
-      ? { subjectName: 'General education', grade: input.grade, topic: input.topic, objectives: input.objectives }
-      : await gatherContext(ctx, {
-          subjectId: input.subjectId,
-          classId: input.classId,
-          topicId: input.topicId,
-          topic: input.topic,
-          grade: input.grade,
-          objectives: input.objectives,
-        });
+    const gathered = await gatherContext(ctx, {
+      subjectId: input.subjectId,
+      classId: input.classId,
+      topicId: input.topicId,
+      topic: input.topic,
+      grade: input.grade,
+      objectives: input.objectives,
+    });
 
     const promptCtx: PromptContext = {
       mode: input.mode,
@@ -321,7 +303,6 @@ export function registerAiRoutes(router: Router<AuthedContext>): void {
     // and a changed form does not.
     const fingerprint = {
       provider: input.provider,
-      nvidiaTrial: trial || undefined,
       mode: input.mode,
       subject: gathered.subjectName,
       grade: gathered.grade,
@@ -463,31 +444,25 @@ export function registerAiRoutes(router: Router<AuthedContext>): void {
     if (ctx.config.capabilities.ai && (ctx.env.GROQ_API_KEY?.trim() || await loadTeacherAiKey(ctx))) {
       providers.push('groq');
     }
-    const nvidiaProduction = nvidiaProductionConfig(ctx.env);
-    const nvidiaTrial = !nvidiaProduction && nvidiaChatTrialEnabled(ctx.env) &&
-      Boolean(nvidiaChatTrialKey(ctx.env) || await loadTeacherAiKey(ctx, 'nvidia'));
-    if (nvidiaTrial || (nvidiaProduction && (nvidiaProduction.apiKey || await loadProductionNvidiaKey(ctx)))) {
-      providers.push('nvidia');
+    if (ctx.env.AI_ENABLED !== 'false' && ctx.env.GEMINI_API_KEY?.trim()) {
+      providers.push('gemini');
     }
-    return json({ providers, nvidiaTrial });
+    return json({ providers });
   });
 
   router.post('/api/ai/chat', async (ctx) => {
     const input = await readJson(ctx.request, AiChatSchema);
     const provider = await requestProvider(ctx, input.provider);
-    const nvidiaTrial = provider.nvidiaTrial;
 
     /*
      * Never throws -- see buildContextPack: a failed pack gives a
      * less informed answer, which is exactly the behaviour every version
      * before this one had, rather than a failed question.
      */
-    // Only teacher-entered trial prompts and their follow-ups go to the
-    // NVIDIA test endpoint. Do not attach school timetable or class records.
-    const pack = nvidiaTrial ? null : await buildContextPack(ctx);
+    const pack = await buildContextPack(ctx);
 
     let subjectName = 'their subject';
-    if (!nvidiaTrial && input.subjectId) {
+    if (input.subjectId) {
       const db = userClient(ctx.principal, ctx.env);
       const [subject] = await db.select<{ name: string }>('subjects', {
         select: 'name',
@@ -511,7 +486,6 @@ export function registerAiRoutes(router: Router<AuthedContext>): void {
       requestFingerprint: {
         kind: 'chat',
         provider: input.provider,
-        nvidiaTrial: nvidiaTrial || undefined,
         question: input.question,
         style: input.style,
         subjectId: input.subjectId,
@@ -592,8 +566,8 @@ export function registerAiRoutes(router: Router<AuthedContext>): void {
          * "be brief and practical"; 1500 was budget for an answer nobody
          * asked for.
          */
-        maxOutputTokens: input.provider === 'nvidia' ? 2048 : 600,
-        temperature: input.provider === 'nvidia' ? 1 : 0.5,
+        maxOutputTokens: 600,
+        temperature: 0.5,
         timeoutMs: AI_TIMEOUT_MS,
       },
       validate: (data) => {
@@ -620,10 +594,6 @@ export function registerAiRoutes(router: Router<AuthedContext>): void {
   router.post('/api/ai/regenerate', async (ctx) => {
     const input = await readJson(ctx.request, AiRegenerateSectionSchema);
     const provider = await requestProvider(ctx, input.provider);
-    const trial = provider.nvidiaTrial;
-    if (trial && !input.instruction) {
-      throw new ApiError('validation_failed', { fields: { instruction: 'Enter a sample topic and instructions.' } });
-    }
 
     const db = userClient(ctx.principal, ctx.env);
     const [lesson] = await db.select<{
@@ -634,7 +604,7 @@ export function registerAiRoutes(router: Router<AuthedContext>): void {
       topic_id: string | null;
       body: unknown;
     }>('lessons', {
-      select: trial ? 'id' : 'id,title,subject_id,class_id,topic_id,body',
+      select: 'id,title,subject_id,class_id,topic_id,body',
       filters: [
         ['id', 'eq', input.lessonId],
         ['workspace_id', 'eq', ctx.principal.membership.workspaceId],
@@ -644,17 +614,15 @@ export function registerAiRoutes(router: Router<AuthedContext>): void {
     });
     if (!lesson) throw new ApiError('not_found');
 
-    const body = trial ? null : parseLessonBody(lesson.body);
-    const gathered = trial
-      ? { subjectName: 'General education', grade: '', topic: '', objectives: [] }
-      : await gatherContext(ctx, {
-          subjectId: lesson.subject_id,
-          classId: lesson.class_id,
-          topicId: lesson.topic_id,
-          topic: lesson.title,
-          grade: '',
-          objectives: [],
-        });
+    const body = parseLessonBody(lesson.body);
+    const gathered = await gatherContext(ctx, {
+      subjectId: lesson.subject_id,
+      classId: lesson.class_id,
+      topicId: lesson.topic_id,
+      topic: lesson.title,
+      grade: '',
+      objectives: [],
+    });
 
     const promptCtx: PromptContext = {
       mode: 'explain',
@@ -678,7 +646,6 @@ export function registerAiRoutes(router: Router<AuthedContext>): void {
       idempotencyKey: input.idempotencyKey,
       requestFingerprint: {
         provider: input.provider,
-        nvidiaTrial: trial || undefined,
         lessonId: input.lessonId,
         section: input.section,
         language: input.language,
@@ -729,7 +696,7 @@ export function registerAiRoutes(router: Router<AuthedContext>): void {
       log: ctx.log,
       mode: 'translate',
       idempotencyKey: input.idempotencyKey,
-      requestFingerprint: { provider: input.provider, nvidiaTrial: provider.nvidiaTrial || undefined, text: input.text, from: input.from, to: input.to },
+      requestFingerprint: { provider: input.provider, text: input.text, from: input.from, to: input.to },
       aiRequest: {
         system: systemPrompt('translate'),
         user: buildTranslatePrompt(input.text, input.from, input.to),

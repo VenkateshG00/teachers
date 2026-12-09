@@ -343,19 +343,22 @@ describe('AiChatSchema history', () => {
 
 
 describe('personal AI key input', () => {
-  it('keeps opaque NVIDIA token punctuation and removes clipboard formatting', () => {
-    const key = 'nvapi-example:token=with-punctuation';
-    expect(SetAiKeySchema.parse({
-      provider: 'nvidia', apiKey: ` “\u200B${key}\u2060” `,
-    }).apiKey).toBe(key);
+  it('trims surrounding whitespace from a Groq key', () => {
+    const key = 'gsk_example0123456789abcdefghijklmnopqrst';
+    expect(SetAiKeySchema.parse({ provider: 'groq', apiKey: `  ${key}  ` }).apiKey).toBe(key);
   });
 
-  it.each(['Bearer nvapi-example-token-value', 'Authorization:nvapi-example-token-value', 'nvapi-example\r\ntoken-value'])(
-    'rejects headers and line breaks before using a key',
+  it.each(['Bearer gsk_example0123456789abcdefghijklmnop', 'gsk_example\r\ntoken-value', 'not-a-groq-key-at-all-012345'])(
+    'rejects anything that is not a plain gsk_ key',
     (apiKey) => {
-      expect(SetAiKeySchema.safeParse({ provider: 'nvidia', apiKey }).success).toBe(false);
+      expect(SetAiKeySchema.safeParse({ provider: 'groq', apiKey }).success).toBe(false);
     },
   );
+
+  it('rejects any provider other than groq', () => {
+    const key = 'gsk_example0123456789abcdefghijklmnopqrst';
+    expect(SetAiKeySchema.safeParse({ provider: 'gemini', apiKey: key }).success).toBe(false);
+  });
 });
 
 describe('omitted-means-unchanged, not omitted-means-default', () => {

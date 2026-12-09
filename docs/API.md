@@ -1263,24 +1263,25 @@ teacherLimit, workspaceUsed, workspaceLimit }, provider, model }`. Each limit is
 
 ### Personal AI keys
 
-- `GET /api/me/ai-key?provider=groq|nvidia` reads the teacher's own key hint and
-  status. `POST /api/me/ai-key` saves an encrypted personal key. `DELETE` with the
-  provider query removes it.
-- A production NVIDIA key can be saved as `pendingVerification: true` before
-  the endpoint is configured. Pending credentials cannot authorize generation.
-- `POST /api/me/ai-key/nvidia/verify` accepts the confirmed `{ endpoint, model }`
-  from Settings. It verifies the teacher's pending key with a sample prompt at the
-  matching school-approved endpoint before making it available. It returns 204.
+- **Groq only (migration 0037).** NVIDIA used to be the second provider here,
+  with its own trial-vs-production split and a verify step; Gemini replaced it
+  in the chat picker and needs no personal key at all — it runs on the
+  school's own shared `GEMINI_API_KEY` (§1, AI_PROVIDER.md), the same way
+  generation already did. There is nothing left for a teacher to configure for
+  Gemini.
+- `GET /api/me/ai-key?provider=groq` reads the teacher's own Groq key hint and
+  status (the query param accepts no other value). `POST /api/me/ai-key` saves
+  an encrypted personal key, verified against Groq before it is stored.
+  `DELETE` removes it.
 
 ### `GET /api/ai/chat/options`
 
 - **Permission.** Active member.
-- **Response.** `{ providers, nvidiaTrial }`. The provider list includes available
-  Groq and NVIDIA connections. `nvidiaTrial` identifies the development-only
-  trial. The chatbot, Assistant and lesson editor use this response for their
-  provider picker.
+- **Response.** `{ providers }` — whichever of `'groq'` and `'gemini'` are
+  currently configured and switched on. The chatbot, Assistant and lesson
+  editor use this response for their provider picker.
 - **Request option.** Chat, generation, rewriting and translation accept
-  `provider?: 'groq' | 'nvidia'`. Omitting it follows the school provider.
+  `provider?: 'groq' | 'gemini'`. Omitting it follows the school provider.
   The selected provider participates in the request fingerprint.
 
 ### `POST /api/ai/generate`

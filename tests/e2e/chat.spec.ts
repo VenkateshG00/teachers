@@ -47,8 +47,6 @@ test('teaching chat keeps recent replies and retries the original request', asyn
 
   const keys = new Map([['groq', 'GROQ']]);
   let workspaceLimit: number | null = null;
-  let nvidiaReady = true;
-  let nvidiaPending = false;
   await page.route('**/api/**', async (route) => {
     switch (new URL(route.request().url()).pathname) {
       case '/api/config':
@@ -103,8 +101,7 @@ test('teaching chat keeps recent replies and retries the original request', asyn
           const input = SetAiKeySchema.parse(request.postDataJSON());
           const hint = input.apiKey.slice(-4);
           keys.set(input.provider, hint);
-          if (input.provider === 'nvidia') nvidiaPending = !nvidiaReady;
-          return route.fulfill({ json: { provider: input.provider, hint, updatedAt: '2026-12-07T10:00:00Z', pendingVerification: input.provider === 'nvidia' && nvidiaPending } });
+          return route.fulfill({ json: { provider: input.provider, hint, updatedAt: '2026-12-07T10:00:00Z' } });
         }
         if (request.method() === 'DELETE') {
           keys.delete(provider);
@@ -113,16 +110,10 @@ test('teaching chat keeps recent replies and retries the original request', asyn
         return route.fulfill({ json: {
           configured: keys.has(provider), hint: keys.get(provider) ?? null,
           provider: keys.has(provider) ? provider : null, updatedAt: '2026-12-07T10:00:00Z',
-          nvidiaKeyMode: nvidiaReady ? 'production' : null,
-          pendingVerification: provider === 'nvidia' && nvidiaPending,
-          nvidiaConnection: nvidiaReady ? { endpoint: 'https://inference.example.test/v1/chat/completions', model: 'example-model' } : null,
         } });
       }
-      case '/api/me/ai-key/nvidia/verify':
-        nvidiaPending = false;
-        return route.fulfill({ status: 204 });
       case '/api/ai/chat/options':
-        return route.fulfill({ json: { providers: nvidiaReady && !nvidiaPending ? ['groq', 'nvidia'] : ['groq'] } });
+        return route.fulfill({ json: { providers: ['groq', 'gemini'] } });
       case '/api/ai/chat': {
         const payload = AiChatSchema.parse(route.request().postDataJSON());
         requests.push(payload);
@@ -132,7 +123,7 @@ test('teaching chat keeps recent replies and retries the original request', asyn
             json: { error: { code: 'upstream_unavailable', message: 'Try again shortly.' } },
           });
         }
-        const answer = payload.provider === 'nvidia' ? 'Synthetic NVIDIA answer.'
+        const answer = payload.provider === 'gemini' ? 'Synthetic Gemini answer.'
           : payload.question === initialQuestion ? longReply
           : payload.question === followUp ? adaptedReply : laterReply;
         return route.fulfill({ json: { answer } });
@@ -203,34 +194,32 @@ test('teaching chat keeps recent replies and retries the original request', asyn
 
   await page.setViewportSize({ width: 390, height: 844 });
   const model = chat.getByRole('group', { name: 'Chat model' });
-  const nvidia = model.getByRole('button', { name: 'NVIDIA' });
-  await nvidia.press('Enter');
-  await expect(nvidia).toHaveAttribute('aria-pressed', 'true');
+  const gemini = model.getByRole('button', { name: 'Google Gemini' });
+  await gemini.press('Enter');
+  await expect(gemini).toHaveAttribute('aria-pressed', 'true');
   await ask('Test a sample geometry exercise.');
-  await expect(chat.getByText('Synthetic NVIDIA answer.', { exact: true })).toBeVisible();
-  expect(requests[6]?.provider).toBe('nvidia');
-  expect(requests[6]?.history).toEqual([]);
+  await expect(chat.getByText('Synthetic Gemini answer.', { exact: true })).toBeVisible();
+  expect(requests[6]?.provider).toBe('gemini');
+  // Switching provider does NOT start a fresh conversation -- unlike the old
+  // NVIDIA trial, Gemini is a full provider with no privacy reason to keep a
+  // separate thread, so it continues the same history Groq was building.
+  expect(requests[6]?.history.at(-1)?.text).toBe(laterReply);
 
   await model.getByRole('button', { name: 'Groq' }).click();
   await ask('Continue with the previous school example.');
   await expect.poll(() => requests.length).toBe(8);
   expect(requests[7]?.provider).toBe('groq');
-  expect(requests[7]?.history.at(-1)?.text).toBe(laterReply);
-  expect(requests[7]?.history.some((turn) => turn.text.includes('geometry'))).toBe(false);
+  expect(requests[7]?.history.at(-1)?.text).toBe('Synthetic Gemini answer.');
+  expect(requests[7]?.history.some((turn) => turn.text.includes('geometry'))).toBe(true);
 
   await page.goto('/settings');
-  const keyPicker = page.getByRole('group', { name: 'AI key provider' });
   await expect(page.getByText(/ending GROQ/)).toBeVisible();
-  await keyPicker.getByRole('button', { name: 'NVIDIA' }).press('Enter');
-  const keyInput = page.getByLabel('Your NVIDIA API key');
-  await keyInput.fill('nvapi-synthetic_fixture_onlyNV01');
-  await page.getByRole('button', { name: 'Save my key' }).click();
-  await expect(page.getByText(/ending NV01/)).toBeVisible();
-  await expect(keyInput).toHaveCount(0);
   await page.getByRole('button', { name: 'Remove', exact: true }).click();
+  const keyInput = page.getByLabel('Your Groq API key');
   await expect(keyInput).toHaveValue('');
-  await keyPicker.getByRole('button', { name: 'Groq' }).click();
-  await expect(page.getByText(/ending GROQ/)).toBeVisible();
+  await keyInput.fill('gsk_synthetic_fixture_onlyGROQ2');
+  await page.getByRole('button', { name: 'Save my key' }).click();
+  await expect(page.getByText(/ending ROQ2/)).toBeVisible();
 
   const createDraft = page.getByRole('button', { name: 'Create a draft' });
   await page.goto('/assistant');
@@ -241,13 +230,13 @@ test('teaching chat keeps recent replies and retries the original request', asyn
   await expect(assistantPicker.getByRole('button', { name: 'Groq' })).toHaveAttribute('aria-pressed', 'true');
   await createDraft.click();
   await expect.poll(() => draftRequests[0]?.provider).toBe('groq');
-  const nvidiaInAssistant = assistantPicker.getByRole('button', { name: 'NVIDIA' });
-  await expect(nvidiaInAssistant).toBeEnabled();
-  await nvidiaInAssistant.press('Enter');
-  await expect(nvidiaInAssistant).toHaveAttribute('aria-pressed', 'true');
+  const geminiInAssistant = assistantPicker.getByRole('button', { name: 'Google Gemini' });
+  await expect(geminiInAssistant).toBeEnabled();
+  await geminiInAssistant.press('Enter');
+  await expect(geminiInAssistant).toHaveAttribute('aria-pressed', 'true');
   await page.getByRole('button', { name: 'Generate a Quiz' }).click();
   await createDraft.click();
-  await expect.poll(() => draftRequests[1]?.provider).toBe('nvidia');
+  await expect.poll(() => draftRequests[1]?.provider).toBe('gemini');
   expect(draftRequests[1]?.mode).toBe('quiz');
   expect(draftRequests[1]?.idempotencyKey).not.toBe(draftRequests[0]?.idempotencyKey);
 
@@ -258,35 +247,11 @@ test('teaching chat keeps recent replies and retries the original request', asyn
 
   await page.goto(`/lessons/${lessonId}`);
   const editorPicker = page.getByRole('group', { name: 'AI model' });
-  await editorPicker.getByRole('button', { name: 'NVIDIA' }).click();
+  await editorPicker.getByRole('button', { name: 'Google Gemini' }).click();
   await page.getByRole('button', { name: 'Fill in Telugu' }).click();
-  await expect.poll(() => translateRequests[0]?.provider).toBe('nvidia');
+  await expect.poll(() => translateRequests[0]?.provider).toBe('gemini');
   await expect(page.getByLabel('Learning objectives (Telugu)')).toHaveValue('సమాన భిన్నాలు');
   await page.getByRole('button', { name: 'Rewrite', exact: true }).first().click();
   await page.getByRole('button', { name: 'Rewrite this section' }).click();
-  await expect.poll(() => rewriteRequests[0]?.provider).toBe('nvidia');
-
-  nvidiaReady = false;
-  await page.goto('/');
-  await page.getByRole('button', { name: 'Ask the assistant' }).click();
-  await page.getByRole('link', { name: 'Set up NVIDIA' }).click();
-  await expect(page.getByRole('group', { name: 'AI key provider' })
-    .getByRole('button', { name: 'NVIDIA' })).toHaveAttribute('aria-pressed', 'true');
-  await expect(page.getByText(/You can save your key now/)).toBeVisible();
-  await page.getByLabel('Your NVIDIA API key').fill('synthetic-nvidia-production-PEND');
-  await page.getByRole('button', { name: 'Save my key' }).click();
-  await expect(page.getByText(/Waiting for the school/)).toBeVisible();
-
-  await page.goto('/assistant');
-  await expect(page.getByRole('group', { name: 'AI model' }).getByRole('link', { name: 'Set up NVIDIA' }))
-    .toBeVisible();
-
-  nvidiaReady = true;
-  await page.goto('/settings?ai=nvidia');
-  await expect(page.getByText(/Verify this key with inference.example.test/)).toBeVisible();
-  await page.getByRole('button', { name: 'Verify saved key' }).click();
-  await expect(page.getByText(/NVIDIA key verified/)).toBeVisible();
-  await page.goto('/assistant');
-  await expect(page.getByRole('group', { name: 'AI model' }).getByRole('button', { name: 'NVIDIA' }))
-    .toBeEnabled();
+  await expect.poll(() => rewriteRequests[0]?.provider).toBe('gemini');
 });

@@ -14,6 +14,28 @@ if it were finished; [docs/STATUS.md](docs/STATUS.md) holds the full picture.
 
 ## [Unreleased]
 
+### Changed — Gemini replaces NVIDIA as the second chat provider
+
+Removed NVIDIA entirely — the personal-key system, the trial-vs-production
+split, the "verify this saved key" step in Settings, all of it (migration
+0037). Google Gemini takes its place in the chat picker, the Assistant and
+the lesson editor, and needs none of that machinery: it runs on the same
+shared, platform-level `GEMINI_API_KEY` every workspace already used for
+lesson and quiz generation, so a teacher just picks Groq or Gemini and
+either one works immediately, with no setup step of its own.
+
+NVIDIA Build's free tier is explicitly for local evaluation, not production
+— that one fact was the root of everything removed here: a personal key
+per developer account, no shared school tier, and a real risk of a teacher
+relying on something NVIDIA's own terms say can be pulled at any time.
+Gemini has a genuine, ongoing free tier with no such caveat.
+
+Caught while wiring Gemini into the chat picker, before it shipped: the
+provider "mark" (the single-letter badge next to each provider's name) was
+derived from the first letter of its label, which would have shown "G" for
+both "Groq" and "Google Gemini" — indistinguishable at a glance. Fixed with
+an explicit mark per provider.
+
 ### Added — a one-shot reminder on a task
 
 A teacher can set a date and time on a task's details and get a push

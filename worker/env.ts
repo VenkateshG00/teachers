@@ -12,7 +12,6 @@
 
 import { AI_PROVIDERS } from '../shared/constants.js';
 import type { AiProviderName } from '../shared/constants.js';
-import { NVIDIA_CHAT_MODEL, NVIDIA_CHAT_URL } from './ai/nvidia.js';
 
 export interface Env {
   // Static assets, bound in wrangler.jsonc.
@@ -40,10 +39,6 @@ export interface Env {
    */
   readonly SUPABASE_JWT_SECRET?: string;
   readonly GEMINI_API_KEY?: string;
-  readonly NVIDIA_API_KEY?: string;
-  readonly NVIDIA_PRODUCTION_CHAT_URL?: string;
-  readonly NVIDIA_PRODUCTION_MODEL?: string;
-  readonly NVIDIA_PRODUCTION_API_KEY?: string;
   /**
    * GroqCloud. Has a free tier. NOT xAI's Grok, which is a different company
    * and has none — the names differ by one letter and the difference decides
@@ -129,56 +124,6 @@ export function availableAiProviders(env: Env): AiProviderName[] {
     if (present(key)) available.push(name);
   }
   return available;
-}
-
-/**
- * NVIDIA Build's hosted trial is for internal evaluation. Keep the choice
- * isolated from production credentials even if somebody adds a trial key there.
- */
-export function nvidiaChatTrialEnabled(env: Env): boolean {
-  return env.ENVIRONMENT === 'development' && env.AI_ENABLED !== 'false';
-}
-
-export function nvidiaChatTrialKey(env: Env): string | undefined {
-  if (!nvidiaChatTrialEnabled(env)) return undefined;
-  return env.NVIDIA_API_KEY?.trim() || undefined;
-}
-
-/** Production credentials have their own binding and never fall through to a trial key. */
-export function nvidiaProductionConfig(env: Env) {
-  if (env.AI_ENABLED === 'false') return undefined;
-  const apiKey = env.NVIDIA_PRODUCTION_API_KEY?.trim();
-  const model = env.NVIDIA_PRODUCTION_MODEL?.trim();
-  const endpoint = env.NVIDIA_PRODUCTION_CHAT_URL?.trim();
-  if (!model || !endpoint) return undefined;
-
-  try {
-    const url = new URL(endpoint);
-    if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash) return undefined;
-    return { apiKey, model, endpoint: url.href };
-  } catch {
-    return undefined;
-  }
-}
-
-/**
- * Personal keys are checked against the school's HTTPS endpoint. The public
- * Build hostname cannot establish that a teacher key is entitled to production.
- */
-export function nvidiaPersonalConnection(env: Env) {
-  const production = nvidiaProductionConfig(env);
-  if (production) {
-    if (new URL(production.endpoint).hostname === new URL(NVIDIA_CHAT_URL).hostname) return undefined;
-    return { endpoint: production.endpoint, model: production.model, trial: false } as const;
-  }
-  if (nvidiaChatTrialEnabled(env)) {
-    return {
-      endpoint: NVIDIA_CHAT_URL,
-      model: NVIDIA_CHAT_MODEL,
-      trial: true,
-    } as const;
-  }
-  return undefined;
 }
 
 export function readConfig(env: Env): Config {

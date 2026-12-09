@@ -45,8 +45,7 @@ interface QuotaInfo {
 
 export function AssistantScreen(): ReactNode {
   const { online } = useAppState();
-  const { providers, provider, selectProvider, nvidiaTrial } = useAiProvider(online);
-  const trial = provider === 'nvidia' && nvidiaTrial;
+  const { providers, provider, selectProvider } = useAiProvider(online);
   const me = useMe();
   const route = useRoute();
   const navigate = useNavigate();
@@ -146,10 +145,10 @@ export function AssistantScreen(): ReactNode {
         mode,
         provider,
         subjectId,
-        classId: trial ? null : classId || null,
-        topicId: trial ? null : topicId || null,
+        classId: classId || null,
+        topicId: topicId || null,
         topic: topic.trim(),
-        grade: trial ? '' : selectedClass?.grade ?? '',
+        grade: selectedClass?.grade ?? '',
         objectives: [],
         language,
         durationMinutes: duration,
@@ -189,7 +188,7 @@ export function AssistantScreen(): ReactNode {
     } finally {
       setBusy(false);
     }
-  }, [mode, provider, trial, subjectId, classId, topicId, topic, selectedClass, language, duration, context, question, idempotencyKey]);
+  }, [mode, provider, subjectId, classId, topicId, topic, selectedClass, language, duration, context, question, idempotencyKey]);
 
   const saveQuizDraft = async (): Promise<void> => {
     if (!quizDraft) return;
@@ -425,7 +424,6 @@ export function AssistantScreen(): ReactNode {
                 setIdempotencyKey(newIdempotencyKey());
               }}
             />
-            {trial ? <p className="text-sm text-muted">NVIDIA trial. Enter a sample topic or question and use sample material only.</p> : null}
           </div>
         ) : null}
 
@@ -448,7 +446,7 @@ export function AssistantScreen(): ReactNode {
             hint="Choosing a class fills in the grade."
           />
 
-          {!trial && topics.length > 0 ? (
+          {topics.length > 0 ? (
             <SelectField
               label="Topic from your syllabus"
               value={topicId}
@@ -459,9 +457,9 @@ export function AssistantScreen(): ReactNode {
             />
           ) : null}
 
-          {trial || !topicId ? (
+          {!topicId ? (
             <TextField
-              label={trial ? 'Sample topic' : 'Topic'}
+              label="Topic"
               value={topic}
               onChange={setTopic}
               placeholder="For example, multiplication as repeated addition"
@@ -516,9 +514,7 @@ export function AssistantScreen(): ReactNode {
             size="lg"
             onClick={() => void generate()}
             loading={busy}
-            disabled={!online || !subjectId || quotaExhausted ||
-              (!trial && quota?.reason === 'not_configured') ||
-              (trial && mode !== 'ask' && !topic.trim())}
+            disabled={!online || !subjectId || quotaExhausted || quota?.reason === 'not_configured'}
           >
             {mode === 'ask' ? 'Ask' : 'Create a draft'}
           </Button>

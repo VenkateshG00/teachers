@@ -12,37 +12,21 @@ import {
   RestoreFromTrashSchema,
   SetAiKeySchema,
 } from '../../shared/api.js';
-import { CHAT_AI_PROVIDER_LABELS, LANGUAGES } from '../../shared/constants.js';
-import type { ChatAiProvider } from '../../shared/constants.js';
+import { LANGUAGES } from '../../shared/constants.js';
 import { json, noContent, parseQuery, readJson, Router } from '../http.js';
 import { userClient, preMembershipClient } from '../supabase.js';
-import type { QueryOptions } from '../supabase.js';
 import { authenticate } from '../auth.js';
 import { enforceRateLimit } from '../ratelimit.js';
 import {
   aiKeyAad,
   canSealSecrets,
   encryptSecret,
-  decryptSecret,
   requireAiKeySecret,
   secretHint,
 } from '../crypto.js';
 import type { AuthedContext, PublicContext } from '../context.js';
 import type { Logger } from '../log.js';
-import { configProblems, nvidiaPersonalConnection, nvidiaProductionConfig } from '../env.js';
-import type { Env } from '../env.js';
-
-function teacherKeySlot(env: Env, provider: ChatAiProvider) {
-  if (provider === 'groq') return provider;
-  return env.ENVIRONMENT === 'development' && !nvidiaProductionConfig(env)
-    ? 'nvidia'
-    : 'nvidia_production';
-}
-
-const VerifySavedNvidiaKeySchema = z.object({
-  endpoint: z.string().url().max(500),
-  model: z.string().min(1).max(200),
-}).strict();
+import { configProblems } from '../env.js';
 
 const UpdateProfileSchema = z
   .object({
@@ -60,63 +44,45 @@ const UpdateProfileSchema = z
 interface TeacherAiKeyRow {
   readonly hint: string;
   readonly updated_at: string;
-  readonly pending_verification: boolean;
 }
 
-/**
- * Groq validates a key without generating tokens. NVIDIA gets a short synthetic
- * completion so verification also checks access to the configured model.
- * Provider response bodies can contain request content and are never logged.
- */
-async function verifyProviderKey(
-  provider: ChatAiProvider,
-  apiKey: string,
-  log: Logger,
-  nvidia?: { endpoint: string; model: string },
-): Promise<void> {
-  const label = CHAT_AI_PROVIDER_LABELS[provider];
+/** Groq validates a key without generating tokens. The response body can carry
+ *  request content and is never logged. */
+async function verifyGroqKey(apiKey: string, log: Logger): Promise<void> {
   let response: Response;
   try {
-    response = await fetch(nvidia?.endpoint ?? 'https://api.groq.com/openai/v1/models', {
-      headers: { authorization: `Bearer ${apiKey}`, ...(nvidia ? { 'content-type': 'application/json' } : {}) },
+    response = await fetch('https://api.groq.com/openai/v1/models', {
+      headers: { authorization: `Bearer ${apiKey}` },
       redirect: 'error',
-      signal: AbortSignal.timeout(nvidia ? 15_000 : 8000),
-      ...(nvidia ? {
-        method: 'POST',
-        body: JSON.stringify({
-          model: nvidia.model,
-          messages: [{ role: 'user', content: 'Reply OK.' }],
-          max_tokens: 16,
-          stream: false,
-        }),
-      } : {}),
+      signal: AbortSignal.timeout(8000),
     });
   } catch {
-    log.warn({ code: 'ai.teacher_key_verify', aiProvider: provider, note: 'provider unreachable' });
-    throw new ApiError('upstream_unavailable', { detail: `could not reach ${label} to verify a key` });
+    log.warn({ code: 'ai.teacher_key_verify', aiProvider: 'groq', note: 'provider unreachable' });
+    throw new ApiError('upstream_unavailable', { detail: 'could not reach Groq to verify a key' });
   }
 
   await response.body?.cancel();
 
   if (response.status === 401 || response.status === 403) {
     throw new ApiError('validation_failed', {
-      fields: { apiKey: `${label} did not accept this key. Check that it is complete and still active.` },
+      fields: { apiKey: 'Groq did not accept this key. Check that it is complete and still active.' },
     });
   }
   if (response.status === 429) {
-    throw new ApiError('ai_busy', { detail: `${label} rate limited the verification call` });
+    throw new ApiError('ai_busy', { detail: 'Groq rate limited the verification call' });
   }
   if (!response.ok) {
     log.warn({
       code: 'ai.teacher_key_verify',
-      aiProvider: provider,
+      aiProvider: 'groq',
       aiStatus: 'error',
       status: response.status,
       note: 'provider could not verify the key',
     });
-    throw new ApiError('upstream_unavailable', { detail: `${label} verification returned ${response.status}` });
+    throw new ApiError('upstream_unavailable', { detail: `Groq verification returned ${response.status}` });
   }
 }
+
 
 export function registerPublicRoutes(router: Router<PublicContext>): void {
   /**
@@ -327,23 +293,13 @@ export function registerMeRoutes(router: Router<AuthedContext>): void {
   router.post('/api/me/ai-key', async (ctx) => {
     const keySecret = requireAiKeySecret(ctx.env);
     const input = await readJson(ctx.request, SetAiKeySchema);
-    const nvidia = input.provider === 'nvidia' ? nvidiaPersonalConnection(ctx.env) : undefined;
-    const providerSlot = teacherKeySlot(ctx.env, input.provider);
-    const pending = providerSlot === 'nvidia_production' && (input.deferVerification === true || !nvidia);
-    if (input.provider === 'nvidia' && !nvidia && !pending) throw new ApiError('feature_not_configured');
-    if (nvidia?.trial && !/^nvapi-[A-Za-z0-9_-]+$/.test(input.apiKey)) {
-      throw new ApiError('validation_failed', { fields: { apiKey: 'An NVIDIA Build trial key starts with nvapi-.' } });
-    }
 
-    if (!pending) {
-      await enforceRateLimit(ctx.env, ctx.log, 'upload', `aikey:${ctx.principal.user.userId}`);
-      await verifyProviderKey(input.provider, input.apiKey, ctx.log, nvidia);
-    }
-    const connectionScope = pending ? 'pending' :
-      nvidia && !nvidia.trial ? JSON.stringify([nvidia.endpoint, nvidia.model]) : undefined;
+    await enforceRateLimit(ctx.env, ctx.log, 'upload', `aikey:${ctx.principal.user.userId}`);
+    await verifyGroqKey(input.apiKey, ctx.log);
+
     const workspaceId = ctx.principal.membership.workspaceId;
     const ownerId = ctx.principal.user.userId;
-    const sealed = await encryptSecret(input.apiKey, keySecret, aiKeyAad(workspaceId, ownerId, providerSlot, connectionScope));
+    const sealed = await encryptSecret(input.apiKey, keySecret, aiKeyAad(workspaceId, ownerId));
     const hint = secretHint(input.apiKey);
 
     const db = userClient(ctx.principal, ctx.env);
@@ -352,23 +308,21 @@ export function registerMeRoutes(router: Router<AuthedContext>): void {
       {
         workspace_id: workspaceId,
         owner_id: ownerId,
-        provider: providerSlot,
+        provider: 'groq',
         ciphertext: sealed.ciphertext,
         iv: sealed.iv,
         hint,
-        pending_verification: pending,
       },
-      { select: 'hint,updated_at,pending_verification', onConflict: 'workspace_id,owner_id,provider' },
+      { select: 'hint,updated_at', onConflict: 'workspace_id,owner_id,provider' },
     );
     if (!saved) throw new ApiError('internal_error', { detail: 'key upsert returned no row' });
-    ctx.log.info({ code: 'ai.teacher_key_set', aiProvider: input.provider, note: pending ? 'saved pending verification' : 'verified' });
+    ctx.log.info({ code: 'ai.teacher_key_set', aiProvider: 'groq', note: 'verified' });
 
     return json({
       configured: true,
       hint: saved.hint,
-      provider: input.provider,
+      provider: 'groq',
       updatedAt: saved.updated_at,
-      pendingVerification: pending,
     });
   });
 
@@ -377,78 +331,21 @@ export function registerMeRoutes(router: Router<AuthedContext>): void {
     const { provider } = parseQuery(ctx.url, AiKeyProviderQuerySchema);
     const db = userClient(ctx.principal, ctx.env);
     const [row] = await db.select<TeacherAiKeyRow>('teacher_ai_keys', {
-      select: 'hint,updated_at,pending_verification',
+      select: 'hint,updated_at',
       filters: [
         ['workspace_id', 'eq', ctx.principal.membership.workspaceId],
         ['owner_id', 'eq', ctx.principal.user.userId],
-        ['provider', 'eq', teacherKeySlot(ctx.env, provider)],
+        ['provider', 'eq', provider],
       ],
       limit: 1,
     });
 
-    const nvidia = nvidiaPersonalConnection(ctx.env);
     return json({
       configured: Boolean(row),
       hint: row?.hint ?? null,
       provider: row ? provider : null,
       updatedAt: row?.updated_at ?? null,
-      pendingVerification: row?.pending_verification ?? false,
-      nvidiaKeyMode: nvidia ? (nvidia.trial ? 'trial' : 'production') : null,
-      nvidiaConnection: provider === 'nvidia' && nvidia && !nvidia.trial
-        ? { endpoint: nvidia.endpoint, model: nvidia.model }
-        : null,
     });
-  });
-
-  // Verify only the teacher's own saved credential, after they confirm its destination.
-  router.post('/api/me/ai-key/nvidia/verify', async (ctx) => {
-    const keySecret = requireAiKeySecret(ctx.env);
-    const nvidia = nvidiaPersonalConnection(ctx.env);
-    if (!nvidia || nvidia.trial) throw new ApiError('feature_not_configured');
-    const input = await readJson(ctx.request, VerifySavedNvidiaKeySchema);
-    if (input.endpoint !== nvidia.endpoint || input.model !== nvidia.model) {
-      throw new ApiError('conflict', { detail: 'NVIDIA connection changed. Reload Settings.' });
-    }
-
-    await enforceRateLimit(ctx.env, ctx.log, 'upload', `aikey:${ctx.principal.user.userId}`);
-    const workspaceId = ctx.principal.membership.workspaceId;
-    const ownerId = ctx.principal.user.userId;
-    const filters: NonNullable<QueryOptions['filters']> = [
-      ['workspace_id', 'eq', workspaceId],
-      ['owner_id', 'eq', ownerId],
-      ['provider', 'eq', 'nvidia_production'],
-      ['pending_verification', 'eq', true],
-    ];
-    const db = userClient(ctx.principal, ctx.env);
-    const [row] = await db.select<{ ciphertext: string; iv: string; updated_at: string }>('teacher_ai_keys', {
-      select: 'ciphertext,iv,updated_at',
-      filters,
-      limit: 1,
-    });
-    if (!row) throw new ApiError('not_found');
-
-    let apiKey: string;
-    try {
-      apiKey = await decryptSecret(
-        row.ciphertext, row.iv, keySecret, aiKeyAad(workspaceId, ownerId, 'nvidia_production', 'pending'),
-      );
-    } catch {
-      throw new ApiError('validation_failed', { fields: { apiKey: 'Replace this saved key before verifying it.' } });
-    }
-    await verifyProviderKey('nvidia', apiKey, ctx.log, nvidia);
-    const scope = JSON.stringify([nvidia.endpoint, nvidia.model]);
-    const sealed = await encryptSecret(apiKey, keySecret, aiKeyAad(workspaceId, ownerId, 'nvidia_production', scope));
-    const [saved] = await db.update<{ updated_at: string }>('teacher_ai_keys', {
-      ciphertext: sealed.ciphertext,
-      iv: sealed.iv,
-      pending_verification: false,
-    }, {
-      // A concurrent replace or remove wins over this verification attempt.
-      filters: [...filters, ['updated_at', 'eq', row.updated_at]],
-      select: 'updated_at',
-    });
-    if (!saved) throw new ApiError('conflict');
-    return noContent();
   });
 
   /**
@@ -466,7 +363,7 @@ export function registerMeRoutes(router: Router<AuthedContext>): void {
       filters: [
         ['workspace_id', 'eq', ctx.principal.membership.workspaceId],
         ['owner_id', 'eq', ctx.principal.user.userId],
-        ['provider', 'eq', teacherKeySlot(ctx.env, provider)],
+        ['provider', 'eq', provider],
       ],
     });
     ctx.log.info({ code: 'ai.teacher_key_cleared', aiProvider: provider, note: 'removed' });

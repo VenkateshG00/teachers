@@ -21,6 +21,30 @@ test, the test is named.
 
 ## 1. Verification actually performed
 
+### NVIDIA removed; Gemini replaces it in the chat picker · 2026-12-09
+
+- **Implemented.** Migration 0037 drops NVIDIA support from
+  `teacher_ai_keys` entirely. `CHAT_AI_PROVIDERS` is now the same two
+  providers `AI_PROVIDERS` already used for generation — `groq` and
+  `gemini` — so a teacher switching providers in chat, the Assistant, or the
+  lesson editor now picks between two options that both run on a shared
+  school key, with no personal key, no trial-vs-production split, and no
+  "verify this saved key" step. The six entries below this one, all dated
+  2026-12-07, describe NVIDIA as it was built and verified **then** — they
+  are not wrong, they are superseded. Nothing in them is still true of the
+  live product.
+- **Verified locally.** `npm run verify` passed 914 tests (lint, both
+  TypeScript projects, the full unit/integration suite including a new
+  migration-0037 regression test, and the production build).
+- **Found while making this change, not a new feature:** the chat picker's
+  provider "mark" (the single-letter badge) was taking the first letter of
+  each provider's label — which would have shown "G" for both "Groq" and
+  "Google Gemini", making the two indistinguishable at a glance. Fixed with
+  an explicit `CHAT_AI_PROVIDER_MARKS` map before it ever shipped.
+- **Pending.** Not yet deployed: migration 0037 has not been applied to the
+  production database, and `GEMINI_API_KEY` is not yet set as a production
+  Worker secret, so Gemini is not actually selectable there yet.
+
 ### Per-task reminders, and a mass-assignment bug found while building them · 2026-12-08
 
 - **Verified locally.** `npm run verify` passed 921 tests (lint, both

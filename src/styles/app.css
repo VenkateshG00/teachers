@@ -1057,11 +1057,6 @@
   gap: var(--space-1);
   min-height: 44px;
 }
-.chat-provider-options .chat-provider-setup {
-  color: var(--c-text);
-  text-decoration: none;
-}
-.chat-provider-setup:hover { border-color: var(--c-primary); }
 .chat-provider-mark {
   display: inline-grid;
   place-items: center;
@@ -1075,6 +1070,10 @@
 .chat-provider-mark--groq {
   background: var(--c-accent-soft);
   color: var(--c-text);
+}
+.chat-provider-mark--gemini {
+  background: var(--c-primary);
+  color: var(--c-surface);
 }
 
 .chat-modes { display: flex; gap: var(--space-1); }
