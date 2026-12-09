@@ -60,9 +60,12 @@ test, the test is named.
   arrived on the locked phone. Confirmed from `wrangler tail`:
   `{"count":1,"skipped":0,"failed":0,"note":"task reminder sweep"}` at the
   exact cron tick the reminder was due. This is the first push notification
-  ever delivered by this project, morning reminder included. **Not yet
-  confirmed:** tapping the notification opens to the right screen, and the
-  airplane-mode expiry path (`result.expired` disabling the subscription).
+  ever delivered by this project, morning reminder included. Tapping it opened
+  the Tasks list (`/tasks`) — not the specific task, by design: the payload
+  deliberately carries no task-specific detail, the same lock-screen privacy
+  rule the morning reminder follows, so there is nothing to deep-link to.
+  **Not yet confirmed:** the airplane-mode expiry path (`result.expired`
+  disabling the subscription).
 - ~~**Pending.** Not deployed. Migration 0036 has not been applied to the
   production database.~~ **CLOSED 2026-12-09.** Applied and deployed.
 
