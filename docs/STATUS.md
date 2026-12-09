@@ -79,7 +79,9 @@ test, the test is named.
   an IDE text selection). The key must be treated as compromised: revoke it
   in Google AI Studio, generate a new one, and set it as the Worker secret
   again. **Not yet confirmed done** as of this entry.
-- **Pending.** The model-name fix has not been deployed yet.
+- ~~**Pending.** The model-name fix has not been deployed yet.~~ **CLOSED
+  2026-12-10.** Deployed. **Still open:** the exposed `GEMINI_API_KEY` had
+  not been confirmed rotated as of this entry.
 
 ### Per-task reminders, and a mass-assignment bug found while building them · 2026-12-08
 
