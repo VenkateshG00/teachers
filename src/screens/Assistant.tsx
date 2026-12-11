@@ -208,31 +208,11 @@ export function AssistantScreen(): ReactNode {
         body: quizDraft.body,
       });
       /*
-       * Approved here, not "from Resources".
-       *
-       * The old message told the teacher to approve it somewhere that has no
-       * such control, and `PATCH /api/quizzes/:id` -- which implements
-       * approval properly, including `validateQuizForApproval` -- had no
-       * caller at all. The consequence ran down a whole chain: After class
-       * only offers APPROVED quizzes, so no result could ever be recorded, so
-       * Review's results were permanently empty.
-       *
-       * Approving at the moment of saving is also the honest moment: the
-       * teacher has the questions in front of them and has just been shown any
-       * arithmetic warning. A failure here leaves the quiz saved as a draft,
-       * which is the safe direction.
+       * Left as a DRAFT. Saving is not approving (PRD §3: "nothing reaches a
+       * class until the teacher approves it"). Approval is a separate press in
+       * the quiz editor, with the answer key in front of the teacher, and the
+       * notice below leads there.
        */
-      let approved = false;
-      try {
-        await api.patch(`/api/quizzes/${created.quiz.id}`, {
-          status: 'approved',
-          expectedVersion: 0,
-        });
-        approved = true;
-      } catch {
-        // Kept as a draft. Said plainly below rather than silently.
-      }
-
       setSaved(created.quiz.id);
       setQuizDraft(null);
       /*
@@ -241,13 +221,9 @@ export function AssistantScreen(): ReactNode {
        * of a class pressing "Add quiz" in Class Mode.
        */
       setNotice(
-        approved
-          ? lessonIdForQuiz
-            ? 'Quiz saved and approved, and attached to your lesson. You can project it in Class Mode and record the results after.'
-            : 'Quiz saved and approved. You can project it in Class Mode and record the results after.'
-          : lessonIdForQuiz
-            ? 'Quiz saved as a draft and attached to your lesson. It could not be approved automatically — open it and check every question has an answer.'
-            : 'Quiz saved as a draft. It could not be approved automatically — open it and check every question has an answer.',
+        lessonIdForQuiz
+          ? 'Quiz saved as a draft and attached to your lesson. Check the questions and answers, then approve it before using it in class.'
+          : 'Quiz saved as a draft. Check the questions and answers, then approve it before using it in class.',
       );
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'Could not save the quiz.');
@@ -712,13 +688,13 @@ export function AssistantScreen(): ReactNode {
           {lessonIdForQuiz || saved ? (
             <div className="row" style={{ marginTop: 'var(--space-4)' }}>
               {lessonIdForQuiz ? (
-                <Button variant="primary" onClick={() => navigate(`/lessons/${lessonIdForQuiz}`)}>
+                <Button variant="ghost" onClick={() => navigate(`/lessons/${lessonIdForQuiz}`)}>
                   Back to the lesson
                 </Button>
               ) : null}
               {saved ? (
-                <Button variant="ghost" onClick={() => navigate(`/quizzes/${saved}`)}>
-                  Open the quiz
+                <Button variant="primary" onClick={() => navigate(`/quizzes/${saved}`)}>
+                  Check and approve
                 </Button>
               ) : null}
             </div>

@@ -8,14 +8,19 @@
  * using the same table list `scripts/backup.mjs` exports, so the test and the
  * script cannot drift apart.
  *
- * What this does NOT cover: the live Supabase connection and the storage object
- * bytes. Those are listed as owner-run checks in docs/BACKUP_RESTORE.md.
+ * What this does NOT cover: the live Supabase connection, Auth API and Storage.
+ * Those are listed as owner-run checks in docs/BACKUP_RESTORE.md.
  */
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { createTestDb, type TestDb } from '../support/db.js';
 import { seedWorkspace, USERS, type Workspace } from '../support/fixtures.js';
 import { TABLES, EPHEMERAL_TABLES } from '../../scripts/lib/tables.mjs';
+import { exportTable, importTables, repairLegacyDate } from '../../scripts/lib/dump.mjs';
+import type { Row } from '../../scripts/lib/dump.mjs';
+import { createAccounts, exportAccounts } from '../../scripts/lib/accounts.mjs';
+import type { Account } from '../../scripts/lib/accounts.mjs';
+import pg from 'pg';
 
 let db: TestDb;
 let ws: Workspace;
@@ -29,81 +34,15 @@ afterAll(async () => {
   await db?.close();
 });
 
-type Row = Record<string, unknown>;
-
 async function exportAll(): Promise<Map<string, Row[]>> {
   const dump = new Map<string, Row[]>();
-  for (const table of TABLES) {
-    dump.set(table, await db.asService<Row>(`select * from ${table}`));
-  }
+  for (const table of TABLES) dump.set(table, await exportTable(db.raw, table));
   return dump;
 }
 
-/** Mirrors the restore script: clear children first, then insert parents first. */
-/**
- * Tables whose primary key the database generates and will not accept a value
- * for. `audit_events.id` is `bigint generated always as identity` (migration
- * 0005). Mirrors the lookup `scripts/restore.mjs` does against
- * `information_schema`; hard-coded here because the harness has one schema.
- */
-const IDENTITY_TABLES = new Set(['audit_events']);
-
+/** The real restore, fed through JSON text as it would be from a file. */
 async function restoreAll(dump: Map<string, Row[]>): Promise<void> {
-  for (const table of [...TABLES].reverse()) {
-    await db.asService(`delete from ${table}`);
-  }
-
-  for (const table of TABLES) {
-    const rows = dump.get(table) ?? [];
-    if (rows.length === 0) continue;
-
-    const columns = Object.keys(rows[0]!);
-    const quoted = columns.map((c) => `"${c}"`).join(', ');
-    /*
-     * `overriding system value`, matching scripts/restore.mjs. Postgres refuses
-     * an explicit value for a GENERATED ALWAYS column, so a restore of any
-     * backup holding audit rows failed outright at that table. This helper is a
-     * reimplementation of the real script and must not drift from it.
-     */
-    const overriding = IDENTITY_TABLES.has(table) ? ' overriding system value' : '';
-
-    for (const row of rows) {
-      const values = columns.map((column) => {
-        const value = row[column];
-        return value !== null && typeof value === 'object' && !(value instanceof Date)
-          ? JSON.stringify(value)
-          : value;
-      });
-      const placeholders = columns.map((_, i) => `$${i + 1}`).join(', ');
-      await db.asService(
-        `insert into ${table} (${quoted})${overriding} values (${placeholders})`,
-        values,
-      );
-    }
-
-    /*
-     * Move the sequence past the restored rows, as the real script does.
-     * Restoring explicit ids does not advance it, so the first row written
-     * after a recovery would collide with a restored one -- hours after the
-     * restore looked successful.
-     */
-    /*
-     * The real script also moves the identity sequence past the restored rows
-     * here, and this harness deliberately does NOT.
-     *
-     * `setval` needs UPDATE on the sequence. `0010_grants.sql` gives
-     * `service_role` only `usage, select`, which is correct -- a restore runs
-     * as the database owner over DATABASE_URL, not as the service role -- and
-     * this harness can only act as `service_role`. Granting more here to make
-     * a test pass is exactly the mistake the note above `migrationFiles` in
-     * tests/support/db.ts records: invented privileges once made every test
-     * green while production refused every query.
-     *
-     * So the sequence reset is covered by scripts/restore.mjs and by the
-     * production drill, and is NOT covered here. Said plainly rather than
-     * faked.
-     */
-  }
+  await importTables(db.raw, (table) => JSON.parse(JSON.stringify(dump.get(table) ?? [])) as Row[]);
 }
 
 describe('the backup table list', () => {
@@ -256,4 +195,205 @@ describe('a table whose primary key the database generates', () => {
       (audits[0] as { id: unknown }).id,
     );
   });
+});
+
+describe('what a restore must not trip over', () => {
+  it('restores a library entry that points at an uploaded file', async () => {
+    const [file] = await db.asService<{ id: string }>(
+      `insert into attachments (workspace_id, owner_id, storage_path, content_type, size_bytes)
+       values ($1, $2, $3, 'application/pdf', 10) returning id`,
+      [ws.id, USERS.teacherA, `${ws.id}/${USERS.teacherA}/${ws.teacherALessonId}`],
+    );
+    await db.asService(
+      `insert into resources (workspace_id, owner_id, title, kind, attachment_id)
+       values ($1, $2, 'A file', 'file', $3)`,
+      [ws.id, USERS.teacherA, file!.id],
+    );
+    await expect(restoreAll(await exportAll())).resolves.toBeUndefined();
+  });
+
+  it('does not let triggers rewrite restored rows, and leaves them switched on', async () => {
+    await db.asService(
+      `insert into terms (workspace_id, name, start_date, end_date)
+       values ($1, 'T', '2030-01-01', '2030-12-31')`,
+      [ws.id],
+    );
+    const dump = await exportAll();
+    dump.get('lessons')![0]!.period_date = '2030-06-01';
+    dump.get('lessons')![0]!.term_id = null;
+    await restoreAll(dump);
+
+    const lesson = dump.get('lessons')![0]!.id;
+    const [row] = await db.asService<{ term_id: string | null }>(
+      'select term_id from lessons where id = $1',
+      [lesson],
+    );
+    expect(row!.term_id).toBeNull();
+    const [off] = await db.asService<{ n: number }>(
+      `select count(*)::int as n from pg_trigger where not tgisinternal and tgenabled = 'D'`,
+    );
+    expect(off!.n).toBe(0);
+  });
+
+  it('lets a default apply to a date column the backup predates', async () => {
+    await db.raw.query(`alter table tasks add column zz_date date not null default '2030-01-01'`);
+    try {
+      const dump = await exportAll();
+      for (const row of dump.get('tasks')!) delete row.zz_date;
+      await expect(restoreAll(dump)).resolves.toBeUndefined();
+    } finally {
+      await db.raw.query('alter table tasks drop column zz_date');
+    }
+  });
+
+  it('can write the next audit event afterwards', async () => {
+    const insert = () =>
+      db.asService(
+        `insert into audit_events (workspace_id, actor_id, action, target_type, target_id)
+         values ($1, $2, 'after.restore', 'lesson', $3)`,
+        [ws.id, USERS.admin, ws.teacherALessonId],
+      );
+    await insert();
+    const dump = await exportAll();
+    // A target that has never issued these ids, which is what a new project is.
+    await db.raw.query(`select setval(pg_get_serial_sequence('audit_events', 'id'), 1, false)`);
+    await restoreAll(dump);
+    await expect(insert()).resolves.toBeDefined();
+  });
+});
+
+describe('dates and times', () => {
+  const read = async (): Promise<unknown> => {
+    const q = async (sql: string): Promise<unknown> => (await db.raw.query(sql)).rows;
+    return {
+      calendar: await q('select date::text, kind from calendar_days order by date'),
+      tasks: await q('select title, due_date::text, remind_at::text, created_at::text from tasks order by title'),
+      slots: await q('select id, start_time::text, active_from::text from schedule_slots order by id'),
+      days: await q('select teaching_days::text from workspaces'),
+    };
+  };
+
+  beforeAll(async () => {
+    // Month, year and leap boundaries are where a one-day shift hurts most.
+    for (const date of ['2026-01-01', '2026-03-01', '2028-02-29', '2026-12-31']) {
+      await db.asService(
+        `insert into calendar_days (workspace_id, date, kind, label) values ($1, $2, 'holiday', 'x')`,
+        [ws.id, date],
+      );
+    }
+    await db.asService(
+      `insert into tasks (workspace_id, owner_id, title, due_date, remind_at, created_at)
+       values ($1, $2, 'dated', '2026-01-12', '2026-01-12 00:15:00.123456+05:30', '2026-01-11 23:59:59.999999+00')`,
+      [ws.id, USERS.teacherA],
+    );
+  });
+
+  it('come back identical, to the microsecond', async () => {
+    const before = await read();
+    await restoreAll(await exportAll());
+    expect(await read()).toEqual(before);
+  });
+
+  it('are written as calendar days, not instants', async () => {
+    const dump = await exportAll();
+    expect(dump.get('calendar_days')!.map((r) => r.date)).toContain('2028-02-29');
+  });
+});
+
+describe('restoring a backup taken before format 2', () => {
+  // East of UTC+12 the rounding goes the wrong way, which no school here is.
+  const zones = ['Asia/Kolkata', 'UTC', 'America/New_York'];
+
+  it.each(zones)('recovers the day written on a %s machine', (zone) => {
+    const previous = process.env.TZ;
+    process.env.TZ = zone;
+    try {
+      // Exactly what the old script did: pg parses, JSON.stringify writes.
+      const parse = pg.types.getTypeParser(1082) as (v: string) => Date;
+      for (const day of ['2026-01-01', '2028-02-29', '2026-12-31']) {
+        expect(repairLegacyDate(JSON.parse(JSON.stringify(parse(day))))).toBe(day);
+      }
+    } finally {
+      if (previous === undefined) delete process.env.TZ;
+      else process.env.TZ = previous;
+    }
+  });
+
+  it('restores shifted dates, array literals and since-dropped columns', async () => {
+    const dump = await exportAll();
+    const task = dump.get('tasks')!.find((r) => r.title === 'dated')!;
+    task.due_date = '2026-01-11T18:30:00.000Z';
+    task.a_column_since_dropped = true;
+    // pg returned an enum array as its literal text.
+    const days = dump.get('workspaces')![0]!.teaching_days as string[];
+    expect(days.length).toBeGreaterThan(0);
+    dump.get('workspaces')![0]!.teaching_days = `{${days.join(',')}}`;
+    dump.set('teacher_ai_keys', [{ provider: 'nvidia', pending_verification: false }]);
+
+    await restoreAll(dump);
+
+    const [row] = await db.asService<{ due_date: string }>(
+      `select due_date::text from tasks where title = 'dated'`,
+    );
+    expect(row!.due_date).toBe('2026-01-12');
+    const [w] = await db.asService<{ d: string }>('select teaching_days::text as d from workspaces');
+    expect(w!.d).toBe(`{${days.join(',')}}`);
+  });
+
+  it('leaves the target untouched when a row cannot be restored', async () => {
+    const dump = await exportAll();
+    dump.get('tasks')![0]!.owner_id = '00000000-0000-4000-8000-0000000000ff';
+    const before = await exportAll();
+    await expect(restoreAll(dump)).rejects.toThrow();
+    expect((await exportAll()).get('tasks')).toEqual(before.get('tasks'));
+  });
+});
+
+describe('restoring into a new project', () => {
+  it('exports accounts with no password hash or token', async () => {
+    const accounts = await exportAccounts(db.raw);
+    expect(accounts.map((a) => a.id)).toContain(USERS.teacherA);
+    for (const account of accounts) {
+      expect(Object.keys(account).sort()).toEqual(['email', 'emailConfirmed', 'id']);
+    }
+  });
+
+  it('succeeds once the accounts are recreated under their ids', async () => {
+    const dump = await exportAll();
+    const accounts: Account[] = await exportAccounts(db.raw);
+    const fresh = await createTestDb();
+    try {
+      const load = (table: string): Row[] => JSON.parse(JSON.stringify(dump.get(table))) as Row[];
+      await expect(importTables(fresh.raw, load)).rejects.toThrow(/foreign key/);
+
+      // GoTrue's admin API, as far as a restore uses it: the insert fires the
+      // same `on_auth_user_created` trigger a real project does.
+      const admin = (async (_url: string, init: RequestInit = {}) => {
+        if (init.method !== 'POST') return new Response('{}', { status: 404 });
+        const user = JSON.parse(init.body as string) as {
+          id: string;
+          email: string;
+          email_confirm: boolean;
+        };
+        await fresh.raw.query(
+          `insert into auth.users (id, email, email_confirmed_at)
+           values ($1, $2, case when $3::boolean then now() end)`,
+          [user.id, user.email, user.email_confirm],
+        );
+        return Response.json({ id: user.id });
+      }) as typeof fetch;
+
+      const result = await createAccounts({
+        accounts,
+        url: 'https://target.supabase.co',
+        key: 'k',
+        fetch: admin,
+      });
+      expect(result.failed).toEqual([]);
+      await expect(importTables(fresh.raw, load)).resolves.toBeGreaterThan(20);
+      expect(await exportAccounts(fresh.raw)).toEqual(accounts);
+    } finally {
+      await fresh.close();
+    }
+  }, 60_000);
 });

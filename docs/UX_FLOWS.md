@@ -49,6 +49,13 @@ into it. Escape or Close returns focus to the launcher.
 quizzes still open; anything that needs the internet is marked." It appears and disappears from
 the browser's `online` / `offline` events.
 
+**Starting with no connection.** When the server cannot be reached and this device still
+holds the signed-in account's offline record, the app opens in an `offline` phase: the
+brand, `Sign out`, the banner "No connection to LessonWell. Only what is saved on this
+device is shown.", `Try to connect`, and Downloads whatever the address. Class Mode also
+opens. It reloads by itself when the browser reports a connection. If the connection drops
+while the app is already in use, the current screens stay under the banner.
+
 **Navigation.** Five primary destinations — Today, Planner, Assistant, Resources, Review — in
 both the tab bar (phones, five equal columns) and the sidebar (≥900px). The sidebar adds a
 `Your work` group (Tasks, Downloads). The `School` group that used to sit there has become the
@@ -131,12 +138,28 @@ area; nothing here is cached.
 5. **Success, password.** `refresh()` re-reads the session and profile; the shell moves to
    `needs_onboarding` or `ready`.
 6. **Success, link.** The card is replaced by a success callout: "If that address has an
-   account, a sign-in link is on its way. The link opens LessonWell directly — you can close
-   this tab." The same message appears whether or not the address exists, so the screen cannot
-   be used to enumerate staff.
+   account, a sign-in link is on its way. Open it on this device, in this same browser — it
+   will not sign you in anywhere else." The same message appears whether or not the address
+   exists, so the screen cannot be used to enumerate staff.
 7. **Error.** A danger callout above the buttons with the message from the auth layer.
 8. **Offline.** Sign-in needs a connection. The failure surfaces as the same danger callout;
-   there is no cached-credential path.
+   there is no cached-credential path for signing in.
+
+### 1d. Arriving from an invitation or reset link
+
+[src/screens/AuthLink.tsx](../src/screens/AuthLink.tsx),
+[src/screens/NewPassword.tsx](../src/screens/NewPassword.tsx). Not exercised with real
+email from a live project.
+
+1. "This invitation (or password reset) link is for **address**", with `Continue as
+   address` and `This is not me`. If somebody else is signed in, a warning says continuing
+   signs them out and removes their downloads, and the second button is `Stay signed in as
+   …`. Nothing is signed in until `Continue`.
+2. If the account has an authenticator app, its six-digit code is asked for.
+3. The new-password screen: `Save password and continue`, or `Cancel and sign out`. A new
+   teacher then goes to onboarding.
+4. A link that has expired, was used, was requested in another browser or is of another
+   kind shows why, and what to do.
 
 ---
 
@@ -232,7 +255,7 @@ Every 60 seconds, Today recalculates which period to feature and updates its rel
 
 - **Error with no data.** The heading plus `ErrorState` with the message and `Try again`.
 - **Refresh fails.** The dashboard retains the last loaded timetable and shows the failure.
-- **Offline.** The request fails before it is sent with code `offline`, so the message becomes
+- **Offline while in use.** The request fails before it is sent with code `offline`, so the message becomes
   "You are offline. Open Downloads to see lessons saved on this device." and a primary
   `Open downloaded lessons` link is added below the error. The shell's offline banner is also
   showing.
@@ -245,12 +268,14 @@ Every 60 seconds, Today recalculates which period to feature and updates its rel
 
 1. **Loading.** The class-mode stage with `Loading` labelled "Opening lesson".
 2. **Online.** `GET /api/lessons/:id/presentation` returns the allowlisted payload — no teacher
-   notes, no assessment guidance, no answers.
+   notes, no assessment guidance, no answers. An unapproved lesson is refused.
 3. **Offline, known.** When the device is offline the IndexedDB copy is read immediately, with
    no network attempt, so there is no timeout in front of a class. An `Offline copy` badge
    appears in the bar.
 4. **Online but the request fails.** A flaky classroom connection falls back silently to the
-   device copy, with the same badge.
+   device copy, with the same badge. A refusal (gone or not approved) does not: the device
+   copy is removed. For a suspended or non-member account the copy is not shown but is
+   kept. Once a lesson is on screen, losing the connection leaves it there.
 5. **Stage.** One section at a time: the section label as the heading, then the English body, the
    Telugu body, bullet items (each language on its own line when both are shown), and any
    diagrams rendered as inline SVG that scales from a phone to a projector.
@@ -265,10 +290,13 @@ Every 60 seconds, Today recalculates which period to feature and updates its rel
 **Error states in Class Mode.** Both failure cases render inside the class-mode layer: a danger
 callout plus a primary `Back to Today`.
 
-- Not on the device and no connection: "This lesson is not saved on this device, and there is no
+- Not on the device and no connection: "This lesson is not saved on this phone, and there is
+  no signal. See what is downloaded on this device — anything listed there opens without a
   connection."
 - Online fetch failed and nothing cached: "Could not open this lesson, and no offline copy is
   saved on this device."
+- Refused by the server: the approval message, or that the lesson is in your trash or no
+  longer available.
 - A lesson with no presentable content: the title plus "This lesson has no content to present
   yet."
 
@@ -428,7 +456,9 @@ while `GET /api/lessons/:id` runs. The downloaded state is read from IndexedDB i
 | `saved` | A green tick and "Saved" |
 | `error` | A red `!` and the specific message |
 
-Leaving the page while dirty triggers the browser's own unload warning.
+Closing the tab or reloading while dirty triggers the browser's own unload warning. Leaving
+inside the app (links, buttons, Back) saves a draft first; an approved lesson is not saved
+this way, and the teacher is asked whether to leave without saving.
 
 **Save errors.**
 
@@ -447,7 +477,17 @@ a `Try again` button.
 
 `Approve` sends `status: 'approved'` with the current title and body in one `PATCH`. The badge
 turns green and the button becomes `Return to draft`. Approval matters beyond the badge: only
-approved material can be published into the resource library.
+approved material can reach a class or be published into the resource library. A save also
+refreshes the copy downloaded on this device, or removes it if the lesson is no longer
+approved.
+
+### Approving and publishing a quiz
+
+A quiz saved from the assistant stays a **draft**; the primary button is `Check and
+approve`. In the quiz editor, approving runs the structural checks, and later changes to an
+approved quiz must pass them to be saved. An approved quiz has `Publish to library` and
+`Print answer key` (`/print/answers/:quizId`, the owner's sheet, marked "Do not hand
+out"). Leaving with unsaved changes asks first.
 
 ### Regenerating a single section
 
@@ -486,8 +526,9 @@ route (journey 7).
 
 1. In the editor, `Save for offline`. The button is disabled when the device is offline and
    nothing is downloaded yet.
-2. **Loading.** The button spins while the presentation payload and the quiz list are fetched,
-   then — if a quiz is found — that quiz's presentation and its answers.
+2. **Loading.** The button spins while the presentation payload and the approved quiz linked
+   to this lesson are fetched, then that quiz's presentation and its answers. An unapproved
+   quiz is left out, and the notice says so.
 3. The bundle is written to IndexedDB under per-account keys `${userId}:${kind}:${id}`: the
    presentation, the quiz presentation, and the answers under a *separate* record kind, so the
    Class Mode read path (which reads `quiz`, never `quiz_answers`) cannot surface an answer by
@@ -498,7 +539,7 @@ route (journey 7).
 5. **Success.** The badge `Ready offline` appears and an info callout says: "Ready offline. This
    lesson opens in Class Mode without a connection."
 6. **Partial.** "The download did not complete. Try again when you have a steadier connection."
-   Downloads lists the entry with an amber `Incomplete` badge.
+   Downloads lists the entry with an amber `Out of date or incomplete` badge.
 7. **Failure.** The error message in the same notice slot.
 8. The button becomes `Remove download`; pressing it deletes the presentation, quiz, answers and
    manifest entry and reports "Removed from this device."
@@ -517,33 +558,37 @@ route (journey 7).
   offline. It will then open in Class Mode with no connection — useful when the classroom has no
   signal." with a primary `Go to the planner`.
 - **Populated.** One row per lesson: title, the period date, the size, "· includes a quiz", a
-  `Ready offline` or `Incomplete` badge, and `Open` (straight into Class Mode) and `Remove`.
+  `Ready offline` or `Out of date or incomplete` badge, and `Open` (straight into Class Mode) and `Remove`.
   A `Remove all` button appears in the header when anything is held and reports "All downloads
   removed from this device."
 - A standing info callout explains that downloads belong to the account that saved them and go
   on sign-out, and that a suspended teacher's already-downloaded lessons stay readable offline
   until the next sign-in.
+- **With a connection**, held copies are checked against the server; any no longer available
+  or approved are removed, and a notice names them.
 
 ### Airplane mode
 
 1. The device goes offline; the shell's offline banner appears.
-2. The teacher opens Downloads (or a `/class/:id` deep link — the service worker serves the
-   cached shell for same-origin navigations when the network fails, and the client router takes
-   over).
+2. If the app is started like this, it opens on Downloads (section 0). A `/class/:id` deep
+   link also works: the service worker serves the cached shell and the client router takes
+   over.
 3. `Open` → Class Mode reads the IndexedDB copy immediately, with no network attempt, and badges
    it `Offline copy`.
 4. Paging, the language toggle and the keyboard controls all behave identically to the online
    case, because they operate on the same payload shape.
 5. `Reveal answer` reads the separately stored answers record (journey 8).
-6. A lesson that was *not* downloaded shows "This lesson is not saved on this device, and there
-   is no connection." with `Back to Today`.
+6. A lesson that was *not* downloaded shows the "not saved on this phone" message with `Back
+   to Today`.
 7. Anything that needs the network — the assistant, saving, Resources, Review, Administration —
    fails fast with code `offline` and its screen's own offline message. Nothing hangs waiting
    for a timeout.
 
-**Account hygiene.** Signing out clears that account's records *before* the session is dropped,
-and a change of signed-in user clears the previous account's records before any screen renders,
-so a shared staffroom phone leaves nothing behind.
+**Account hygiene.** Signing out releases this device's reminder subscription and clears that
+account's records *before* the session is dropped, and a change of signed-in user clears the
+previous account's records before any screen renders. Sign-out always ends the session on
+this device, even with no connection. A session that merely expires or is refused does not
+delete downloads.
 
 ---
 
@@ -557,7 +602,7 @@ so a shared staffroom phone leaves nothing behind.
    failure it falls back to the device copy; if that is absent too, a danger callout: "Could not
    load this worksheet."
 3. **On screen.** A `no-print` row with a primary `Print this worksheet` and the note: "This page
-   contains no answers. Print the answer key separately from the lesson editor."
+   contains no answers. Print an answer key from the quiz itself, under Quizzes."
 4. The title, the `Explanation` section if present, then `Practice` as a numbered list. Each
    practice item renders English then Telugu, each followed by an `.answer-space` ruled line that
    appears only in print.
@@ -567,8 +612,8 @@ so a shared staffroom phone leaves nothing behind.
    `print-footer` with "<title> — worksheet", every button hidden, and diagrams capped at 70%
    width. Answer safety is not a stylesheet rule: the payload has no answer field in it.
 
-Note: `print.css` provides a `.page-break` rule for a separate answer key, but no screen
-currently uses it.
+The answer key is a separate screen reached from the quiz editor
+([src/screens/AnswerKeyPrint.tsx](../src/screens/AnswerKeyPrint.tsx)).
 
 ---
 
@@ -577,12 +622,10 @@ currently uses it.
 [src/screens/ClassMode.tsx](../src/screens/ClassMode.tsx).
 
 1. The teacher is on a section stage. The bar shows `Add quiz` while no quiz is loaded.
-2. `Add quiz` tries the device copy first, so this works in airplane mode. If nothing is cached
-   and the device is online, it lists the teacher's quizzes and loads the first one's
-   presentation. The stage jumps to question 1.
-   - If no quiz is found, or the request fails, nothing happens and the lesson stays usable —
-     the failure is swallowed deliberately rather than interrupting a class.
-   - The quiz chosen is the first quiz the teacher owns, not one linked to this lesson.
+2. `Add quiz` asks the server first for an **approved** quiz linked to this lesson, and uses
+   the device copy only when the server cannot be asked. The stage jumps to question 1.
+   - Otherwise a notice says why: not approved, none attached, no signal and nothing saved,
+     or the request failed.
 3. The progress counter now covers sections plus questions, and the keyboard pages through both:
    advancing past the last section moves to question 1, and going back from question 1 returns
    to the last section.
@@ -592,15 +635,15 @@ currently uses it.
    only when a usable key exists. It is `no-print`.
 6. Pressing it is the only path by which an answer enters the component. Until then the answer
    has not been loaded at all.
-   - Offline or downloaded: the separately stored `quiz_answers` record is read.
-   - Online with nothing cached: `GET /api/quizzes/:id/answers` is fetched.
+   - The answers come from the same place as the questions: the server, or the separately
+     stored `quiz_answers` record. One may stand in for the other only if the questions are
+     identical.
 7. **Revealed.** A bordered green panel showing whichever parts the key holds: `Answer:` with the
    correct choice's text, `Expected:` with the expected answer, and the rationale as plain text.
    The reveal is per question and remembered for the rest of the session, so paging back and
    forth does not re-fetch or re-hide it.
-8. **Not available.** If the answer cannot be read — offline with no stored answers, or the
-   request fails — the panel says "The answer is not available on this device." The question
-   remains usable.
+8. **Not available.** A notice says the answer could not be fetched, or is not saved on this
+   phone, and the question can be tried again.
 
 **Recording the result.** `POST /api/quiz-results` exists and validates class-level aggregates
 against the number of pupils present, but **no screen writes it**. See journey 9.
@@ -738,7 +781,7 @@ seconds so a slow browser does not have the download cancelled underneath it.
 4. **Error.** A danger callout: "Could not load the library."
 5. **Populated.** One row per resource: the title, then `kind · Grade n · shared by a colleague`
    where applicable; a `Shared` info badge; `Open link` for a link resource (opening in a new tab
-   with `rel="noopener noreferrer"`); `Open` for anything with a lesson; and, **only on your
+   with `rel="noopener noreferrer"`); `Open` for anything with a lesson or quiz; and, **only on your
    own** resources, `Share with school` or `Stop sharing`.
 6. `Share with school` posts to `/api/resources/:id/share`; `Stop sharing` deletes the same
    path. Either way the list reloads so the badge is never stale. A failure shows "Could not
@@ -755,8 +798,9 @@ seconds so a slow browser does not have the download cancelled underneath it.
   lesson or link it points at.
 - **Cannot see:** anything not explicitly shared. Sharing a lesson shares the lesson only — it
   never implies the owner's class logs, class results, tasks, notes or downloads.
-- **Cannot see:** draft material. `POST /api/resources/publish` refuses anything whose status is
-  not `approved`, with a conflict and the detail "approve the material before publishing it".
+- **Cannot see:** draft or archived material. Publishing and sharing require approval, and
+  the database hides an already shared entry and its content while the material is not
+  approved (migration `0038`). Approving it again brings it back.
 - **Cannot see:** another teacher's resources in `Only mine`, which filters by owner, and cannot
   reach unshared rows at all under `all` — the broader scopes rely on row-level security, which
   exposes the caller's own rows plus explicitly shared ones.
@@ -795,16 +839,16 @@ seconds so a slow browser does not have the download cancelled underneath it.
    that would let it continue.
 2. The shell drops to the `suspended` phase, replacing the entire app with: the heading "Your
    account is suspended", an amber callout — "Your access to this school workspace has been
-   paused. Please contact your school administrator. Lessons you already downloaded to this
-   device stay readable offline until you sign out." — and a `Sign out` button.
+   paused. Please contact your school administrator. Lessons downloaded to this device cannot
+   be opened while the account is suspended." — and a `Sign out` button.
 3. No navigation, no Today, no editor, no Administration.
 4. **Reminders stop too.** The reminder sweep excludes a suspended teacher's subscriptions
    through the membership join, so suspension silences notifications as well as access
    ([worker/scheduled.ts](../worker/scheduled.ts)).
 5. **Offline nuance, stated honestly in the UI.** The suspension takes effect on the next
    *request*. A device that is offline makes no request, so lessons already in IndexedDB remain
-   readable until the teacher comes back online or signs out — which is why both the suspension
-   screen and the Downloads screen say so rather than implying a remote wipe.
+   readable until the app reaches the server or the teacher signs out — which is why the
+   Downloads screen says so rather than implying a remote wipe.
 6. **Signing out** clears every download for that account before the session is dropped, so
    nothing of theirs is left on a shared phone.
 7. **Reactivation** restores access on the next load, with their lessons, notes and tasks

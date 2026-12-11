@@ -14,7 +14,7 @@
  * The build check runs only when `dist/client` exists and confirms the effect.
  * They are not redundant: the first can pass while a *transitive* import drags
  * the office in, and the second cannot run in `npm run verify`, where tests
- * execute before the build.
+ * execute before the build. CI runs this file a second time after its build.
  */
 
 import { describe, expect, it } from 'vitest';
@@ -96,8 +96,9 @@ describe('the built output, when there is one', () => {
   const assets = join(dist, 'assets');
   // `npm run verify` runs the tests BEFORE the build, so on a clean checkout
   // there is nothing to look at. Skipped rather than failed, and the source
-  // checks above hold regardless.
-  const built = existsSync(assets);
+  // checks above hold regardless. CI sets REQUIRE_BUILD after building, so
+  // there a missing build fails instead.
+  const built = process.env.REQUIRE_BUILD === '1' || existsSync(assets);
 
   it.runIf(built)('emits the office as its own named chunk', () => {
     const chunks = readdirSync(assets);

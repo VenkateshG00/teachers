@@ -121,7 +121,7 @@ export function registerQuizRoutes(router: Router<AuthedContext>): void {
      * they must go and look up.
      */
     const [row] = await db.select<QuizRow>('quizzes', {
-      select: 'id,title,body',
+      select: 'id,title,body,status',
       filters: [
         ['id', 'eq', id],
         ['workspace_id', 'eq', ctx.principal.membership.workspaceId],
@@ -129,6 +129,14 @@ export function registerQuizRoutes(router: Router<AuthedContext>): void {
       ],
       limit: 1,
     });
+    /*
+     * Approval is enforced here for the same reason as on the lesson route:
+     * this is the only door into Class Mode and the offline download. PRD §3,
+     * "nothing reaches a class until the teacher approves it". An archived quiz
+     * is refused too. For a colleague's quiz the same test is inside
+     * `app_shared_quiz` (migration 0038).
+     */
+    if (row && row.status !== 'approved') throw new ApiError('quiz_not_approved');
     // Same shared fallback as the lesson presentation route: the raw row is
     // owner-only since migration 0009, and a colleague must still be able to
     // project a quiz that was shared with them. The sanitised copy already has
@@ -206,29 +214,36 @@ export function registerQuizRoutes(router: Router<AuthedContext>): void {
     const input = await readJson(ctx.request, UpdateQuizSchema);
     const db = userClient(ctx.principal, ctx.env);
 
-    // Approving is the gate between "a draft" and "usable in class", so the
-    // structural checks run here rather than at render time.
-    if (input.status === 'approved') {
-      const body = input.body
-        ? QuizBodySchema.parse(input.body)
-        : await (async () => {
-            const [existing] = await db.select<QuizRow>('quizzes', {
-              select: 'body',
-              filters: [
-                ['id', 'eq', id],
-                ['workspace_id', 'eq', ctx.principal.membership.workspaceId],
-              ],
-              limit: 1,
-            });
-            if (!existing) throw new ApiError('not_found');
-            return QuizBodySchema.parse(existing.body);
-          })();
+    /*
+     * Approving is the gate between "a draft" and "usable in class", and an
+     * approved quiz stays approved when its owner edits it. So the structural
+     * checks run whenever the RESULT of this request is an approved quiz with
+     * questions it has not been checked with: on approval, and on every later
+     * change to the body. Moving to draft or archived is never refused, and
+     * neither is a rename.
+     */
+    if (input.status === 'approved' || (input.body && !input.status)) {
+      const [existing] = await db.select<QuizRow>('quizzes', {
+        select: 'body,status',
+        filters: [
+          ['id', 'eq', id],
+          ['workspace_id', 'eq', ctx.principal.membership.workspaceId],
+        ],
+        limit: 1,
+      });
+      if (!existing) throw new ApiError('not_found');
 
-      const problems = validateQuizForApproval(body);
-      if (problems.length > 0) {
-        throw new ApiError('validation_failed', {
-          fields: Object.fromEntries(problems.slice(0, 10).map((p, i) => [`question_${i}`, p])),
-        });
+      if ((input.status ?? existing.status) === 'approved') {
+        // The status read above cannot go stale unnoticed: any change to it
+        // bumps `version`, and the update below is conditional on that.
+        const problems = validateQuizForApproval(
+          input.body ?? QuizBodySchema.parse(existing.body),
+        );
+        if (problems.length > 0) {
+          throw new ApiError('validation_failed', {
+            fields: Object.fromEntries(problems.slice(0, 10).map((p, i) => [`question_${i}`, p])),
+          });
+        }
       }
     }
 

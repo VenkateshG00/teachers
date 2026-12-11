@@ -8,15 +8,13 @@
  * columns of half-empty boxes. Printing a lesson plan is the commonest thing a
  * teacher does with one, and it was the thing that worked least.
  *
- * So this renders the same content as flowing text. Three differences from
+ * So this renders the same content as flowing text. Two differences from
  * `WorksheetPrint`, all deliberate:
  *
  *   - it reads the LESSON, not the presentation, so teacher-only sections are
  *     included. This is the teacher's own plan, not something a pupil sees;
  *   - it prints both languages when the lesson has both, because a bilingual
- *     teacher wants both in front of them;
- *   - it carries the quiz ANSWERS if a quiz is attached, clearly marked and on
- *     its own page. The worksheet deliberately does not.
+ *     teacher wants both in front of them.
  */
 
 import { useEffect, useState } from 'react';
@@ -26,7 +24,7 @@ import { useMe } from '../lib/app-state.js';
 import { Button, Callout, Loading } from '../components/ui.js';
 import { DiagramView } from '../components/Diagram.js';
 import { Maths } from '../components/Maths.js';
-import { getOfflinePresentation } from '../lib/offline.js';
+import { loadPrintableLesson } from './WorksheetPrint-load.js';
 import { SECTION_LABELS, SECTION_ORDER } from '../../shared/lesson.js';
 import type { LessonBody } from '../../shared/lesson.js';
 import { formatDateLabel } from '../../shared/time.js';
@@ -46,25 +44,12 @@ export function LessonPrintScreen({ lessonId }: { lessonId: string }): ReactNode
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    void (async () => {
-      try {
-        const response = await api.get<{ lesson: LessonRow }>(`/api/lessons/${lessonId}`);
-        setLesson(response.lesson);
-      } catch {
-        /*
-         * Offline, the only thing on the device is the PRESENTATION — the
-         * projector payload, which has teacher-only sections stripped. Rather
-         * than print a plan that silently omits the teacher's own notes, this
-         * says so.
-         */
-        const cached = await getOfflinePresentation(me.user.id, lessonId);
-        setError(
-          cached
-            ? 'This lesson is saved for offline use, but only the pupil-facing part. Connect to print the full plan.'
-            : 'Could not load this lesson.',
-        );
-      }
-    })();
+    void loadPrintableLesson<LessonRow>({ get: api.get, userId: me.user.id, lessonId }).then(
+      (found) => {
+        if (found.kind === 'lesson') setLesson(found.lesson);
+        else setError(found.message);
+      },
+    );
   }, [lessonId, me.user.id]);
 
   if (error) return <Callout tone="danger">{error}</Callout>;

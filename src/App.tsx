@@ -23,6 +23,7 @@ import { Loading, Callout, Button } from './components/ui.js';
 import { SignInScreen } from './screens/SignIn.js';
 import { OnboardingScreen } from './screens/Onboarding.js';
 import { NewPasswordScreen } from './screens/NewPassword.js';
+import { AuthLinkScreen } from './screens/AuthLink.js';
 import { TodayScreen } from './screens/Today.js';
 import { PlannerScreen } from './screens/Planner.js';
 import { AssistantScreen } from './screens/Assistant.js';
@@ -36,6 +37,7 @@ import { DownloadsScreen } from './screens/Downloads.js';
 import { SettingsScreen } from './screens/Settings.js';
 import { WorksheetPrintScreen } from './screens/WorksheetPrint.js';
 import { LessonPrintScreen } from './screens/LessonPrint.js';
+import { AnswerKeyPrintScreen } from './screens/AnswerKeyPrint.js';
 import { SyllabusScreen } from './screens/Syllabus.js';
 import { CurriculumScreen } from './screens/Curriculum.js';
 import { LessonsScreen } from './screens/Lessons.js';
@@ -202,6 +204,8 @@ export function App(): ReactNode {
     );
   }
 
+  if (phase === 'auth_link') return <AuthLinkScreen />;
+
   /*
    * Class Mode and the print views, BEFORE the redirect.
    *
@@ -211,9 +215,18 @@ export function App(): ReactNode {
    * Decided here rather than in `Routes()` because `Routes()` is inside the
    * teacher shell, and the redirect used to return thirty lines above it.
    */
-  if (destination.kind === 'doorless') {
+  if (destination.kind === 'doorless' && me) {
     const inClass = matchPath('/class/:lessonId', route.path);
     if (inClass) return <ClassModeScreen lessonId={inClass.lessonId!} />;
+  }
+
+  /*
+   * No server: Class Mode above, and otherwise Downloads, whatever the address.
+   * Every other screen is server data and would be empty or look current.
+   */
+  if (phase === 'offline') return <OfflineShell />;
+
+  if (destination.kind === 'doorless' && me) {
     const printLesson = matchPath('/print/lesson/:lessonId', route.path);
     if (printLesson) return <LessonPrintScreen lessonId={printLesson.lessonId!} />;
     const printWorksheet = matchPath('/print/worksheet/:lessonId', route.path);
@@ -231,8 +244,8 @@ export function App(): ReactNode {
           <h1>Your account is suspended</h1>
           <Callout tone="warning">
             Your access to this school workspace has been paused. Please contact your school
-            administrator. Lessons you already downloaded to this device stay readable offline
-            until you sign out.
+            administrator. Lessons downloaded to this device cannot be opened while the account
+            is suspended.
           </Callout>
           <SignOutButton />
         </div>
@@ -285,6 +298,15 @@ export function App(): ReactNode {
     );
   }
 
+  /*
+   * The teacher's answer key: full screen like the other print views, but NOT
+   * one of the doorless paths in lib/door.ts. It is the teacher's own sheet,
+   * linked only from the quiz editor, so it sits behind every check above. The
+   * server decides whose answers may be read.
+   */
+  const printAnswers = matchPath('/print/answers/:quizId', route.path);
+  if (printAnswers) return <AnswerKeyPrintScreen quizId={printAnswers.quizId!} />;
+
   return (
     <div className={route.path === '/' ? 'app-shell teacher-dashboard-shell' : 'app-shell'}>
       <a className="skip-link" href="#main">
@@ -307,6 +329,39 @@ export function App(): ReactNode {
       <TabBar />
       {/* On every screen. It renders nothing unless a teacher is signed in. */}
       <Chatbot />
+    </div>
+  );
+}
+
+/** What opens with no signal. No header links or tabs: none of them would work. */
+function OfflineShell(): ReactNode {
+  const { config, refresh } = useAppState();
+
+  return (
+    <div className="app-shell">
+      <header className="app-header">
+        <span className="app-brand">
+          <span className="app-brand-mark" aria-hidden="true">
+            L
+          </span>
+          {config?.appName ?? 'LessonWell'}
+        </span>
+        <SignOutButton />
+      </header>
+      <div className="offline-banner" role="status">
+        <span aria-hidden="true">⦸</span>
+        No connection to LessonWell. Only what is saved on this device is shown.
+      </div>
+      <div className="app-body">
+        <main className="app-main" id="main" tabIndex={-1}>
+          <div className="stack">
+            <Button variant="secondary" onClick={() => void refresh()}>
+              Try to connect
+            </Button>
+            <DownloadsScreen />
+          </div>
+        </main>
+      </div>
     </div>
   );
 }

@@ -83,7 +83,6 @@ async function verifyGroqKey(apiKey: string, log: Logger): Promise<void> {
   }
 }
 
-
 export function registerPublicRoutes(router: Router<PublicContext>): void {
   /**
    * Claims an outstanding invitation for the signed-in user's own address.
@@ -541,14 +540,32 @@ export function registerMeRoutes(router: Router<AuthedContext>): void {
       return json({ subscribed: true, updated: true });
     }
 
-    await db.insert('push_subscriptions', {
-      workspace_id: ctx.principal.membership.workspaceId,
-      user_id: ctx.principal.user.userId,
-      endpoint: input.endpoint,
-      p256dh: input.keys.p256dh,
-      auth: input.keys.auth,
-      reminder_time: input.reminderTime,
-    });
+    const insert = () =>
+      db.insert('push_subscriptions', {
+        workspace_id: ctx.principal.membership.workspaceId,
+        user_id: ctx.principal.user.userId,
+        endpoint: input.endpoint,
+        p256dh: input.keys.p256dh,
+        auth: input.keys.auth,
+        reminder_time: input.reminderTime,
+      });
+
+    try {
+      await insert();
+    } catch (error) {
+      if (!(error instanceof ApiError) || error.code !== 'already_exists') throw error;
+      /*
+       * Another account subscribed this browser, and RLS hides its row. The
+       * database removes it only if the endpoint AND both keys match, so if
+       * they do not, the second insert conflicts and that is the answer.
+       */
+      await db.rpc('app_release_push_endpoint', {
+        p_endpoint: input.endpoint,
+        p_p256dh: input.keys.p256dh,
+        p_auth: input.keys.auth,
+      });
+      await insert();
+    }
     return json({ subscribed: true, updated: false }, 201);
   });
 
@@ -556,8 +573,8 @@ export function registerMeRoutes(router: Router<AuthedContext>): void {
    * Unsubscribes one device, or all of them.
    *
    * `?endpoint=` removes just the calling browser, which is what a teacher
-   * turning reminders off on their phone means. Without it, every device the
-   * teacher owns was silently unsubscribed.
+   * turning reminders off on their phone means. Only a request with no
+   * `endpoint` at all removes every device; an empty one is a mistake.
    */
   router.delete('/api/push/subscribe', async (ctx) => {
     const db = userClient(ctx.principal, ctx.env);
@@ -566,8 +583,8 @@ export function registerMeRoutes(router: Router<AuthedContext>): void {
     const filters: [string, string, string | number | boolean | null][] = [
       ['user_id', 'eq', ctx.principal.user.userId],
     ];
-    if (endpoint) {
-      if (endpoint.length > 1000) throw new ApiError('invalid_request');
+    if (endpoint !== null) {
+      if (endpoint === '' || endpoint.length > 1000) throw new ApiError('invalid_request');
       filters.push(['endpoint', 'eq', endpoint]);
     }
 
@@ -581,7 +598,8 @@ export function registerMeRoutes(router: Router<AuthedContext>): void {
     }
     const db = userClient(ctx.principal, ctx.env);
     const rows = await db.select('push_subscriptions', {
-      select: 'id,reminder_time,enabled,failure_count,last_success_at,created_at',
+      // `endpoint` lets a browser find its own row among the teacher's devices.
+      select: 'id,endpoint,reminder_time,enabled,failure_count,last_success_at,created_at',
       // Only ENABLED rows: a disabled one (expired, or too many failures) will
       // not receive anything, and a caller asking "is push on for me" wants
       // that answer, not a dead row that happens to still exist.
@@ -589,7 +607,7 @@ export function registerMeRoutes(router: Router<AuthedContext>): void {
         ['user_id', 'eq', ctx.principal.user.userId],
         ['enabled', 'eq', true],
       ],
-      limit: 10,
+      limit: 50,
     });
     return json({ available: true, subscriptions: rows });
   });

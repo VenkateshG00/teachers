@@ -40,10 +40,17 @@ because there was nothing to restore. Fixed with `overriding system value`, plus
 write. `tests/integration/backup.test.ts` now covers the case, and fails without the
 fix.
 
-**A note for step 4 below.** Recreating the authentication accounts fires
-`app_handle_new_user` (migration 0001), which writes a profile row per user. That is
-harmless: `restore.mjs` clears every table before inserting, so those rows are gone
-before the backup's own profiles go in. Do not "fix" it by skipping profiles.
+**Not verified against live services.** `docs/STATUS.md` records a backup taken from
+production on 2026-12-10 restoring identically into a local database. The additions since
+then — attachment files, `accounts.json`, `--create-accounts`, `--upload-attachments` —
+have been run only by the automated tests, against PGlite with the Auth and Storage calls
+stubbed. Neither has been restored into a hosted Supabase project.
+
+**A note on recreating accounts.** Creating an authentication account fires
+`app_handle_new_user`, which writes a profile row per user. That is harmless:
+`restore.mjs` creates accounts first and then clears every table before inserting, so
+those rows are gone before the backup's own profiles go in. Do not "fix" it by skipping
+profiles.
 
 ---
 
@@ -56,17 +63,18 @@ school laptop. This export runs anywhere Node runs, and — the point that matte
 three in the morning — the output can be opened and read in a text editor. A recovery
 tool you cannot inspect is a recovery tool you cannot trust.
 
-### Included: 25 tables, in dependency order
+### Included: 26 tables, in dependency order
 
 The list lives in `scripts/lib/tables.mjs`, and `scripts/backup.mjs`,
 `scripts/restore.mjs` and the automated test all import **the same list**, so they
 cannot disagree about what a backup contains.
 
 ```
-workspaces, profiles, memberships, subjects, classes, terms, syllabus_topics,
-schedule_slots, period_exceptions, calendar_days, extra_periods, carry_forwards,
-lessons, quizzes, quiz_results, quiz_question_results, class_logs, tasks, quotes,
-resources, resource_shares, attachments, push_subscriptions, ai_usage, audit_events
+workspaces, profiles, memberships, teacher_ai_keys, subjects, classes, terms,
+syllabus_topics, schedule_slots, period_exceptions, calendar_days, extra_periods,
+carry_forwards, lessons, quizzes, quiz_results, quiz_question_results, class_logs,
+tasks, quotes, attachments, resources, resource_shares, push_subscriptions,
+ai_usage, audit_events
 ```
 
 **The order is load-bearing.** A restore inserts in this order and clears in reverse,
@@ -86,12 +94,21 @@ The automated test asserts that **every durable table in the schema appears in t
 list**. That is what stops a newly added table being quietly left out of backups until
 the day someone needs it.
 
-### Also not in the backup, and you must plan for both
+### Saved alongside the tables
 
-1. **Authentication accounts (`auth.users`).** The export covers the `public` schema
-   only. This matters a great deal on restore — see section 4.3.
-2. **The bytes of stored attachments.** The backup records a *manifest* of storage
-   objects, not their contents. Section 2.3 covers copying the bytes.
+1. **Sign-in accounts**, in `accounts.json`: each account's id, email address and
+   whether it was confirmed. **No password hash and no token**, so a stolen backup
+   signs nobody in.
+2. **The attachment files themselves**, under `objects/`, one file per
+   `storage_path` in `attachments.json`.
+
+### Not in the backup, and you must keep it yourself
+
+**`AI_KEY_SECRET`.** `teacher_ai_keys` holds each teacher's own provider key sealed
+under this Worker secret, and the secret is in no backup. Keep a copy somewhere safe,
+apart from the backups. Restoring into a deployment with the same secret keeps those
+keys working. With a different or lost secret the rows restore but cannot be opened,
+and each teacher has to enter their key again.
 
 ---
 
@@ -114,13 +131,27 @@ node scripts/backup.mjs --out /Volumes/BackupDisk/lessonwell
 ```
 
 `--out` names a **parent** directory; the script always creates a timestamped
-subdirectory inside it, so successive backups never overwrite each other.
+subdirectory inside it, so successive backups never overwrite each other. Unlike the
+restore, the backup also reads these values from `.env.local` if they are not already
+set.
 
-Only `DATABASE_URL` is required. If `SUPABASE_URL` or `SUPABASE_SERVICE_ROLE_KEY` is
-absent, the database export still succeeds and the script prints
-`storage manifest skipped: SUPABASE_URL or service key not set`. Set all three — a
-database backup with no record of which files existed is a backup that restores into
-broken attachment links.
+`SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` are needed to download the attachment
+files. **A backup that could not save everything says `BACKUP INCOMPLETE`, lists each
+problem and exits non-zero** — a missing key, a file that would not download, or
+accounts that could not be read. The tables are still written, and `manifest.json`
+records `"complete": false`.
+
+If a file is genuinely gone and you accept that, name its exact storage path:
+
+```bash
+node scripts/backup.mjs --accept-missing=<storage_path>[,<storage_path>...]
+```
+
+The file is recorded as accepted rather than failed. Nothing is inferred: a named path
+that did not fail is itself reported as a problem.
+
+The downloads count against the 5 GB monthly egress allowance, and every backup fetches
+every file again.
 
 ### 2.2 What you get
 
@@ -128,75 +159,60 @@ broken attachment links.
 backups/2026-11-27T09-15-02-331Z/
 ├── workspaces.json            one file per table, pretty-printed JSON arrays
 ├── profiles.json
-├── …                          (25 in total)
-├── storage-manifest.json      the listing of objects in the private attachments bucket
-└── manifest.json              takenAt, row count per table, storage object count,
-                               the excluded table list, and the applied migrations
+├── …                          (26 in total)
+├── accounts.json              sign-in accounts: id, email, confirmed or not
+├── objects/                   the attachment files, under their storage paths
+└── manifest.json              formatVersion, takenAt, row counts, files expected /
+                               downloaded / accepted / failed, account count, complete,
+                               excluded tables and the applied migrations
 ```
+
+The folders are created readable by their owner only (`0700`, files `0600`). The tables
+and accounts are read in one database snapshot.
 
 The script prints a row count per table as it goes, then the total. Read those
 numbers. A table you know has content showing 0 rows is the cheapest fault you will
 ever catch.
 
 `backups/` is git-ignored, as are `*.dump` and `*.sql.gz`. **The output contains real
-teaching data and real email addresses. Treat a backup exactly as you treat the
-database itself.**
+teaching data, uploaded files and real email addresses. Treat a backup exactly as you
+treat the database itself.**
 
-### 2.3 Copying the storage object bytes
+### Backups taken before 10 December 2026 (format 1)
 
-`storage-manifest.json` is a *listing*, generated by asking Supabase Storage for the
-contents of the `attachments` bucket at prefix `''`. Supabase's list endpoint is
-prefix-scoped, so depending on how it behaves for your project this file may record
-only the **top-level prefixes** (one per workspace) rather than every object. Check
-what is actually in it before relying on it. **Unverified.**
+Format 1 let the database driver turn every `date` into an instant: a backup made
+on an India-time machine holds 12 January as `2026-01-11T18:30:00.000Z`. Restoring
+one with the **old** script put every date a day early. Today's `restore.mjs`
+repairs this by rounding to the nearest UTC midnight, so restore old backups only
+with the current script.
 
-The authoritative list of objects is in the backup itself: every row in
-`attachments.json` carries a `storage_path`. Use that. Paths are always
-`<workspace_id>/<owner_id>/<attachment_id>` — all three generated server-side, so no
-teacher-supplied filename ever appears in a path.
+Limits:
 
-**Owner-run, unverified.** From the project root, with `jq` installed:
+- The repair is right for a backup machine anywhere from UTC-12 to just under
+  UTC+12. East of that it is a day out.
+- Format 1 kept timestamps to the millisecond, not the microsecond.
+- Columns dropped since the backup are skipped and listed. NVIDIA rows in
+  `teacher_ai_keys` are discarded.
+- The target must have every migration the backup was taken with.
+- If an old project ever held overlapping timetable slots (before migration 0025),
+  the restore rolls back; the slots must be corrected in the JSON first.
 
-```bash
-STAMP=2026-11-27T09-15-02-331Z
+Format 2 (`manifest.json` has `formatVersion: 2`) has Postgres write and read every
+value, so it round-trips exactly. User triggers are switched off inside the restore
+transaction so rows come back as they were; foreign keys still apply.
+The restore connection must own the tables and bypass row-level security, as
+Supabase's `postgres` role is expected to; if it cannot, the restore rolls back.
 
-jq -r '.[].storage_path' "backups/$STAMP/attachments.json" > "backups/$STAMP/object-paths.txt"
-wc -l < "backups/$STAMP/object-paths.txt"
-
-while IFS= read -r path; do
-  mkdir -p "backups/$STAMP/objects/$(dirname "$path")"
-  curl -fsS \
-    -H "apikey: $SUPABASE_SERVICE_ROLE_KEY" \
-    -H "authorization: Bearer $SUPABASE_SERVICE_ROLE_KEY" \
-    "$SUPABASE_URL/storage/v1/object/attachments/$path" \
-    -o "backups/$STAMP/objects/$path" \
-    || echo "FAILED: $path"
-done < "backups/$STAMP/object-paths.txt"
-```
-
-Then confirm the count matches:
-
-```bash
-find "backups/$STAMP/objects" -type f | wc -l
-```
-
-Notes:
-
-1. Attachments are capped at 5 MB each and the free plan allows about 1 GB in total,
-   so a full copy is a manageable download — but it counts against your 5 GB monthly
-   egress. Do not run this many times a day for no reason.
-2. `curl -f` makes a failed object a visible `FAILED:` line rather than a zero-byte
-   file pretending to be a backup. Investigate any that appear.
-3. If you skip this step, a restore gives you every lesson, plan and quiz with
-   attachment rows that point at files which no longer exist. That is often an
-   acceptable trade — but decide it deliberately, not by forgetting.
+A format 1 backup has no `accounts.json`, so `--create-accounts` refuses it (section
+4.3). It has no `objects/` folder either: `--upload-attachments` can send only files you
+copied into `objects/<storage_path>` yourself at the time.
 
 ---
 
 ## 3. Encrypting the backup before it leaves the machine, and the MEGA copy
 
-A backup directory is plain JSON containing every lesson, every teacher's email
-address and the whole audit log. **Nothing leaves the machine unencrypted — not to
+A backup directory holds, unencrypted, every lesson, every uploaded file, every
+teacher's email address and the whole audit log. **Nothing leaves the machine unencrypted — not to
 cloud storage, not to a USB stick, not to email.**
 
 ### 3.1 With `openssl` (already installed on macOS and Linux)
@@ -311,6 +327,11 @@ Or through npm:
 npm run restore -- --from backups/2026-11-27T09-15-02-331Z --yes
 ```
 
+**The restore never reads `.env.local`.** On the owner's laptop that file may name
+production, so `DATABASE_URL` must be set in the shell, naming the target. The target
+needs every migration the backup was taken with: run `npm run db:migrate` against it
+first.
+
 ### 4.2 Flags and safety behaviour
 
 | Flag | Behaviour |
@@ -318,67 +339,63 @@ npm run restore -- --from backups/2026-11-27T09-15-02-331Z --yes
 | `--from <dir>` | Required. The backup directory. If it contains no `manifest.json` the script exits with `No manifest.json in <dir>. Is that a backup directory?` |
 | `--yes` | Required. Without it: `Refusing to restore without --yes. This replaces the target database contents.` |
 | `--force` | Required **only** when the target already contains workspaces. Without it the script reports how many it found and refuses. |
+| `--create-accounts` | Recreates the sign-in accounts from `accounts.json` before the tables. |
+| `--upload-attachments` | Uploads the files in `objects/` after the tables. |
+| `--allow-non-empty-bucket` | Lets the upload run when the target `attachments` bucket already holds something; only missing files are added. |
+| `--supabase-url <url>` | Required with `--create-accounts` or `--upload-attachments`, along with the **target's** `SUPABASE_SERVICE_ROLE_KEY` exported. It is never taken from the environment. |
 
 Because the usual mistake is pointing a restore at production, the script is built to
 make that hard:
 
-1. It will not run without `--yes`.
+1. It will not run without `--yes`, and prints the target's host and database name,
+   never the user or password.
 2. It refuses a non-empty target — any database with at least one row in
-   `workspaces` — unless `--force` is also given. The message is explicit: *Restoring
-   would replace them. Re-run with `--force` only if that is genuinely intended.*
-3. **Everything happens in one transaction.** It deletes all 25 tables in reverse
-   dependency order, inserts them in forward order in parameterised batches of 200,
-   and commits once. A failure anywhere rolls the whole thing back and prints
-   `Restore failed and was rolled back`. The target is left exactly as it was.
-4. It prints the target connection string with the password masked.
-5. A table file missing from the backup is reported (`missing from the backup,
+   `workspaces` — unless `--force` is also given.
+3. It refuses a `--supabase-url` that does not name the same project as `DATABASE_URL`.
+4. It checks the target's migrations, and that the bucket is empty, before changing
+   anything. It never overwrites a stored file.
+5. **The tables are replaced in one transaction.** All 26 are cleared in reverse
+   dependency order and inserted in forward order; a failure rolls the tables back.
+   Accounts and files are **outside** that transaction, and the failure message says
+   what was left behind.
+6. A table file missing from the backup is reported (`missing from the backup,
    skipped`) rather than silently ignored.
+7. A backup recorded as incomplete restores with a warning.
 
-`--force` **deletes every row in all 25 tables before inserting.** There is no merge
+`--force` **deletes every row in all 26 tables before inserting.** There is no merge
 mode and no partial restore. If the target holds data you care about, back **it** up
 first.
 
-### 4.3 The authentication accounts: the one thing that will trip you up
+### 4.3 The authentication accounts
 
 `profiles.id`, `memberships.user_id` and every `owner_id` in the schema are **foreign
-keys to `auth.users(id)`**. The backup contains the `public` schema only — it does
-not contain `auth.users`.
+keys to `auth.users(id)`**.
 
-Therefore: **restoring into a fresh Supabase project will fail with foreign-key
-violations until authentication accounts exist with the same UUIDs.** The transaction
-rolls back cleanly, so nothing is damaged, but the restore does not complete.
+Restoring **back into the same project** (after an accidental deletion, say) needs
+nothing extra, because the accounts are still there.
 
-Restoring **back into the same project** (after an accidental deletion, say) is
-unaffected, because the accounts are still there. That is the common case and the easy
-one.
+Restoring into a **new or test** project needs the accounts recreated under their
+original ids:
 
-For a restore into a **new or test** project, the accounts must be recreated with
-their original ids first. **Owner-run, unverified, and the most fragile part of this
-procedure — which is exactly why you rehearse it in the test project (section 6)
-rather than discovering it during a real recovery.** Two approaches:
+```bash
+export DATABASE_URL='<the TARGET database connection string>'
+export SUPABASE_SERVICE_ROLE_KEY='<the TARGET service role key>'
 
-1. **Supabase Auth Admin API.** Create each user via
-   `POST <project>/auth/v1/admin/users` with the service role key. Whether your
-   project's version accepts an explicit `id` in the request body determines whether
-   this works at all; check before relying on it.
-2. **Insert directly into `auth.users` in the SQL editor**, using the ids from
-   `backups/<stamp>/profiles.json`, then let people set passwords through the
-   ordinary recovery flow. Crude, but it is under your control. Expect to need
-   `id`, `email`, `encrypted_password` (may be left as an unusable value),
-   `email_confirmed_at`, `created_at`, `updated_at`, `aud` and `role`; the exact
-   required columns depend on the GoTrue version your project runs.
+node scripts/restore.mjs --from backups/<stamp> --yes \
+  --create-accounts --upload-attachments --supabase-url https://<target-ref>.supabase.co
+```
 
-Whichever you use, note three things:
+Without `--create-accounts` the tables fail on foreign keys and roll back.
 
-- Creating an account **fires the `on_auth_user_created` trigger**, which inserts a
-  profile row and claims any matching outstanding invitation. Create the accounts
-  **before** the restore, and the restore's `delete from profiles` will clear those
-  trigger-created rows before inserting the real ones. Creating accounts *after* a
-  restore risks conflicting profile rows.
-- Nobody's password survives a backup, and nothing in the backup can be used to sign
-  in as anybody. Everyone sets a new password or uses a sign-in link after a restore
-  into a new project.
-- Write down the steps that actually worked, in this file, the first time you do it.
+- Accounts are created through the Auth Admin API with the original id, **no password
+  and no email sent**. If the server ignores the id, the script removes the stray
+  account and stops. Whether your project's Auth version accepts the id is
+  **unverified**.
+- An account that already exists under the same id and address is left alone.
+- Nobody's password survives a backup. Everyone needs a new one: after the restore, use
+  **Reset password** in the staff list, or set one in Supabase Studio.
+- Created accounts stay even if the table restore then fails. Running the restore again
+  reuses them.
 
 ### 4.4 After a restore
 
@@ -386,56 +403,31 @@ The script prints the checks itself, and they are the right ones:
 
 1. Sign in as a teacher and open a lesson.
 2. Check the timetable shows the expected week.
-3. Confirm attachments resolve — storage objects restore separately (section 5).
+3. Open an attachment.
 
 Add two more:
 
 4. Compare the row counts the restore printed against `manifest.json` from the
    backup. They should match table for table.
-5. Run `npm run db:migrate` against the restored database. `schema_migrations` is not
-   in the backup, so a restored target needs its migrations recorded. On a target you
-   migrated before restoring, this should simply print `No pending migrations.`
+5. Run `npm run db:migrate` against the restored database. On a target you migrated
+   before restoring, this should simply print `No pending migrations.`
 
 ---
 
 ## 5. Restoring the storage objects
 
-Storage objects are restored separately from the database, by uploading the bytes you
-copied in section 2.3 back to the same paths. The paths are deterministic
-(`<workspace>/<owner>/<attachment>`), so an object uploaded to its original path is
-immediately found by the attachment row that references it.
-
-**Owner-run, unverified.** With `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`
-pointing at the **target** project:
-
-```bash
-STAMP=2026-11-27T09-15-02-331Z
-
-while IFS= read -r path; do
-  file="backups/$STAMP/objects/$path"
-  [ -f "$file" ] || { echo "MISSING LOCALLY: $path"; continue; }
-  curl -fsS -X POST \
-    -H "apikey: $SUPABASE_SERVICE_ROLE_KEY" \
-    -H "authorization: Bearer $SUPABASE_SERVICE_ROLE_KEY" \
-    -H "x-upsert: true" \
-    --data-binary "@$file" \
-    "$SUPABASE_URL/storage/v1/object/attachments/$path" \
-    > /dev/null || echo "FAILED: $path"
-done < "backups/$STAMP/object-paths.txt"
-```
-
-Before running it against a new project:
+`--upload-attachments` (section 4.2) uploads each file to its original path
+(`<workspace>/<owner>/<attachment>`), with the content type recorded in
+`attachments.json`, so the row that references it finds it.
 
 1. The `attachments` bucket must exist, which means `npm run db:migrate` has already
    applied `supabase/migrations/0007_storage.sql`. Confirm in Supabase Studio that the
    bucket exists and is **not public**.
-2. The bucket only accepts `application/pdf`, `image/png`, `image/jpeg` and
-   `image/webp`, and rejects anything over 5 MB. Since every file came from the same
-   bucket, that should not bite — but a `FAILED:` line with a 400-series status is
-   probably this.
-3. Set the content type per object if uploads come back with the wrong one. The
-   correct value for each object is in the `content_type` column of
-   `attachments.json`; add `-H "content-type: <value>"`.
+2. Files accepted as missing when the backup was taken are skipped.
+3. Uploads run after the tables are committed. If any fail, the script lists them and
+   exits non-zero; the database is already restored. Run it again with `--force` and
+   `--allow-non-empty-bucket` to add the missing ones — note that `--force` replaces the
+   tables again.
 4. Verify through the application, not through Studio: sign in as the owning teacher
    and open an attachment. That exercises the signed-URL path and the storage
    policies, which is what teachers actually use.
@@ -471,22 +463,13 @@ Do this once before the system holds real data, and again monthly thereafter.
    npm run backup
    ```
 
-4. **Recreate the authentication accounts** in the test project with the same UUIDs
-   as in `profiles.json`. Section 4.3. This is the step most likely to need
-   improvisation; record what worked.
-5. **Restore into the test project.** Note the environment variable is pointing at the
-   test project:
-
-   ```bash
-   export DATABASE_URL='<the TEST project connection string>'
-   node scripts/restore.mjs --from backups/<stamp> --yes
-   ```
-
-   If the test project already holds a previous test restore, add `--force`.
-6. **Compare the counts.** The per-table figures printed by the restore must match
-   `manifest.json` in the backup directory.
-7. **Upload the storage objects** into the test project (section 5).
-8. **Point a Worker at the test project and use the application.** Either deploy a
+4. **Restore into the test project**, with the test project's connection string and
+   key, using the command in section 4.3. Add `--force` if the test project already
+   holds a previous test restore (the seed alone does not create a workspace).
+5. **Compare the counts.** The per-table figures printed by the restore must match
+   `manifest.json` in the backup directory, and the files uploaded must match
+   `storage.downloaded`.
+6. **Point a Worker at the test project and use the application.** Either deploy a
    second Worker, or — simpler and sufficient — run locally with `.dev.vars`
    containing the **test** project's URL and keys:
 
@@ -496,32 +479,33 @@ Do this once before the system holds real data, and again monthly thereafter.
    ```
 
    Then confirm, as a teacher rather than as a database administrator:
-   1. sign in;
+   1. sign in (set a password for the account in Studio first);
    2. **Today** shows the expected periods for the expected weekday;
    3. open a lesson saved before the backup and check its sections are complete;
    4. open an attachment and confirm the file is the right file;
    5. open a quiz and its results;
    6. the Admin roster shows the right teachers with the right statuses;
    7. the audit log is present.
-9. **Write down how long the whole thing took.** That number is your real recovery
+7. **Write down how long the whole thing took.** That number is your real recovery
    time, and it is the only honest answer when someone asks how long a disaster
    would last.
-10. **Clean up deliberately.** Either keep the test project as a standing rehearsal
-    target, or delete it to free the second project slot. Do not leave a test project
-    holding a full copy of real teaching data and then forget it exists — it has the
-    same data and may have weaker credentials.
+8. **Clean up deliberately.** Either keep the test project as a standing rehearsal
+   target, or delete it to free the second project slot. Do not leave a test project
+   holding a full copy of real teaching data and then forget it exists — it has the
+   same data and may have weaker credentials.
 
-Record the date of each successful verification. An unverified backup chain older
-than a month should be treated as untested.
+Record the date of each successful verification, here as well, with anything that
+behaved differently. An unverified backup chain older than a month should be treated as
+untested.
 
 ---
 
-## 7. What the automated test proves, and what it does not
+## 7. What the automated tests prove, and what they do not
 
-`tests/integration/backup.test.ts` runs as part of `npm run test` and therefore as
-part of `npm run verify`.
+`tests/integration/backup.test.ts` and `tests/unit/backup-restore.test.ts` run as part
+of `npm run test` and therefore as part of `npm run verify`.
 
-### It proves
+### They prove
 
 1. **The table list matches the schema.** Every name in `TABLES` exists as a real
    table, and every durable table in the schema appears in `TABLES` — so a newly
@@ -529,21 +513,21 @@ part of `npm run verify`.
 2. **The ordering is correct.** It clears in reverse order and re-inserts in forward
    order against real Postgres, so a child inserted before its parent would fail on a
    foreign key and fail the test.
-3. **Value fidelity through the JSON round trip** — `jsonb` columns, dates, arrays and
-   nulls survive being exported and re-inserted.
-4. It does this against **real Postgres**, not a mock: PGlite is Postgres compiled to
-   WebAssembly, running the actual migrations and the actual policies.
+3. **Value fidelity through the JSON round trip** — `jsonb` columns, dates to the
+   microsecond, arrays and nulls — and the repair of format 1 dates.
+4. **Accounts and files, against a stubbed `fetch`.** Accounts are exported without
+   secrets and recreated by id; files are never overwritten; unsafe paths and symbolic
+   links are refused; the restore target checks hold.
+5. The database side runs against **real Postgres**, not a mock: PGlite is Postgres
+   compiled to WebAssembly, running the actual migrations and the actual policies.
 
-### It does not prove
+### They do not prove
 
 1. **The live Supabase connection.** The test's Postgres is local. TLS, the pooler,
    IPv4 versus IPv6, and whether your connection string works at all are untested.
-2. **The storage object bytes.** The test touches no storage service; sections 2.3 and
-   5 are entirely manual and unverified.
-3. **The `auth.users` problem.** The test harness recreates `auth.users` as a stub and
-   its fixtures insert users into it, so the foreign-key obstacle described in
-   section 4.3 does not arise there. It will arise for you.
-4. **That your backup files are intact**, that your encryption passphrase is right, or
+2. **Supabase's Auth and Storage APIs**, including whether the Admin API accepts an
+   `id`, and whether the connection may read `auth.users`.
+3. **That your backup files are intact**, that your encryption passphrase is right, or
    that MEGA still holds what you think it holds.
 
 Everything in that second list is covered only by section 6, performed by you, on
@@ -555,6 +539,7 @@ purpose. That is the whole reason section 6 is marked required.
 
 ```bash
 # Take a backup (needs DATABASE_URL, SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY)
+# Exits non-zero if anything was not saved
 npm run backup
 node scripts/backup.mjs --out /Volumes/BackupDisk/lessonwell
 
@@ -564,10 +549,10 @@ tar -czf - backups/<stamp> | openssl enc -aes-256-cbc -pbkdf2 -iter 600000 -md s
 # Decrypt
 openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -md sha512 -in lessonwell-<stamp>.tar.gz.enc | tar -xzf - -C restore-work
 
-# Restore into an empty target
-node scripts/restore.mjs --from backups/<stamp> --yes
+# Restore into a new, migrated project (DATABASE_URL and the TARGET key exported)
+node scripts/restore.mjs --from backups/<stamp> --yes --create-accounts --upload-attachments --supabase-url https://<ref>.supabase.co
 
-# Restore over an existing target (deletes all 25 tables first)
+# Restore over an existing target (deletes all 26 tables first)
 node scripts/restore.mjs --from backups/<stamp> --yes --force
 
 # Record migrations on a restored database

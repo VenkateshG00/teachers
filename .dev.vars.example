@@ -8,17 +8,19 @@ SUPABASE_ANON_KEY="your-publishable-anon-key"
 # and never forwarded to the browser. See docs/SECURITY.md §2.
 SUPABASE_SERVICE_ROLE_KEY="your-secret-service-role-key"
 
+# Only for a legacy project that signs tokens with HS256. Leave unset otherwise.
+SUPABASE_JWT_SECRET=""
+
 # --- AI provider (optional; the app degrades gracefully when absent) ---
-GEMINI_API_KEY=""
+# wrangler.jsonc sets AI_PROVIDER; set the key that matches it.
 GROQ_API_KEY=""
-# NVIDIA Build trial: add a trial key locally and start Wrangler with
-# --var ENVIRONMENT:development. This option is disabled in production.
-NVIDIA_API_KEY=""
-# A separate production-authorized NVIDIA-compatible deployment uses these
-# Worker bindings. Keep the production credential in a Worker secret.
-NVIDIA_PRODUCTION_CHAT_URL=""
-NVIDIA_PRODUCTION_MODEL=""
-NVIDIA_PRODUCTION_API_KEY=""
+# Tried when the first Groq key fails. Same account means same rate limit.
+GROQ_API_KEY_FALLBACK=""
+GEMINI_API_KEY=""
+# Seals each teacher's own provider key before it is stored. At least 16
+# characters; generate with: openssl rand -base64 32
+# Changing it makes every stored teacher key unreadable. It is not in any backup.
+AI_KEY_SECRET=""
 
 # --- Web Push (optional; reminders stay disabled until all three are set) ---
 # Generate with: node scripts/generate-vapid-keys.mjs

@@ -742,6 +742,8 @@ describe('claiming an invitation', () => {
   it('accepts the same account once its address is confirmed', async () => {
     // The other half of the check: confirmation is what was missing, not the
     // invitation. This also proves 0011 did not simply break the feature.
+    // Since 0039 the confirmation itself claims, so the call has nothing left
+    // to do and only reports the workspace.
     const UNCONFIRMED = '77777777-7777-7777-7777-777777777777';
     await db.asService('update auth.users set email_confirmed_at = now() where id = $1', [
       UNCONFIRMED,
@@ -751,8 +753,9 @@ describe('claiming an invitation', () => {
       UNCONFIRMED,
       'select * from app_claim_invitation()',
     );
-    expect(result!.claimed).toBe(true);
+    expect(result!.claimed).toBe(false);
     expect(result!.workspace_id).toBe(ws.id);
+    expect(await countAs(UNCONFIRMED, 'subjects')).toBeGreaterThan(0);
   });
 
   it('is not callable by an anonymous visitor', async () => {
@@ -1689,8 +1692,10 @@ describe('the trash (0030)', () => {
 
   const makeLesson = async (title: string, extra = ''): Promise<string> => {
     const [row] = await db.asService<{ id: string }>(
-      `insert into lessons (workspace_id, owner_id, subject_id, title, body${extra ? ', ' + extra.split('=')[0] : ''})
-       values ($1, $2, $3, $4, $5::jsonb${extra ? ', ' + extra.split('=')[1] : ''}) returning id`,
+      // Approved, because several of these tests share the lesson, and only an
+      // approved one reaches a colleague (0038).
+      `insert into lessons (workspace_id, owner_id, subject_id, title, body, status${extra ? ', ' + extra.split('=')[0] : ''})
+       values ($1, $2, $3, $4, $5::jsonb, 'approved'${extra ? ', ' + extra.split('=')[1] : ''}) returning id`,
       [ws.id, USERS.teacherA, ws.subjects.maths, title, BODY],
     );
     return row!.id;

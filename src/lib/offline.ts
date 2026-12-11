@@ -16,7 +16,8 @@
  *
  *  - "READY OFFLINE" IS VERIFIED, NOT ASSUMED. `markReady` is only called after
  *    every required part — lesson, presentation, quiz, diagrams — has been written
- *    and read back. A partial download reports as incomplete.
+ *    and read back. A partial download reports as incomplete, and so does one
+ *    that no longer matches what the teacher last saved.
  *
  *  - ANSWERS ARE STORED SEPARATELY from the presentation payload, mirroring the
  *    server's split, so an offline Class Mode cannot accidentally render them.
@@ -50,6 +51,8 @@ export interface OfflineManifestEntry {
   periodDate: string | null;
   quizId: string | null;
   savedAt: number;
+  /** When the copy was last matched against the server. */
+  checkedAt?: number;
   /** Only true once every required part was written and verified. */
   ready: boolean;
   sizeEstimate: number;
@@ -177,9 +180,18 @@ export async function saveForOffline(userId: string, bundle: DownloadBundle): Pr
    * and most needs the one they are about to teach.
    */
   const existing = await listDownloads(userId);
-  const alreadyHeld = existing.some((entry) => entry.lessonId === bundle.lessonId);
-  if (!alreadyHeld && existing.length >= LIMITS.offlineLessons) {
+  const held = existing.find((entry) => entry.lessonId === bundle.lessonId);
+  if (!held && existing.length >= LIMITS.offlineLessons) {
     throw new DownloadLimitReached(LIMITS.offlineLessons);
+  }
+
+  if (held) {
+    // Not ready while half replaced, should a write below fail.
+    await put(userId, 'manifest', bundle.lessonId, { ...held, ready: false });
+    if (held.quizId && held.quizId !== bundle.quiz?.id) {
+      await remove(userId, 'quiz', held.quizId);
+      await remove(userId, 'quiz_answers', held.quizId);
+    }
   }
 
   await put(userId, 'presentation', bundle.lessonId, bundle.presentation);
@@ -192,12 +204,15 @@ export async function saveForOffline(userId: string, bundle: DownloadBundle): Pr
     });
     // Stored under a separate kind so a bug in the Class Mode read path cannot
     // surface answers: it reads 'quiz', never 'quiz_answers'.
+    // An old key must not stay under new questions: question ids are reused.
     if (bundle.answers) await put(userId, 'quiz_answers', bundle.quiz.id, bundle.answers);
+    else await remove(userId, 'quiz_answers', bundle.quiz.id);
   }
 
   const storedPresentation = await get<PresentationLesson>(userId, 'presentation', bundle.lessonId);
   const storedQuiz = bundle.quiz ? await get(userId, 'quiz', bundle.quiz.id) : true;
-  const ready = Boolean(storedPresentation) && Boolean(storedQuiz);
+  const storedAnswers = bundle.quiz ? await get(userId, 'quiz_answers', bundle.quiz.id) : true;
+  const ready = Boolean(storedPresentation) && Boolean(storedQuiz) && Boolean(storedAnswers);
 
   const entry: OfflineManifestEntry = {
     lessonId: bundle.lessonId,
@@ -205,7 +220,8 @@ export async function saveForOffline(userId: string, bundle: DownloadBundle): Pr
     subjectName: bundle.subjectName,
     periodDate: bundle.periodDate,
     quizId: bundle.quiz?.id ?? null,
-    savedAt: Date.now(),
+    savedAt: held?.savedAt ?? Date.now(),
+    checkedAt: Date.now(),
     ready,
     sizeEstimate: estimateSize(bundle),
   };
@@ -267,6 +283,20 @@ export async function isDownloaded(userId: string, lessonId: string): Promise<bo
   return Boolean(entry?.ready);
 }
 
+/** The entry for a lesson held on this device, complete or not. */
+export async function getDownload(
+  userId: string,
+  lessonId: string,
+): Promise<OfflineManifestEntry | null> {
+  return get<OfflineManifestEntry>(userId, 'manifest', lessonId);
+}
+
+/** Withdraws "Ready offline" from a copy that no longer matches the server. */
+export async function markStale(userId: string, lessonId: string): Promise<void> {
+  const entry = await getDownload(userId, lessonId);
+  if (entry) await put(userId, 'manifest', lessonId, { ...entry, ready: false });
+}
+
 export async function removeDownload(userId: string, lessonId: string): Promise<void> {
   const entry = await get<OfflineManifestEntry>(userId, 'manifest', lessonId);
   await remove(userId, 'presentation', lessonId);
@@ -275,6 +305,22 @@ export async function removeDownload(userId: string, lessonId: string): Promise<
     await remove(userId, 'quiz_answers', entry.quizId);
   }
   await remove(userId, 'manifest', lessonId);
+}
+
+/**
+ * Removes a lesson's saved quiz and answers, keeping the lesson downloaded.
+ *
+ * The manifest is updated FIRST. It is what Class Mode follows to the quiz, so
+ * once that write lands the quiz is no longer offered, and a failed delete
+ * leaves only unreferenced records. If the write fails, nothing has changed.
+ * The presentation is never touched.
+ */
+export async function removeOfflineQuiz(userId: string, lessonId: string): Promise<void> {
+  const entry = await get<OfflineManifestEntry>(userId, 'manifest', lessonId);
+  if (!entry?.quizId) return;
+  await put(userId, 'manifest', lessonId, { ...entry, quizId: null });
+  await remove(userId, 'quiz', entry.quizId);
+  await remove(userId, 'quiz_answers', entry.quizId);
 }
 
 /**

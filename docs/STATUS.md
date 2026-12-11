@@ -1,8 +1,7 @@
 # Implementation status
 
-**Last updated:** 2026-12-04. The desktop and mobile workspace updates below
-have been verified locally. Earlier deployment checks record their date and
-revision separately.
+**Last updated:** 2026-12-11. The audit fixes below are verified locally and not
+deployed. Earlier deployment checks record their date and revision separately.
 
 This document separates four different things, because conflating them is how a
 project comes to look finished and is not:
@@ -20,6 +19,33 @@ test, the test is named.
 ---
 
 ## 1. Verification actually performed
+
+### Audit fixes · 2026-12-11
+
+- **Implemented, not committed, not deployed.** See the CHANGEBOOK entry.
+  Migrations 0038–0040 are **not applied** to production.
+- **Verified locally.** `npm run verify` exited 0: 49 test files, 1174 tests,
+  lint, both TypeScript projects and the production build. Policy and migration
+  tests run against PGlite (Postgres), not the live Supabase project.
+- **Verified against production, read-only.** The quoted-filter defect was
+  reproduced. A backup taken 2026-12-10 (169 rows, 26 tables, no storage
+  objects) restored identically into a local database. It predates the change
+  that adds attachment files and the account list; take a new one.
+- **Needs the owner.** Real invite and reset emails, the deployed origin, a
+  physical phone (offline, sign-out, notifications) and Class Mode on a
+  projector have not been checked.
+- **Before deploying.** `npm run db:migrate`, then deploy. Confirm that sign-up
+  and auto-confirm are off in Supabase, and list memberships whose email is
+  unconfirmed:
+  `select m.id, m.status, u.email from memberships m join auth.users u on u.id=m.user_id where u.email_confirmed_at is null;`
+- **Known limits.** Suspension cannot be learnt while offline. Offline sign-out
+  cannot revoke the refresh token or remove the push subscription on the server.
+  Teachers need one online sign-in after the release before offline start works.
+  Offline mode reconnects on the browser's `online` event or the button only.
+  If the reply to a reminder claim is lost after it commits, that reminder is
+  not sent. A quiz edited while already on the projector can reveal the new key
+  under the old question. The two-step-code prompt on password reset and Class
+  Mode's keep-what-is-on-screen wiring have no test.
 
 ### NVIDIA removed; Gemini replaces it in the chat picker · 2026-12-09
 

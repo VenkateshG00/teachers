@@ -1,8 +1,8 @@
 # Testing
 
 How LessonWell is tested, what the suites actually prove, and — in equal detail — what
-they do not. Figures in this document describe the current working tree: `npm test` runs
-**9 test files and 149 tests**, and `npm run verify` (lint, typecheck, test, build) exits 0.
+they do not. `npm test` prints the current figures. Per-file descriptions below do not
+cover every test file.
 
 ---
 
@@ -172,9 +172,10 @@ tests/
     db.ts          PGlite harness: prelude, migrations, seeds, grants, revokes, asUser/asAnon/asService
     fixtures.ts    seedWorkspace(): one workspace and the five-person cast
   unit/            pure domain logic, no I/O
-    day.test.ts  diagram.test.ts  lesson.test.ts  present.test.ts  sheets.test.ts  time.test.ts
+    …              also Worker routes, offline storage, session and screen logic
   integration/     against real Postgres
-    rls.test.ts  quota.test.ts  backup.test.ts
+    access.test.ts  approval.test.ts  backup.test.ts  quota.test.ts  reminders.test.ts
+    rls.test.ts
 ```
 
 ### The fixture cast
@@ -278,7 +279,7 @@ because that is where the logic lives.
 - **Rate limiting.** `app_rate_limit_hit` allows up to the limit and refuses beyond it, and
   separate buckets do not interfere.
 
-### 5.3 `tests/integration/backup.test.ts` — 7 tests
+### 5.3 `tests/integration/backup.test.ts`
 
 [`backup.test.ts`](../tests/integration/backup.test.ts) imports the real table list from
 [`scripts/lib/tables.mjs`](../scripts/lib/tables.mjs) — the same module
@@ -301,8 +302,9 @@ read — so the test and the scripts cannot drift apart.
   survive by definition, but a restore that mangled ownership columns would show up here as a
   cross-teacher leak, so teacher B's lesson count is re-asserted as zero.
 
-Not covered here: the live Supabase connection and storage object bytes. Both are owner-run
-checks (§6).
+Not covered here: the live Supabase connection. Account and attachment-file handling is
+tested with stubbed Auth and Storage calls in `tests/unit/backup-restore.test.ts`; against
+real services both remain owner-run checks (§6).
 
 ### 5.4 `tests/unit/present.test.ts` — 14 tests
 
@@ -424,8 +426,8 @@ limits are recorded.
    it. The sequential test in §5.2 does not establish this.
 4. **A real restore.** Run `npm run backup` against the live project, restore into a
    scratch project with `npm run restore`, and confirm row counts, a lesson body, and that
-   signing in as a teacher shows their own material and no one else's. Storage object bytes
-   are backed up and verified separately from the table export.
+   signing in as a teacher shows their own material and no one else's, and that an
+   attachment opens. See `docs/BACKUP_RESTORE.md` §6.
 5. **The AI provider.** One request of each assistant mode against the configured Gemini
    model, confirming that a refusal, a timeout and a malformed response each surface as the
    intended error code and that no prompt or lesson text appears in the Worker logs.
@@ -453,10 +455,9 @@ What is deliberately **not** unit-tested, and why:
   same primitives and the same `.strict()` rule throughout, and the two schemas with
   interesting internal structure — `LessonBodySchema` and `DiagramSchema` — are tested in
   depth.
-- **`src/lib/offline.ts`** is not tested: IndexedDB has no Node implementation in use here,
-  and faking it would test the fake. Its read-back verification is designed so that a
-  failure reports `ready: false` rather than silently producing a blank lesson, and it is
-  exercised by the device check in §6.
+- **`src/lib/offline.ts`** is tested against `fake-indexeddb`
+  (`tests/unit/offline.test.ts`), not a real browser's storage; that is the device check in
+  §6.
 - **The service-worker precache** is not tested; it is _asserted at build time_.
   [`scripts/build-sw.mjs`](../scripts/build-sw.mjs) injects the manifest after the client
   build and then exits non-zero if the placeholder was not replaced, if `index.html`, a
@@ -467,15 +468,8 @@ What is deliberately **not** unit-tested, and why:
   percentage is tracked. The suite is judged by whether the properties in §1 are pinned, not
   by a number.
 
-Security-critical code that is **not** covered by any automated test deserves naming rather
-than burying: JWT verification and the `alg` allowlist in
-[`worker/auth.ts`](../worker/auth.ts), the VAPID signing in
-[`worker/push/vapid.ts`](../worker/push/vapid.ts), the log allowlist in
-[`worker/log.ts`](../worker/log.ts), the CSP and bounded body parsing in
-[`worker/http.ts`](../worker/http.ts), and the PostgREST filter encoding in
-[`worker/supabase.ts`](../worker/supabase.ts). Each is commented at the point of
-implementation and reviewed by reading; none is proven by a test. This is the largest known
-gap in the suite.
+Several of these tests stub the network and the browser, so a pass says nothing about how
+the live services behave.
 
 ---
 
@@ -483,8 +477,8 @@ gap in the suite.
 
 Stated flatly, so nobody infers coverage from a green run:
 
-- **No browser or end-to-end tests.** No Playwright, Cypress or WebDriver. No test drives
-  sign-in, the editor, Class Mode or the admin screens through a browser.
+- **Browser tests are not part of `verify`.** Playwright specs exist in `tests/e2e/`
+  (`npm run test:e2e`); `npm test` and `npm run verify` do not run them.
 - **No visual regression testing.** No screenshots, no snapshot comparison. Layout,
   contrast, print output and the projector's legibility from the back of a classroom are
   checked by looking.
@@ -497,14 +491,13 @@ Stated flatly, so nobody infers coverage from a green run:
 - **No Android device test and no airplane-mode test.** Installability, the app shell
   opening with no connection, IndexedDB behaviour under a locked-down Android
   configuration, and clearing downloads on account switch are all manual.
-- **No push delivery test.** `app_claim_reminder` dedupe is tested; whether a notification
+- **No push delivery test.** Reminder claiming and the sweep are tested; whether a notification
   actually arrives on a device is not.
 - **No load, soak or performance testing.** No concurrent-user figure, no latency budget and
   no quota behaviour under sustained parallel load is established by any test.
 - **No accessibility audit in CI.** ARIA attributes are written deliberately in
   [`src/components/ui.tsx`](../src/components/ui.tsx) but nothing checks them automatically.
-- **No dependency or container scanning in CI.** `npm audit` is run by hand; it currently
-  reports **0 vulnerabilities**.
+- **No container scanning.** CI runs `npm audit --audit-level=moderate` as its own job.
 
 ---
 
@@ -512,7 +505,7 @@ Stated flatly, so nobody infers coverage from a green run:
 
 | Command                | What it does                                                                          |
 | ---------------------- | ------------------------------------------------------------------------------------- |
-| `npm test`             | the whole suite once (`vitest run`) — 9 files, 149 tests                              |
+| `npm test`             | the whole suite once (`vitest run`)                                                   |
 | `npm run test:watch`   | the suite in watch mode while working                                                 |
 | `npm run test:rls`     | only `tests/integration`, verbose reporter — the fast loop when changing a policy     |
 | `npm run lint`         | ESLint over the repository, `--max-warnings=0`                                        |

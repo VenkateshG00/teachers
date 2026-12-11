@@ -31,6 +31,17 @@ Quiz answers are stored under a **separate record kind** from the quiz itself,
 mirroring the server's split, so the offline Class Mode read path cannot surface
 them.
 
+**Starting with no connection** (added December 2026). One `localStorage` record holds
+the account id, the language and the public configuration — no token, name or address.
+With no server, and while the stored session is not known to be gone or to belong to
+someone else, the app opens in an `offline` phase that shows Downloads and Class Mode
+only. The record is removed on sign-out, on an account switch, and when the app learns
+the account is suspended, not a member or signed out.
+
+**A download is a snapshot.** When the server can be reached it is asked first, copies
+are checked again from Downloads and after a save, and a lesson or quiz that is refused
+(gone or no longer approved) is removed from the device.
+
 ## Consequences
 
 Good:
@@ -38,16 +49,19 @@ Good:
 - Account switching is handled before any screen renders
   ([src/lib/app-state.tsx](../../src/lib/app-state.tsx)), and the key prefix means
   a different account's records never match a query even before the clear runs.
+  A session that merely ends does not clear downloads; sign-out and a different
+  account do.
 - "Ready offline" is verified by reading every part back after writing, so a
   partial download reports as incomplete rather than failing in front of a class.
 
 Bad:
 - More application code than a declarative caching rule.
-- Offline content does not refresh on its own; a teacher who edits a lesson must
-  download it again. The UI shows the saved date.
-- A suspended teacher keeps readable downloads until they next sign in. This is a
-  deliberate trade — the alternative is a lesson vanishing mid-class — and is
-  documented in `docs/OPERATIONS.md` and surfaced to the teacher in the app.
+- Offline content refreshes only when the app is open with a connection. A copy
+  that could not be brought up to date is marked as out of date.
+- A device that never reaches the server cannot learn of a suspension, so a
+  suspended teacher's downloads stay readable on it. This is a deliberate trade —
+  the alternative is a lesson vanishing mid-class — and is surfaced on the
+  Downloads screen.
 
 ## Verification status
 

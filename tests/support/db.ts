@@ -35,6 +35,8 @@ export interface TestDb {
   /** Runs SQL as a signed-out visitor. */
   asAnon<T = Record<string, unknown>>(sql: string, params?: unknown[]): Promise<T[]>;
   /** Runs SQL with RLS bypassed, for arranging fixtures and for admin paths. */
+  /** The owner connection with no wrapping transaction, as the operational scripts use it. */
+  readonly raw: Pick<PGlite, 'query'>;
   asService<T = Record<string, unknown>>(sql: string, params?: unknown[]): Promise<T[]>;
   close(): Promise<void>;
 }
@@ -194,6 +196,7 @@ export async function createTestDb(): Promise<TestDb> {
       run<T>('authenticated', userId, sql, params),
     asAnon: <T>(sql: string, params?: unknown[]) => run<T>('anon', null, sql, params),
     asService: <T>(sql: string, params?: unknown[]) => run<T>('service_role', null, sql, params),
+    raw: pg,
     close: () => pg.close(),
   };
 }

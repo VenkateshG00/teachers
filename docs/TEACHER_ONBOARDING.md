@@ -2,11 +2,17 @@
 
 Who this is for: the school administrator who holds the Super Admin account.
 
+> Where this says nothing is deployed it is out of date: [STATUS.md](STATUS.md)
+> records what is live. The 2026-12-11 changes are not deployed.
+
 **Status (as at 2026-11-27): the invitation flow has not been exercised against a
 live Supabase project.** Everything below is read from the code —
 `worker/routes/admin.ts`, `supabase/migrations/0001_core.sql`, `src/lib/auth.ts` and
 `src/screens/Onboarding.tsx` — but the behaviour of Supabase's own email delivery on
 your project is **unverified** and is precisely the thing section 3 exists to handle.
+The invitation and reset link handling described here (`src/lib/auth-links.ts`,
+migration `0039`) has been tested only by the automated tests, not with a real email from
+a live project.
 
 There is no public registration. An account exists because you invited it, or it does
 not exist.
@@ -53,14 +59,24 @@ inconvenience, not a lost invitation.
 The screen says: *An invitation email has been sent.*
 
 1. Tell the teacher to look for it, including in spam.
-2. The Supabase invitation creates their authentication account. A database trigger
-   (`on_auth_user_created` → `app_handle_new_user`) then does two things
-   automatically: it creates their profile row, and it **claims the outstanding
-   invitation** — setting `user_id`, flipping `status` to `active`, stamping
-   `activated_at` and clearing `invited_email`.
-3. Their row in your roster changes from *Invited* to *Active*. That is your
-   confirmation; you do not have to do anything else.
-4. They open the deployment, sign in, and land in the onboarding wizard (section 5).
+2. The invitation creates their authentication account, **unconfirmed**. Their row in
+   your roster stays *Invited* until they open the link in the email.
+3. Opening the link confirms the address. A database trigger then **claims the
+   outstanding invitation** — setting `user_id`, flipping `status` to `active`,
+   stamping `activated_at` and clearing `invited_email` (migration `0039`).
+4. In the app they see *This invitation link is for …* and press **Continue as …**, then
+   choose a password. If their account has an authenticator app, they are asked for its
+   six-digit code first. Then they land in the onboarding wizard (section 5).
+
+Two things to tell them:
+
+- The link works once. Reloading the page before pressing **Continue** loses it.
+- If it has expired or was lost: while the row says *Invited*, press **Revoke invite**
+  and invite them again; once it says *Active*, press **Reset password**. Either sends
+  a new link.
+
+The invitation link goes to the **Site URL** set in Supabase
+(`docs/DEPLOYMENT.md` section 9a).
 
 ---
 
@@ -79,8 +95,8 @@ reasons for `emailSent: false` are:
   "invite" an existing user) — see section 3.3, which needs a different fix;
 - Supabase Auth was briefly unreachable.
 
-The membership row exists either way. What is missing is the teacher's
-**authentication account**, and the application cannot create one for them: the
+The membership row exists either way. What is missing is the email, and usually the
+teacher's **authentication account**. The application cannot create one for them: the
 sign-in screen sends magic links with `shouldCreateUser: false`, deliberately, so
 that nobody can self-register by typing an address. So you create the account.
 
@@ -89,16 +105,16 @@ that nobody can self-register by typing an address. So you create the account.
 **Owner-run. Unverified.**
 
 1. Open Supabase Studio → **Authentication → Users**.
-2. Choose **Add user** (some dashboard versions label it *Create new user* or offer
-   *Invite user*). Use **exactly the same email address** you invited, in lower case.
-   A different address, or a different capitalisation that does not lower-case to the
-   same string, will not be matched by the claim trigger.
+2. Choose **Add user** → create a new user (labels vary between dashboard versions).
+   Use **exactly the same email address** you invited. The claim compares it with the
+   lower-cased invitation.
 3. Tick the option to confirm the email address automatically — otherwise the account
    cannot sign in until a confirmation email arrives, which is the problem you are
    working around.
-4. Either set a temporary password, or use Studio's *Send magic link* action on the
-   created user.
-5. Creating the account fires the claim trigger. Check your roster in the Admin area:
+4. Set a temporary password. **Do not use Studio's *Send magic link*:** the app now
+   accepts only invitation and password-recovery links sent from outside it, and
+   refuses a magic link with *That kind of link cannot sign you in to LessonWell.*
+5. Confirming the account fires the claim trigger. Check your roster in the Admin area:
    the teacher should now show as **Active** rather than *Invited*. If they do, you
    are done.
 6. Pass the temporary password to the teacher in person, or by a channel that is not
@@ -117,16 +133,16 @@ genuinely free, since the budget for this system is zero.
 
 ### 3.3 If the teacher already had an account
 
-This is the case the trigger cannot fix, and it is worth recognising: the claim only
-runs when an authentication account is **created**. If the teacher's account already
-existed — perhaps from an earlier invitation that was later revoked — then creating
-it again is not possible, no trigger fires, and the membership row sits at *Invited*
-with no `user_id` forever. The teacher signs in successfully and the application tells
-them *This account is not a member of the school workspace.*
+The trigger runs when an account is created already confirmed, or when its address is
+first confirmed. An account that was confirmed **before** the invitation existed — for
+instance from an invitation that was accepted and later removed — fires nothing.
 
-To repair it, link the existing account to the waiting membership once, in
-Supabase Studio → **SQL Editor**. **Owner-run. Unverified. Read it before you run
-it, and substitute the address in both places:**
+Ask the teacher to sign in. When the app finds a signed-in account with no membership,
+it claims the outstanding invitation for that account's confirmed address by itself.
+
+If the row still says *Invited*, you can link the two by hand, once, in Supabase Studio
+→ **SQL Editor**. **Owner-run. Unverified. Read it before you run it, and substitute the
+address in both places:**
 
 ```sql
 update memberships m
@@ -136,14 +152,17 @@ update memberships m
        invited_email = null
   from auth.users u
  where lower(u.email)   = lower('teacher@your-school.example')
+   and u.email_confirmed_at is not null
    and m.invited_email  = lower('teacher@your-school.example')
    and m.user_id is null
    and m.status = 'invited';
 ```
 
-It should report one row updated. If it reports zero, either the address does not
-match an account in `auth.users`, or there is no outstanding invitation for it —
-check both spellings before changing the statement.
+It should report one row updated. If it reports zero, either no account with that
+address exists, **the account is not confirmed**, or there is no outstanding invitation
+for it. Do not remove the confirmation condition: an unconfirmed address is not proof
+that anyone holds that inbox. Confirm the account properly instead (the teacher opens
+their invitation, or section 3.1).
 
 ---
 
@@ -151,14 +170,15 @@ check both spellings before changing the statement.
 
 1. In the Admin area, an *Invited* row offers a revoke action.
 2. It calls `DELETE /api/admin/invites/:id` and deletes the membership row outright.
-3. Only an **unclaimed** invitation can be revoked this way. If the teacher has
-   already signed in, the request is refused with `conflict` and the message *only an
+3. Only an **unclaimed** invitation can be revoked this way. Once the teacher has
+   opened their link and the row says *Active*, the request is refused with `conflict` and the message *only an
    outstanding invite can be revoked*. Suspend them instead (section 6) — that is the
    reversible action, and it keeps their work.
 4. An audit event `teacher.invite_revoke` is recorded.
 5. Revoking does not delete any authentication account that was already created. If
-   you revoke and later re-invite the same address, expect the situation in section
-   3.3.
+   you re-invite an address whose account is still unconfirmed, Supabase is expected to
+   send a fresh invitation (**unverified**). If the account is already confirmed, see
+   section 3.3.
 
 ---
 
@@ -167,7 +187,8 @@ check both spellings before changing the statement.
 1. **The Teaching sign-in screen at `/`.** Sign in with a password or choose
    *Email me a sign-in link*.
    Whichever they choose, the screen says the same thing about whether an address has
-   an account, so it cannot be used to work out who teaches at the school.
+   an account, so it cannot be used to work out who teaches at the school. A sign-in
+   link asked for here opens only in the same browser it was asked from.
 2. **The onboarding wizard**, shown once, on first sign-in, until it is completed.
    Four steps, with a progress indicator reading *Step n of 4*:
    1. **You** — their display name and preferred language.
@@ -233,10 +254,12 @@ account you believe is compromised.
    `teacher.invite_revoke`, `teacher.suspend`, `teacher.reactivate`,
    `school.settings_update`, `school.ai_limits_update` and `admin.bootstrap`.
 3. **When an invitation seems stuck**, work through it in this order:
-   1. Does the roster still say *Invited*? If it says *Active*, the claim worked and
-      the teacher simply has not signed in.
+   1. Does the roster still say *Invited*? If it says *Active*, the claim worked. If
+      they have no password, press **Reset password**.
    2. Does an account for that exact lower-cased address exist in Supabase Studio →
       Authentication → Users? If not, section 3.1.
-   3. Does it exist, while the roster still says *Invited*? Section 3.3.
-   4. Is the address spelled the way you think it is? Compare the roster's
+   3. Does it exist but is unconfirmed, while the roster says *Invited*? That is
+      normal: they have not opened the link. Revoke and invite again.
+   4. Is it confirmed, while the roster still says *Invited*? Section 3.3.
+   5. Is the address spelled the way you think it is? Compare the roster's
       `invited_email` with the account's email character by character.

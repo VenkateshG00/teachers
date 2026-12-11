@@ -16,6 +16,9 @@
  *    `question.answer`. The projector payload comes from a different endpoint
  *    that never copies it (see the header of `worker/routes/quizzes.ts`).
  *
+ *  - A CHANGE HERE REACHES THE DOWNLOADED COPY of the linked lesson, and
+ *    leaving with unsaved work asks first.
+ *
  *  - A QUIZ THAT CANNOT BE READ CAN STILL BE DELETED. Before this screen, a
  *    quiz whose body failed validation was both unusable and undeletable. The
  *    editor falls back to a rename-and-delete view rather than an error page.
@@ -24,7 +27,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { api, ApiClientError } from '../lib/api.js';
-import { useNavigate, Link } from '../lib/router.js';
+import { useNavigate, useNavigationGuard, Link } from '../lib/router.js';
+import { useMe } from '../lib/app-state.js';
+import { REFRESH_MESSAGES, refreshAfterChange } from './Downloads-sync.js';
+import { publishQuiz } from './QuizEditor-publish.js';
 import {
   Badge, Button, Callout, Card, Dialog, SaveStatus, SelectField, SkeletonLines, TextArea,
   TextField,
@@ -70,6 +76,9 @@ const CHOICE_IDS = ['a', 'b', 'c', 'd', 'e', 'f'] as const;
 
 export function QuizEditorScreen({ quizId }: { quizId: string }): ReactNode {
   const navigate = useNavigate();
+  const me = useMe();
+  const [publishing, setPublishing] = useState(false);
+  const [offlineNotice, setOfflineNotice] = useState<string | null>(null);
 
   const [title, setTitle] = useState('');
   const [body, setBody] = useState<QuizBody | null>(null);
@@ -101,6 +110,8 @@ export function QuizEditorScreen({ quizId }: { quizId: string }): ReactNode {
 
   // A ref, so the unload guard always sees the latest value without re-binding.
   const dirtyRef = useRef(false);
+  /** Counts edits, so a save cannot mark clean what was typed while it ran. */
+  const editsRef = useRef(0);
 
   const load = useCallback(async (): Promise<void> => {
     setLoading(true);
@@ -153,7 +164,31 @@ export function QuizEditorScreen({ quizId }: { quizId: string }): ReactNode {
     return () => window.removeEventListener('beforeunload', onBeforeUnload);
   }, []);
 
+  // Asked, not saved: saving an approved quiz changes what reaches a class.
+  useNavigationGuard(
+    () => !dirtyRef.current || window.confirm('Leave without saving your changes to this quiz?'),
+  );
+
+  /** The linked lesson's downloaded copy carries this quiz and its answers. */
+  const refreshDownload = useCallback(async (): Promise<void> => {
+    if (!lessonId) return;
+    const result = await refreshAfterChange(api.get, me.user.id, lessonId);
+    setOfflineNotice(REFRESH_MESSAGES[result]);
+  }, [lessonId, me.user.id]);
+
+  const publish = async (): Promise<void> => {
+    setPublishing(true);
+    try {
+      setNotice(await publishQuiz({ get: api.get, post: api.post }, quizId, title));
+    } catch (caught) {
+      setNotice(caught instanceof Error ? caught.message : 'Could not publish that.');
+    } finally {
+      setPublishing(false);
+    }
+  };
+
   const markDirty = useCallback(() => {
+    editsRef.current += 1;
     dirtyRef.current = true;
     setSaveState('unsaved');
     setNotice(null);
@@ -193,6 +228,7 @@ export function QuizEditorScreen({ quizId }: { quizId: string }): ReactNode {
       // it with `QuizBodySchema` before it will check the questions. A rename or
       // a return to draft is sent without a body and works regardless.
       if (!body && nextStatus === 'approved') return;
+      const edits = editsRef.current;
       setSaveState('saving');
       setSaveError(undefined);
     setConflicted(false);
@@ -209,8 +245,9 @@ export function QuizEditorScreen({ quizId }: { quizId: string }): ReactNode {
         });
         setVersion(response.quiz.version);
         setStatus(response.quiz.status);
-        dirtyRef.current = false;
-        setSaveState('saved');
+        dirtyRef.current = editsRef.current !== edits;
+        setSaveState(dirtyRef.current ? 'unsaved' : 'saved');
+        void refreshDownload().catch(() => undefined);
         if (nextStatus === 'approved') {
           setNotice(
             'Approved. You can project this quiz in class, and record how the class did on After class.',
@@ -246,13 +283,13 @@ export function QuizEditorScreen({ quizId }: { quizId: string }): ReactNode {
            * rather than a bare "could not save".
            */
           setServerProblems(Object.values(caught.fields));
-          setSaveError('The server would not approve this quiz.');
+          setSaveError('The server would not accept this quiz as approved.');
         } else {
           setSaveError(caught instanceof Error ? caught.message : 'Could not save.');
         }
       }
     },
-    [body, quizId, title, version],
+    [body, quizId, title, version, refreshDownload],
   );
 
   const remove = async (): Promise<void> => {
@@ -265,6 +302,7 @@ export function QuizEditorScreen({ quizId }: { quizId: string }): ReactNode {
       // list -- so leave the editor rather than showing one for a quiz that
       // no longer appears anywhere.
       dirtyRef.current = false;
+      void refreshDownload().catch(() => undefined);
       navigate('/quizzes');
     } catch (caught) {
       /*
@@ -341,9 +379,8 @@ export function QuizEditorScreen({ quizId }: { quizId: string }): ReactNode {
       <div className="stack">
         <h1>{title}</h1>
         <Callout tone="info">
-          This quiz belongs to a colleague and was shared into the library. You can read it and
-          project it, but only its owner can change or approve it — and the answer key is not
-          shared.
+          This quiz belongs to a colleague and was shared into the library. You can read it here,
+          but only its owner can change or approve it — and the answer key is not shared.
         </Callout>
         {body ? <ReadOnlyQuestions body={body} /> : null}
         <Link to="/quizzes" className="btn btn-ghost">
@@ -358,6 +395,9 @@ export function QuizEditorScreen({ quizId }: { quizId: string }): ReactNode {
   // `QuizBodySchema` requires at least one question, so saving an empty quiz is
   // a 400. Disabled with the reason shown, rather than letting it fail.
   const blockSave = titleInvalid || noQuestions;
+  // An approved quiz stays approved when saved, so the server refuses a save
+  // that would break it. Returning it to a draft is never refused.
+  const breaksApproval = status === 'approved' && problems.length > 0;
 
   return (
     <div className="stack">
@@ -397,6 +437,7 @@ export function QuizEditorScreen({ quizId }: { quizId: string }): ReactNode {
         </Callout>
       ) : null}
       {notice ? <Callout tone="success">{notice}</Callout> : null}
+      {offlineNotice ? <Callout tone="info">{offlineNotice}</Callout> : null}
 
       {unreadable ? (
         <>
@@ -456,9 +497,10 @@ export function QuizEditorScreen({ quizId }: { quizId: string }): ReactNode {
           {problems.length > 0 ? (
             <Callout tone="warning">
               <p>
-                {problems.length === 1
-                  ? 'One thing has to be fixed before this quiz can be approved:'
-                  : `${problems.length} things have to be fixed before this quiz can be approved:`}
+                {problems.length === 1 ? 'One thing has' : `${problems.length} things have`}
+                {status === 'approved'
+                  ? ' to be fixed before changes to this approved quiz can be saved. Fix them, or return it to draft:'
+                  : ' to be fixed before this quiz can be approved:'}
               </p>
               <ul>
                 {problems.map((problem) => (
@@ -550,7 +592,7 @@ export function QuizEditorScreen({ quizId }: { quizId: string }): ReactNode {
               <Button
                 variant="primary"
                 loading={saveState === 'saving'}
-                disabled={blockSave}
+                disabled={blockSave || breaksApproval}
                 onClick={() => void save()}
               >
                 Save
@@ -558,7 +600,7 @@ export function QuizEditorScreen({ quizId }: { quizId: string }): ReactNode {
 
               {status === 'approved' ? (
                 /* Returning to draft is never refused by the server: no
-                   structural check runs for any status but 'approved'. */
+                   structural check runs unless the result is approved. */
                 <Button
                   loading={saveState === 'saving'}
                   disabled={blockSave}
@@ -581,6 +623,17 @@ export function QuizEditorScreen({ quizId }: { quizId: string }): ReactNode {
                   Save and approve
                 </Button>
               )}
+
+              {status === 'approved' ? (
+                <>
+                  <Button loading={publishing} onClick={() => void publish()}>
+                    Publish to library
+                  </Button>
+                  <Link to={`/print/answers/${quizId}`} className="btn btn-ghost">
+                    Print answer key
+                  </Link>
+                </>
+              ) : null}
 
               <Link to="/quizzes" className="btn btn-ghost">
                 Back to quizzes

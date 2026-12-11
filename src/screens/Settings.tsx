@@ -17,6 +17,7 @@ import { Button, Callout, Card, Loading, SelectField, TextField } from '../compo
 import { CHAT_AI_PROVIDER_LABELS, ROLE_LABELS, LANGUAGES, LANGUAGE_LABELS } from '../../shared/constants.js';
 import type { Language } from '../../shared/constants.js';
 import { getPublicConfig } from '../lib/auth.js';
+import { currentEndpoint, thisDevice } from './push-device.js';
 
 export function SettingsScreen(): ReactNode {
   const { signOut, refresh, config } = useAppState();
@@ -77,7 +78,7 @@ export function SettingsScreen(): ReactNode {
     try {
       await sendPasswordResetEmail();
       setResetNotice(
-        `A reset link is on its way to ${me.user.email}. Open it on this device or another, choose a new password, and you are signed in with it.`,
+        `A reset link is on its way to ${me.user.email}. Open it on this device or another, confirm the account, and choose a new password. It works once.`,
       );
     } catch (caught) {
       setResetError(
@@ -234,13 +235,15 @@ export function SettingsScreen(): ReactNode {
       setPushState('denied');
       return;
     }
-    void api
-      .get<{ available: boolean; subscriptions: { reminder_time: string }[] }>('/api/push/status')
-      .then((status) => {
-        if (status.subscriptions.length > 0) {
-          setPushState('on');
-          setReminderTime(status.subscriptions[0]!.reminder_time.slice(0, 5));
-        } else setPushState('off');
+    // About THIS browser: another device being on says nothing about this one.
+    void Promise.all([
+      api.get<{ subscriptions: { endpoint: string; reminder_time: string }[] }>('/api/push/status'),
+      currentEndpoint(),
+    ])
+      .then(([status, endpoint]) => {
+        const mine = thisDevice(status.subscriptions, endpoint);
+        if (mine) setReminderTime(mine.reminder_time.slice(0, 5));
+        setPushState(mine ? 'on' : 'off');
       })
       .catch(() => setPushState('off'));
   }, [config]);
@@ -279,13 +282,23 @@ export function SettingsScreen(): ReactNode {
       });
 
       const json = subscription.toJSON() as { endpoint?: string; keys?: { p256dh: string; auth: string } };
-      await api.post('/api/push/subscribe', {
-        endpoint: json.endpoint,
-        keys: json.keys,
-        reminderTime,
-      });
+      try {
+        await api.post('/api/push/subscribe', {
+          endpoint: json.endpoint,
+          keys: json.keys,
+          reminderTime,
+        });
+      } catch (caught) {
+        // This subscription cannot be used; dropping it means the next try gets
+        // a new one.
+        if (caught instanceof ApiClientError && caught.code === 'already_exists') {
+          await subscription.unsubscribe();
+          throw new Error('Could not turn on reminders. Please try once more.', { cause: caught });
+        }
+        throw caught;
+      }
       setPushState('on');
-      setNotice('Morning reminders are on.');
+      setNotice('Morning reminders are on for this device.');
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'Could not turn on reminders.');
     } finally {
@@ -298,17 +311,14 @@ export function SettingsScreen(): ReactNode {
     try {
       const registration = await navigator.serviceWorker.ready;
       const subscription = await registration.pushManager.getSubscription();
-      const endpoint = subscription?.endpoint;
-      await subscription?.unsubscribe();
-      // Name this device, so a teacher turning reminders off on their phone
-      // does not also turn them off on the staffroom computer.
-      await api.delete(
-        endpoint
-          ? `/api/push/subscribe?endpoint=${encodeURIComponent(endpoint)}`
-          : '/api/push/subscribe',
-      );
+      // Always name this device: without an endpoint the server removes them all.
+      // The row goes first, so a failed request leaves something to retry.
+      if (subscription) {
+        await api.delete(`/api/push/subscribe?endpoint=${encodeURIComponent(subscription.endpoint)}`);
+        await subscription.unsubscribe();
+      }
       setPushState('off');
-      setNotice('Reminders are off.');
+      setNotice('Reminders are off on this device.');
     } catch {
       setError('Could not turn reminders off.');
     } finally {
@@ -552,111 +562,113 @@ export function SettingsScreen(): ReactNode {
         )}
       </Card>
 
-      <Card title="Your own Groq key">
-        {aiKeyLoad === 'loading' ? (
-          <Loading label="Checking" />
-        ) : aiKeyLoad === 'unconfigured' ? (
-          <Callout tone="info">
-            Your own AI key is not switched on for this school yet. The assistant still works on the
-            school&rsquo;s shared allowance.
-          </Callout>
-        ) : aiKeyLoad === 'offline' ? (
-          <Callout tone="info">
-            You are offline, so this cannot be checked right now. Nothing is lost &mdash; open
-            Settings again when you reconnect.
-          </Callout>
-        ) : aiKeyLoad === 'failed' ? (
-          <>
-            <Callout tone="warning">Could not check whether you have a key set.</Callout>
-            <Button loading={aiKeyBusy} onClick={() => void loadAiKey()}>
-              Try again
-            </Button>
-          </>
-        ) : (
-          <>
-            <p className="text-sm text-muted">
-              Optional. Add a key from console.groq.com to use your own Groq account. Provider usage
-              limits and any school caps still apply.
-            </p>
+      {/* The target of "Manage AI keys" above. */}
+      <div id="ai-keys">
+        <Card title="Your own Groq key">
+          {aiKeyLoad === 'loading' ? (
+            <Loading label="Checking" />
+          ) : aiKeyLoad === 'unconfigured' ? (
+            <Callout tone="info">
+              Your own AI key is not switched on for this school yet. The assistant still works on the
+              school&rsquo;s shared allowance.
+            </Callout>
+          ) : aiKeyLoad === 'offline' ? (
+            <Callout tone="info">
+              You are offline, so this cannot be checked right now. Nothing is lost &mdash; open
+              Settings again when you reconnect.
+            </Callout>
+          ) : aiKeyLoad === 'failed' ? (
+            <>
+              <Callout tone="warning">Could not check whether you have a key set.</Callout>
+              <Button loading={aiKeyBusy} onClick={() => void loadAiKey()}>
+                Try again
+              </Button>
+            </>
+          ) : (
+            <>
+              <p className="text-sm text-muted">
+                Optional. Add a key from console.groq.com to use your own Groq account. Provider usage
+                limits and any school caps still apply.
+              </p>
 
-            {aiKeyNotice ? <Callout tone="success">{aiKeyNotice}</Callout> : null}
-            {aiKeyError ? <Callout tone="danger">{aiKeyError}</Callout> : null}
+              {aiKeyNotice ? <Callout tone="success">{aiKeyNotice}</Callout> : null}
+              {aiKeyError ? <Callout tone="danger">{aiKeyError}</Callout> : null}
 
-            {aiKey?.configured && !aiKeyEditing ? (
-              <>
-                {/* The last four characters are all the server will ever
-                    return, and all a teacher needs to recognise which key
-                    this is. */}
-                <p>
-                  Set on {formatKeyDate(aiKey.updatedAt)} &middot; ending {aiKey.hint ?? '····'}
-                </p>
-                <div className="row-wrap">
-                  <Button
-                    disabled={aiKeyBusy}
-                    onClick={() => {
-                      setAiKeyEditing(true);
-                      setAiKeyError(null);
-                      setAiKeyNotice(null);
-                      setAiKeyFieldError(undefined);
-                    }}
-                  >
-                    Replace
-                  </Button>
-                  <Button variant="danger" loading={aiKeyBusy} onClick={() => void removeAiKey()}>
-                    Remove
-                  </Button>
-                </div>
-              </>
-            ) : (
-              <>
-                <TextField
-                  label={`Your ${aiKey?.configured ? 'new ' : ''}${aiKeyLabel} API key`}
-                  type="password"
-                  value={aiKeyInput}
-                  onChange={(value) => {
-                    setAiKeyInput(value);
-                    setAiKeyFieldError(undefined);
-                  }}
-                  // Never offer to remember or refill a credential of this kind,
-                  // and never let it be read over a shoulder in a staffroom.
-                  autoComplete="off"
-                  error={aiKeyFieldError}
-                  hint={`LessonWell checks the key with ${aiKeyLabel} before saving it.`}
-                />
-                <p className="text-sm text-muted">
-                  Once saved, the key cannot be read back &mdash; not by you, not by the office, not
-                  by the head of the school. Only the last four characters are ever shown again.
-                  {aiKey?.configured ? ' Saving this replaces the key you have now.' : ''}
-                </p>
-                <div className="row-wrap">
-                  <Button
-                    variant="primary"
-                    loading={aiKeyBusy}
-                    disabled={aiKeyInput.trim() === ''}
-                    onClick={() => void saveAiKey()}
-                  >
-                    {aiKey?.configured ? 'Save the new key' : 'Save my key'}
-                  </Button>
-                  {aiKey?.configured ? (
+              {aiKey?.configured && !aiKeyEditing ? (
+                <>
+                  {/* The last four characters are all the server will ever
+                      return, and all a teacher needs to recognise which key
+                      this is. */}
+                  <p>
+                    Set on {formatKeyDate(aiKey.updatedAt)} &middot; ending {aiKey.hint ?? '····'}
+                  </p>
+                  <div className="row-wrap">
                     <Button
-                      variant="ghost"
                       disabled={aiKeyBusy}
                       onClick={() => {
-                        setAiKeyEditing(false);
-                        setAiKeyInput('');
+                        setAiKeyEditing(true);
+                        setAiKeyError(null);
+                        setAiKeyNotice(null);
                         setAiKeyFieldError(undefined);
                       }}
                     >
-                      Cancel
+                      Replace
                     </Button>
-                  ) : null}
-                </div>
-              </>
-            )}
-          </>
-        )}
-      </Card>
-
+                    <Button variant="danger" loading={aiKeyBusy} onClick={() => void removeAiKey()}>
+                      Remove
+                    </Button>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <TextField
+                    label={`Your ${aiKey?.configured ? 'new ' : ''}${aiKeyLabel} API key`}
+                    type="password"
+                    value={aiKeyInput}
+                    onChange={(value) => {
+                      setAiKeyInput(value);
+                      setAiKeyFieldError(undefined);
+                    }}
+                    // Never offer to remember or refill a credential of this kind,
+                    // and never let it be read over a shoulder in a staffroom.
+                    autoComplete="off"
+                    error={aiKeyFieldError}
+                    hint={`LessonWell checks the key with ${aiKeyLabel} before saving it.`}
+                  />
+                  <p className="text-sm text-muted">
+                    Once saved, the key cannot be read back &mdash; not by you, not by the office, not
+                    by the head of the school. Only the last four characters are ever shown again.
+                    {aiKey?.configured ? ' Saving this replaces the key you have now.' : ''}
+                  </p>
+                  <div className="row-wrap">
+                    <Button
+                      variant="primary"
+                      loading={aiKeyBusy}
+                      disabled={aiKeyInput.trim() === ''}
+                      onClick={() => void saveAiKey()}
+                    >
+                      {aiKey?.configured ? 'Save the new key' : 'Save my key'}
+                    </Button>
+                    {aiKey?.configured ? (
+                      <Button
+                        variant="ghost"
+                        disabled={aiKeyBusy}
+                        onClick={() => {
+                          setAiKeyEditing(false);
+                          setAiKeyInput('');
+                          setAiKeyFieldError(undefined);
+                        }}
+                      >
+                        Cancel
+                      </Button>
+                    ) : null}
+                  </div>
+                </>
+              )}
+            </>
+          )}
+        </Card>
+      </div>
 
       <Card title="Morning reminder">
         {pushState === 'unsupported' ? (
@@ -674,10 +686,10 @@ export function SettingsScreen(): ReactNode {
           </Callout>
         ) : pushState === 'on' ? (
           <>
-            <p>A reminder opens Today at {reminderTime} on your teaching days.</p>
+            <p>This device gets a reminder to open Today at {reminderTime} on your teaching days.</p>
             <p className="text-sm text-muted">
-              It is skipped on holidays and non-teaching days, and sent once per day however many
-              devices you use.
+              It is skipped on holidays and non-teaching days. Each device is turned on and off
+              separately, and gets one reminder a day.
             </p>
             <Button loading={busy} onClick={() => void disableReminders()}>
               Turn off reminders

@@ -10,9 +10,14 @@
  * (security check 14) — it exists only as a Worker secret.
  */
 
-import { createClient } from '@supabase/supabase-js';
+import { createClient, isAuthRetryableFetchError } from '@supabase/supabase-js';
 import type { Session, SupabaseClient } from '@supabase/supabase-js';
 import { z } from 'zod';
+import { LANGUAGES } from '../../shared/constants.js';
+import type { Language } from '../../shared/constants.js';
+import { clearPasswordOwed, readAuthLink, requirePassword } from './auth-links.js';
+import type { AuthLink, LinkProblem, LinkType } from './auth-links.js';
+import { deviceSubscription, releaseSubscription } from './push.js';
 
 /**
  * Validated rather than asserted. This arrives over the network, and a response
@@ -36,26 +41,121 @@ export type PublicConfig = z.infer<typeof PublicConfigSchema>;
 
 let client: SupabaseClient | null = null;
 let publicConfig: PublicConfig | null = null;
+let sessionKey: string | null = null;
+/* Outlives the stored record, so that signing out with no signal still works. */
+let keptConfig: PublicConfig | null = null;
+
+/* supabase-js's own default, named here so that sign-out can remove it. */
+const storageKeyFor = (supabaseUrl: string): string =>
+  `sb-${new URL(supabaseUrl).hostname.split('.')[0]}-auth-token`;
+
+/*
+ * Read and scrubbed as this module is first imported: before the configuration
+ * request, before React renders and before supabase-js sees the address. They
+ * are then held only in memory and never logged, and the address bar no longer
+ * shows them. That does not guarantee the browser's history never recorded the
+ * full address: it was visited before any of our code ran. The price of holding
+ * them in memory is that a reload before "Continue" loses them.
+ */
+let arrival: AuthLink | null = takeAuthLink();
+
+function takeAuthLink(): AuthLink | null {
+  if (typeof window === 'undefined') return null;
+  const { link, cleaned } = readAuthLink(window.location.href);
+  if (cleaned !== null) window.history.replaceState(window.history.state, '', cleaned);
+  return link;
+}
+
+/* ------------------------------------------------------ what is kept offline */
+
+/*
+ * What it takes to open the downloads with no signal: whose they are, the
+ * language the screen was in, and the public configuration that supabase-js
+ * cannot be built without. No token, name or address. supabase-js alone keeps
+ * the session.
+ *
+ * One record, naming one account. It is removed on sign-out, on an account
+ * switch, and whenever the app learns that account may not come in.
+ */
+const OFFLINE_KEY = 'lessonwell.offline';
+
+const OfflineRecordSchema = z.object({
+  userId: z.string(),
+  language: z.enum(LANGUAGES),
+  config: PublicConfigSchema,
+});
+
+export type OfflineRecord = z.infer<typeof OfflineRecordSchema>;
+
+export function rememberForOffline(userId: string, language: Language): void {
+  const config = getPublicConfig();
+  if (!config) return;
+  try {
+    localStorage.setItem(OFFLINE_KEY, JSON.stringify({ userId, language, config }));
+  } catch {
+    // Storage full or blocked: the app still works with a connection.
+  }
+}
+
+export function recallForOffline(): OfflineRecord | null {
+  try {
+    const parsed = OfflineRecordSchema.safeParse(
+      JSON.parse(localStorage.getItem(OFFLINE_KEY) ?? 'null'),
+    );
+    return parsed.success ? parsed.data : null;
+  } catch {
+    return null;
+  }
+}
+
+export function forgetOffline(): void {
+  localStorage.removeItem(OFFLINE_KEY);
+}
+
+/** `fallback` if `work` has not answered in time. The work itself carries on. */
+export async function within<T>(ms: number, work: Promise<T>, fallback: T): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<T>((resolve) => {
+    timer = setTimeout(() => resolve(fallback), ms);
+  });
+  try {
+    return await Promise.race([work, late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 /**
  * Loads the public configuration from the Worker rather than from build-time
  * environment variables. That way the deployed Worker is the single source of
  * truth for which project it talks to, and a rebuilt client cannot drift from it.
+ *
+ * With no connection, the copy kept for offline use is returned. It is not
+ * memoised, so the next call asks the Worker again.
  */
 export async function loadPublicConfig(): Promise<PublicConfig> {
   if (publicConfig) return publicConfig;
-  const response = await fetch('/api/config', { credentials: 'omit' });
-  if (!response.ok) throw new Error('Could not load application configuration.');
-  const parsed = PublicConfigSchema.safeParse(await response.json());
-  if (!parsed.success) {
-    throw new Error('The server returned an unexpected configuration response.');
+  try {
+    const response = await fetch('/api/config', {
+      credentials: 'omit',
+      signal: AbortSignal.timeout(8_000),
+    });
+    if (!response.ok) throw new Error('Could not load application configuration.');
+    const parsed = PublicConfigSchema.safeParse(await response.json());
+    if (!parsed.success) {
+      throw new Error('The server returned an unexpected configuration response.');
+    }
+    publicConfig = parsed.data;
+    return publicConfig;
+  } catch (error) {
+    keptConfig = recallForOffline()?.config ?? keptConfig;
+    if (keptConfig) return keptConfig;
+    throw error;
   }
-  publicConfig = parsed.data;
-  return publicConfig;
 }
 
 export function getPublicConfig(): PublicConfig | null {
-  return publicConfig;
+  return publicConfig ?? keptConfig ?? recallForOffline()?.config ?? null;
 }
 
 export async function getSupabase(): Promise<SupabaseClient> {
@@ -64,8 +164,13 @@ export async function getSupabase(): Promise<SupabaseClient> {
   if (!config.supabaseUrl || !config.supabaseAnonKey) {
     throw new Error('This deployment has not been connected to a database yet.');
   }
+  // Checked again: callers that arrived during the await would each build a
+  // client, and two of them race to exchange the same single-use code.
+  if (client) return client;
+  sessionKey = storageKeyFor(config.supabaseUrl);
   client = createClient(config.supabaseUrl, config.supabaseAnonKey, {
     auth: {
+      storageKey: sessionKey,
       persistSession: true,
       autoRefreshToken: true,
       detectSessionInUrl: true,
@@ -75,10 +180,180 @@ export async function getSupabase(): Promise<SupabaseClient> {
   return client;
 }
 
+/** What the person has to be told, or asked, before the link goes any further. */
+export type AuthArrival = { readonly signedInEmail: string | null } & (
+  | { readonly kind: 'confirm'; readonly type: LinkType; readonly email: string }
+  | { readonly kind: 'problem'; readonly reason: LinkProblem }
+);
+
+/**
+ * Null when there is nothing to say and the app should simply start.
+ *
+ * Asking before signing in is the defence against a link built from somebody
+ * else's tokens: opened on a teacher's phone it would otherwise put them inside
+ * a stranger's account without a word, typing a password into it. It also stops
+ * a link replacing whoever is already signed in on a shared device.
+ */
+export async function inspectAuthLink(): Promise<AuthArrival | null> {
+  if (!arrival) return null;
+  const supabase = await getSupabase();
+  // Held locally and compared before writing back: the person can answer the
+  // link while a load started by an auth event is still in here.
+  let link: AuthLink = arrival;
+
+  if (link.kind === 'code') {
+    // supabase-js removes `code` from the address once it has exchanged it. One
+    // still there was spent, or asked for in a browser holding the verifier.
+    await supabase.auth.initialize();
+    const url = new URL(window.location.href);
+    if (!url.searchParams.has('code')) {
+      arrival = null;
+      return null;
+    }
+    url.searchParams.delete('code');
+    url.searchParams.delete('sb_flow_id');
+    window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}`);
+    link = arrival = { kind: 'problem', reason: 'other_browser' };
+  }
+
+  const session = await getSession();
+  if (link.kind === 'tokens') {
+    // Verified by the auth server; nothing is stored until the person agrees.
+    const account = await linkAccount(link.accessToken);
+    if (account) {
+      return {
+        kind: 'confirm',
+        type: link.type,
+        email: account.email,
+        signedInEmail:
+          session && session.user.id !== account.id ? (session.user.email ?? null) : null,
+      };
+    }
+    const expired = { kind: 'problem', reason: 'expired' } as const;
+    if (arrival === link) arrival = expired;
+    link = expired;
+  }
+  if (link.kind !== 'problem') return null;
+  return { kind: 'problem', reason: link.reason, signedInEmail: session?.user.email ?? null };
+}
+
+/** The person has said the account named is theirs. */
+export async function acceptAuthLink(): Promise<void> {
+  if (arrival?.kind !== 'tokens') return;
+  const link = arrival;
+  const supabase = await getSupabase();
+  const account = await linkAccount(link.accessToken);
+  if (!account) {
+    arrival = { kind: 'problem', reason: 'expired' };
+    return;
+  }
+
+  // Nobody is signed out first: setSession replaces this only if it succeeds.
+  const previous = await getSession();
+
+  // Also before: that load unsubscribes this device, and the server row can only
+  // be named while the subscription can still be read.
+  const subscription =
+    previous && previous.user.id !== account.id ? await deviceSubscription() : null;
+
+  // Before setSession, whose SIGNED_IN event starts a load that reads this.
+  requirePassword(account.id);
+  const { error } = await supabase.auth.setSession({
+    access_token: link.accessToken,
+    refresh_token: link.refreshToken,
+  });
+  if (error) {
+    clearPasswordOwed();
+    // On `session_not_found` supabase-js has removed the stored session, even
+    // though it was somebody else's token that failed. Put theirs back.
+    if (previous && !(await getSession())) {
+      await supabase.auth.setSession({
+        access_token: previous.access_token,
+        refresh_token: previous.refresh_token,
+      });
+    }
+    if (!isRefusal(error)) throw new Error(friendlyAuthMessage(error.message));
+    arrival = { kind: 'problem', reason: 'expired' };
+    return;
+  }
+  // Now revoke the replaced session: `local` leaves that person's other devices.
+  if (previous && previous.user.id !== account.id) {
+    await releaseSubscription(subscription, previous.access_token);
+    await supabase.auth.admin.signOut(previous.access_token, 'local');
+  }
+  arrival = null;
+}
+
+export function hasPendingAuthLink(): boolean {
+  return arrival !== null;
+}
+
+export function dismissAuthLink(): void {
+  arrival = null;
+}
+
+/**
+ * A client that stores nothing, for requests that must not touch the signed-in
+ * session.
+ */
+async function isolatedClient(): Promise<SupabaseClient> {
+  const config = await loadPublicConfig();
+  return createClient(config.supabaseUrl!, config.supabaseAnonKey!, {
+    auth: {
+      flowType: 'implicit',
+      persistSession: false,
+      autoRefreshToken: false,
+      detectSessionInUrl: false,
+      storageKey: 'lessonwell.isolated',
+    },
+  });
+}
+
+/*
+ * The answers that mean the token itself is no good. Anything else -- offline, a
+ * rate limit, a failing server -- says nothing about the link, so it is kept.
+ */
+function isRefusal(error: { status?: number | undefined }): boolean {
+  return [400, 401, 403, 404].includes(error.status ?? 0);
+}
+
+/**
+ * Asks the auth server who a link's token belongs to; null if it will not say.
+ *
+ * Never on the main client: supabase-js answers `session_not_found` -- a spent
+ * link -- by removing the STORED session, signing out whoever else is using the
+ * device.
+ */
+async function linkAccount(accessToken: string): Promise<{ id: string; email: string } | null> {
+  const { data, error } = await (await isolatedClient()).auth.getUser(accessToken);
+  // Thrown, so the link survives for "Try again".
+  if (error && !isRefusal(error)) throw new Error(friendlyAuthMessage(error.message));
+  return data.user?.email ? { id: data.user.id, email: data.user.email } : null;
+}
+
 export async function getSession(): Promise<Session | null> {
   const supabase = await getSupabase();
   const { data } = await supabase.auth.getSession();
   return data.session;
+}
+
+export type SessionState =
+  | { readonly kind: 'session'; readonly session: Session }
+  /** Signed out, or the server has refused the session. */
+  | { readonly kind: 'none' }
+  /** Expired, and the server cannot be asked. The session is still stored. */
+  | { readonly kind: 'unreachable' };
+
+/**
+ * `getSession()` answers null both for "signed out" and for "could not
+ * refresh", and treating the second as the first deleted a teacher's downloads
+ * whenever the sign-in service was out of reach.
+ */
+export async function sessionState(): Promise<SessionState> {
+  const supabase = await getSupabase();
+  const { data, error } = await supabase.auth.getSession();
+  if (data.session) return { kind: 'session', session: data.session };
+  return { kind: error && isAuthRetryableFetchError(error) ? 'unreachable' : 'none' };
 }
 
 export async function getAccessToken(): Promise<string | null> {
@@ -92,6 +367,7 @@ export async function signInWithPassword(email: string, password: string): Promi
   const supabase = await getSupabase();
   const { error } = await supabase.auth.signInWithPassword({ email, password });
   if (error) throw new Error(friendlyAuthMessage(error.message));
+  clearPasswordOwed();
 }
 
 export async function signInWithMagicLink(email: string): Promise<void> {
@@ -112,6 +388,7 @@ export async function setPassword(password: string): Promise<void> {
   const supabase = await getSupabase();
   const { error } = await supabase.auth.updateUser({ password });
   if (error) throw new Error(friendlyAuthMessage(error.message));
+  clearPasswordOwed();
 }
 
 /**
@@ -127,9 +404,15 @@ export async function setPassword(password: string): Promise<void> {
  *
  * Supabase sends the link to the email on the CURRENT session; there is no
  * address parameter, so this can never be pointed at anyone else's inbox.
- * `emailRedirectTo` matches the magic-link redirect: it opens the app at `/`,
- * where Supabase's recovery token is picked up and the teacher is prompted to
- * choose a new password through the same `setPassword` call above.
+ * `redirectTo` matches the magic-link redirect: it opens the app at `/`, where
+ * the teacher confirms the account and chooses a new password through the same
+ * `setPassword` call above.
+ *
+ * Requested WITHOUT a PKCE challenge, from a throwaway client that stores
+ * nothing. With one, the link only worked in the browser that asked for it, and
+ * a reset is exactly what gets opened somewhere else -- in the mail app's own
+ * browser, or on another phone. The cost: whoever holds the email can use the
+ * link, as is already true of a reset the office sends.
  */
 export async function sendPasswordResetEmail(): Promise<void> {
   const supabase = await getSupabase();
@@ -139,7 +422,8 @@ export async function sendPasswordResetEmail(): Promise<void> {
   const email = session?.user.email;
   if (!email) throw new Error('You need to be signed in to request a reset link.');
 
-  const { error } = await supabase.auth.resetPasswordForEmail(email, {
+  const mailer = await isolatedClient();
+  const { error } = await mailer.auth.resetPasswordForEmail(email, {
     redirectTo: `${window.location.origin}/`,
   });
   if (error) throw new Error(friendlyAuthMessage(error.message));
@@ -207,6 +491,18 @@ export async function confirmMfaEnrollment(factorId: string, code: string): Prom
 }
 
 /**
+ * The authenticator to ask for a code before this session may change the
+ * password, or null if none is needed. A link signs in at the first level only.
+ */
+export async function mfaFactorOwed(): Promise<string | null> {
+  const supabase = await getSupabase();
+  const { data, error } = await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
+  if (error) throw new Error(friendlyAuthMessage(error.message));
+  if (data.nextLevel !== 'aal2' || data.currentLevel === 'aal2') return null;
+  return (await listMfaFactors()).find((factor) => factor.verified)?.id ?? null;
+}
+
+/**
  * Removes a factor.
  *
  * Deliberately offered: an authenticator lives on one phone, and a teacher who
@@ -220,9 +516,32 @@ export async function removeMfaFactor(factorId: string): Promise<void> {
   if (error) throw new Error(error.message);
 }
 
+/**
+ * Always ends with no session on this device.
+ *
+ * supabase-js's default sign-out revokes every device's session, and keeps the
+ * local one when that request fails. So: ask for it, and where it cannot be had
+ * remove the local session anyway. The other devices then stay signed in, and
+ * this session's refresh token is not revoked on the server.
+ */
 export async function signOut(): Promise<void> {
+  // Signing out of the new-password screen must not bring it back next time.
+  clearPasswordOwed();
   const supabase = await getSupabase();
-  await supabase.auth.signOut();
+  if (navigator.onLine !== false) {
+    const revoked = supabase.auth.signOut().catch(() => null);
+    const result = await within(5_000, revoked, null);
+    if (result && !result.error) return;
+  }
+  // Removed by hand first: with an expired token supabase-js spends many seconds
+  // retrying a refresh before it will let go, and the app may be closed by then.
+  if (sessionKey) {
+    localStorage.removeItem(sessionKey);
+    localStorage.removeItem(`${sessionKey}-user`);
+  }
+  // Tells this tab's listeners and any other tab.
+  const told = supabase.auth.signOut({ scope: 'local' }).catch(() => null);
+  await within(500, told, null);
 }
 
 export type AuthEvent =
@@ -266,8 +585,14 @@ function friendlyAuthMessage(raw: string): string {
   if (lower.includes('signups not allowed') || lower.includes('user not found')) {
     return 'If that address has an account, a sign-in link is on its way.';
   }
-  if (lower.includes('email rate limit') || lower.includes('too many')) {
+  if (lower.includes('rate limit') || lower.includes('too many')) {
     return 'Too many attempts. Please wait a few minutes and try again.';
+  }
+  if (lower.includes('should be different')) {
+    return 'Choose a password you have not used for this account before.';
+  }
+  if (lower.includes('aal2')) {
+    return 'Enter the code from your authenticator app before changing the password. Reload the page if you are not asked for it.';
   }
   if (lower.includes('password')) {
     return 'That password is not acceptable. Use at least eight characters.';

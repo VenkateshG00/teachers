@@ -71,10 +71,17 @@ export async function prompt(question) {
  * and each needs a different response from the operator.
  */
 export async function connect(pg, connectionString) {
-  const client = new pg.Client({
-    connectionString,
-    ssl: { rejectUnauthorized: false },
-  });
+  let client;
+  try {
+    client = new pg.Client({
+      connectionString,
+      ssl: { rejectUnauthorized: false },
+    });
+  } catch {
+    // Uncaught, Node prints the error's `input`: the string with its password.
+    console.error('\nDATABASE_URL could not be parsed.\n');
+    process.exit(1);
+  }
 
   try {
     await client.connect();

@@ -46,15 +46,15 @@ export interface SupabaseClient {
 }
 
 /**
- * PostgREST reserves several characters inside filter values. Rather than try to
- * escape them, any value containing one is sent quoted, which PostgREST unquotes
- * verbatim. Values are never interpolated into the operator or column position.
+ * The value goes out exactly as written. PostgREST takes everything after
+ * `eq.`, `ilike.` and the like literally, quotes included: quoting a value that
+ * held a space or a dot made it match nothing (confirmed against the live
+ * project). `URLSearchParams` does the URL encoding, and the operator and column
+ * never come from a request. Quoting applies only inside `in.(...)` and `or=(...)`,
+ * which callers build themselves with the `raw` operator.
  */
 function encodeFilterValue(value: string | number | boolean | null): string {
-  if (value === null) return 'null';
-  const text = String(value);
-  if (/[,.()"'\s]/.test(text)) return `"${text.replace(/"/g, '\\"')}"`;
-  return text;
+  return value === null ? 'null' : String(value);
 }
 
 function buildUrl(base: string, table: string, options: QueryOptions = {}): URL {

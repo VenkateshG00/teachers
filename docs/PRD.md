@@ -360,7 +360,8 @@ rewritten single section; an offline bundle.
 - Save status is always visible and honest: `unsaved`, `saving`, `saved`, `error`.
 - A save sends `expectedVersion`; a stale version is reported as "This lesson changed
   elsewhere. Reload to see the newer version", never silently overwritten.
-- `beforeunload` is intercepted while there are unsaved changes.
+- `beforeunload` is intercepted while there are unsaved changes. Leaving inside the app saves
+  a draft; for an approved lesson it asks instead of saving.
 - `Rewrite` is disabled offline with the title "Rewriting needs an internet connection".
 - Saving while offline keeps the changes in the editor and says to save again on reconnect.
 
@@ -405,7 +406,9 @@ and the rationale, whichever the key holds.
 - Offline first: when the device is known to be offline, the IndexedDB copy is read immediately
   rather than waiting for a network timeout in front of a class.
 - A network failure while online falls back silently to the device copy and shows an
-  `Offline copy` badge.
+  `Offline copy` badge. A lesson the server refuses as gone or unapproved is not shown from
+  the device.
+- Only approved lessons and quizzes reach Class Mode, the worksheet or a download.
 - Escape returns to `/lessons/:id`.
 - `Back` is disabled on the first stage and `Next` on the last.
 - Quiz results are class-level only: `presentCount`, an optional `averagePercent`, and optional
@@ -416,20 +419,16 @@ and the rationale, whichever the key holds.
 
 **Edge cases.**
 
-- *Not downloaded and no connection*: "This lesson is not saved on this device, and there is no
-  connection", with a button back to Today.
+- *Not downloaded and no connection*: a message that the lesson is not saved on this phone,
+  pointing to what is downloaded.
 - *Online fetch fails and nothing is cached*: the equivalent message naming both failures.
 - *A lesson with no presentable content*: the title plus "This lesson has no content to present
   yet".
-- *The answer is not on the device*: the reveal panel says "The answer is not available on this
-  device" instead of failing.
+- *The answer cannot be shown*: a notice says why, and the question can be tried again.
 - *Questions with no answer key*: `hasAnswer` is false and no reveal control is shown.
-- Quiz attachment is heuristic: `Add quiz` and the offline download both take the first quiz
-  from `GET /api/quizzes?scope=mine`, not a quiz linked to this lesson. See
-  [Open questions](#12-open-questions).
-- There is no quiz authoring screen. Quizzes exist in the data model and the API
-  ([worker/routes/quizzes.ts](../worker/routes/quizzes.ts)) and can be drafted by the assistant,
-  but nothing in `src/screens/` creates or edits one.
+- `Add quiz` and the offline download take an **approved** quiz linked to this lesson.
+- A quiz saved from the assistant is a draft. The quiz editor approves it, publishes it to
+  the library and prints its answer key (`/print/answers/:quizId`, owner only).
 
 ### 6.6 Offline and PWA install
 
@@ -456,16 +455,21 @@ and a size estimate, and an offline banner in the shell when the device goes off
 - Every record is keyed `${userId}:${kind}:${id}` and every read filters by the current user, so
   on a shared phone one teacher's query never matches another's records.
 - `Ready offline` is verified, not assumed: `saveForOffline` reads every part back and a partial
-  download is reported as `Incomplete`.
+  download is reported as `Out of date or incomplete`.
+- With no connection at startup the app opens on Downloads, for the account last signed in on
+  the device.
+- With a connection, held copies are checked against the server and updated or removed.
 - Answers are stored under a separate record kind (`quiz_answers`) from the quiz presentation,
   mirroring the server's split, so the Class Mode read path cannot surface them by accident.
-- Sign-out clears that account's downloads before the session is dropped, and an account switch
+- Sign-out releases this device's reminder subscription and clears that account's downloads
+  before the session is dropped (it ends the local session even with no connection), and an
+  account switch
   clears the previous account's downloads before any screen renders
   ([src/lib/app-state.tsx](../src/lib/app-state.tsx)).
 - The service worker waits rather than activating, and the app asks before reloading onto a new
   build, so a teacher is not swapped mid-lesson ([src/main.tsx](../src/main.tsx)).
-- A deep link such as `/planner` while offline is served the cached shell; the client router
-  then renders from IndexedDB.
+- A deep link such as `/planner` while offline is served the cached shell, which shows
+  Downloads.
 - Push payloads are generic — no lesson title or class name — so nothing sensitive appears on a
   lock screen.
 - The per-account download ceiling is 200 lessons (`LIMITS.offlineLessons`).
@@ -504,8 +508,9 @@ which overstates what exists. See [Open questions](#12-open-questions).
 
 **User flow.** Settings → `Morning reminder` → choose a time → `Turn on morning reminders` →
 the browser permission prompt → a push subscription is created and sent to the server →
-"A reminder opens Today at HH:MM on your teaching days" → `Turn off reminders` unsubscribes
-both locally and on the server.
+"This device gets a reminder to open Today at HH:MM on your teaching days" →
+`Turn off reminders` unsubscribes this device, on the server and locally. Each device is
+turned on and off separately.
 
 **Inputs.** A local `HH:MM` time in the school timezone, defaulting to `07:00`.
 
@@ -517,11 +522,12 @@ with a generic title and body.
 - Five distinct states are rendered: `unsupported`, `unconfigured`, `denied`, `off`, `on`, and
   each says what still works without reminders.
 - The cron runs every 15 minutes; the handler computes the local date and time per workspace and
-  treats a reminder as due within a 15-minute window.
+  treats a reminder as due for 90 minutes from its time. One run sends at most 8 pushes, to
+  stay within the free plan; the rest go in later runs.
 - A holiday or non-teaching day in `calendar_days` is skipped, as is a weekday that is not one
   of the school's teaching days.
-- Duplicate or retried cron runs cannot double-send: `app_claim_reminder` inserts against a
-  unique constraint on (subscription, date) and returns whether this caller won.
+- Duplicate or retried cron runs cannot double-send: `app_claim_reminders` inserts against a
+  unique constraint on (subscription, date) and returns the rows this caller won.
 - A `404` or `410` from the push service disables the subscription rather than retrying forever.
 - A suspended teacher's subscriptions are excluded by the membership join, so suspension
   silences reminders as well as access.
@@ -594,7 +600,7 @@ between the API and the screens. See [Open questions](#12-open-questions).
 [worker/routes/resources.ts](../worker/routes/resources.ts).
 
 **User flow.** Resources → filter by `Mine and shared` or `Only mine`, by subject, by title
-search → open a lesson, or open a saved link in a new tab → `Share with school` on your own
+search → open a lesson or quiz, or open a saved link in a new tab → `Share with school` on your own
 resource, `Stop sharing` to withdraw it → `Add a link` saves a titled web address.
 
 **Inputs.** Scope, subject filter, free-text title search. For a link: a title (≤200 chars) and
@@ -605,8 +611,9 @@ on anything that is not yours.
 
 **Acceptance criteria.**
 
-- Only approved material may enter the library: `POST /api/resources/publish` rejects anything
-  whose status is not `approved`.
+- Only approved material may enter the library or be shared, and a colleague stops seeing it
+  while it is not approved. Restoring from the trash does not re-share an entry removed
+  earlier.
 - Sharing is per resource and reversible, and shares with the workspace only.
 - Sharing a lesson shares the lesson. It never implies class notes, class logs or results.
 - `Share` / `Stop sharing` appears only on resources you own.
@@ -692,7 +699,8 @@ invitation; a 30-day AI usage table by day; an audit table of when, action, targ
   membership row that holds it.
 - Suspension states plainly that access stops on the teacher's very next request, even in an
   already-open session, and that their lessons and notes are kept and return on reactivation.
-- An invitation that has not been accepted can be revoked.
+- An invitation that has not been accepted can be revoked. It counts as accepted once the
+  address is confirmed, by opening the emailed link.
 - School settings describe optional daily caps and explain that provider limits still apply.
   LessonWell’s operating budget stays $0.
 - The audit log says it cannot be edited or removed from inside the app.
@@ -862,10 +870,8 @@ Measured from data the application already holds, not from new tracking:
    only ever show an empty state in normal use. This needs either a recording screen (most
    likely a post-lesson prompt from Today or Class Mode) or an explicit decision to defer the
    Review screen too.
-2. **How is a quiz authored, and how is it linked to a lesson?** There is no quiz editor, and
-   both Class Mode's `Add quiz` and the offline download take the first quiz the teacher owns
-   from `GET /api/quizzes?scope=mine` rather than one associated with the lesson. `ListQuery`
-   has no `lessonId` filter, although `CreateQuizSchema` accepts a `lessonId`.
+2. *(Answered.)* Quizzes are drafted by the assistant, edited and approved in the quiz
+   editor, and linked to a lesson by `lessonId`.
 3. **What should the assistant's `Generate a Quiz` mode do in the UI?** The server returns a
    `QuizBody` for that mode, but the draft panel reads `draft.body.assumptions` and
    `draft.body.sections`, and `Save and edit` posts the body to `POST /api/lessons`, which
@@ -879,9 +885,7 @@ Measured from data the application already holds, not from new tracking:
    offline error state). Settings and Admin are header buttons.
 6. **Where do quotes come from?** Nothing in the app creates or edits a `quotes` row, and
    Today's empty-state copy promises "a warm-up quiz" that does not exist as a feature.
-7. **Is the printable answer key implemented?** The worksheet route states that the answer key
-   prints separately "from the lesson editor", and `print.css` provides a `.page-break` rule for
-   it, but no screen uses `.page-break` and the lesson editor's `Print` prints the editor.
+7. *(Answered.)* The answer key prints from the quiz editor, at `/print/answers/:quizId`.
 8. **Should the planner show a seventh day?** The week grid slices to six days.
 9. **Is the Telugu font actually self-hosted?** `tokens.css` says "Noto Sans Telugu … is
    self-hosted (see base.css)", but there is no `@font-face` rule in any stylesheet, no font

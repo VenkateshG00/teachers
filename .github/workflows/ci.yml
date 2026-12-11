@@ -64,6 +64,14 @@ jobs:
         env:
           SUPABASE_URL: ${{ vars.SUPABASE_URL || 'https://ci-placeholder.supabase.co' }}
 
+      # The Test step ran before there was a build, so the checks on the built
+      # chunks were skipped there. REQUIRE_BUILD makes a missing build a failure
+      # rather than another skip.
+      - name: Test the built output
+        run: npx vitest run tests/unit/bundle-split.test.ts
+        env:
+          REQUIRE_BUILD: '1'
+
       # Guards the defect that shipped once already: a service worker whose
       # precache manifest was missing the app shell, which the build only warned
       # about. scripts/build-sw.mjs now fails the build, and this re-checks the

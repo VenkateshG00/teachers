@@ -2,18 +2,18 @@
  * The printable pupil worksheet.
  *
  * It renders the PRESENTATION payload, which has no answers in it — the same
- * object Class Mode uses. The answer key is a separate, clearly marked page that
- * only prints when the teacher asks for it, so a stack of worksheets handed to a
- * class cannot carry the answers by accident.
+ * object Class Mode uses. The answer key is printed from the quiz, on its own
+ * route, so a stack of worksheets handed to a class cannot carry the answers by
+ * accident.
  */
 
 import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
-import { api, ApiClientError } from '../lib/api.js';
+import { api } from '../lib/api.js';
 import { useMe } from '../lib/app-state.js';
 import { Button, Callout, Loading } from '../components/ui.js';
 import { DiagramView } from '../components/Diagram.js';
-import { getOfflinePresentation } from '../lib/offline.js';
+import { loadWorksheet } from './WorksheetPrint-load.js';
 import type { PresentationLesson } from '../../shared/present.js';
 import { SECTION_LABELS } from '../../shared/lesson.js';
 
@@ -23,22 +23,10 @@ export function WorksheetPrintScreen({ lessonId }: { lessonId: string }): ReactN
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    void (async () => {
-      try {
-        const response = await api.get<{ presentation: PresentationLesson }>(
-          `/api/lessons/${lessonId}/presentation`,
-        );
-        setLesson(response.presentation);
-      } catch (caught) {
-        const cached = await getOfflinePresentation(me.user.id, lessonId);
-        if (cached) setLesson(cached);
-        // A worksheet goes into thirty pairs of hands, so an unapproved lesson
-        // is refused here too. Name the reason rather than blaming the network.
-        else if (caught instanceof ApiClientError && caught.code === 'lesson_not_approved') {
-          setError(caught.message);
-        } else setError('Could not load this worksheet.');
-      }
-    })();
+    void loadWorksheet({ get: api.get, userId: me.user.id, lessonId }).then((found) => {
+      if (found.kind === 'lesson') setLesson(found.lesson);
+      else setError(found.message);
+    });
   }, [lessonId, me.user.id]);
 
   if (error) return <Callout tone="danger">{error}</Callout>;
@@ -55,7 +43,7 @@ export function WorksheetPrintScreen({ lessonId }: { lessonId: string }): ReactN
           Print this worksheet
         </Button>
         <span className="text-sm text-muted">
-          This page contains no answers. Print the answer key separately from the lesson editor.
+          This page contains no answers. Print an answer key from the quiz itself, under Quizzes.
         </span>
       </div>
 

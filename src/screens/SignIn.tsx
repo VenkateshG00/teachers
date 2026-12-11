@@ -120,8 +120,8 @@ export function SignInScreen({ door = 'teacher' }: { door?: Door }): ReactNode {
           </div>
           {sent ? (
             <Callout tone="success">
-              If that address has an account, a sign-in link is on its way. The link opens
-              LessonWell directly — you can close this tab.
+              If that address has an account, a sign-in link is on its way. Open it on this
+              device, in this same browser — it will not sign you in anywhere else.
             </Callout>
           ) : (
             <>

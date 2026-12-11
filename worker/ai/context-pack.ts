@@ -130,12 +130,8 @@ export async function buildContextPack(ctx: AuthedContext): Promise<ContextPack>
           ['workspace_id', 'eq', ws],
           ['owner_id', 'eq', owner],
           /*
-           * `raw`, not `in`. `encodeFilterValue` quotes any value holding a
-           * comma or a bracket, so `['status','in','(a,b)']` goes out as
-           * `status=in."(a,b)"` and matches NOTHING -- silently, which here
-           * would mean the topics section quietly vanishing from every answer.
-           * The same trap is documented at worker/routes/admin.ts:95. The
-           * value is a literal written here, not anything from a request.
+           * `raw`, because the parenthesised list is the whole expression: it is
+           * written here and nothing in it comes from a request.
            */
           ['status', 'raw', 'in.(not_started,in_progress,needs_revision)'],
         ],

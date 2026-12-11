@@ -221,10 +221,8 @@ describe('what the block says', () => {
     const { calls } = await pack(named);
     const call = calls.find((c) => c.table === 'syllabus_topics');
     /*
-     * Sent as a `raw` filter, so it arrives UNQUOTED. `encodeFilterValue`
-     * quotes any value holding a comma or a bracket, and `status=in."(a,b)"`
-     * matches nothing at all — silently. This assertion is on the wire format
-     * for that reason, not on the array the handler passed.
+     * Asserted on the wire format, not on the array the handler passed: a
+     * quoted list would match nothing, silently.
      */
     expect(call!.filters).toContainEqual([
       'status',

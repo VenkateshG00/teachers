@@ -49,8 +49,10 @@ There is no sign-up screen and no server path that creates an account for a stra
   with the service-role key. There is deliberately **no endpoint** in the deployed
   application that can create a Super Admin.
 - When a user first appears in `auth.users`, the trigger `app_handle_new_user()`
-  (`supabase/migrations/0001_core.sql:185-213`) creates their profile and claims any
-  outstanding invitation for that address. The client never writes to `memberships`.
+  creates their profile. It claims an outstanding invitation for that address **only once
+  `email_confirmed_at` is set**, on insert or on the later confirmation
+  (`supabase/migrations/0039_claim_on_confirmation_and_no_class_delete.sql`). The client
+  never writes to `memberships`. Tested against PGlite, not a live project.
 
 > **Found NOT done on the live project, 2026-11-30.** The deployed Supabase
 > project had `disable_signup = false` and `mailer_autoconfirm = true`, read from
@@ -74,11 +76,28 @@ repository.
 
 ### Password and recovery
 
-Passwords are optional. A teacher may sign in by magic link (`signInWithMagicLink`) or
-by password (`signInWithPassword`), and may set a password afterwards from Settings
-(`setPassword`, `src/lib/auth.ts:111`). Password strength, reset-link expiry, one-time
-use and email rate limits are all Supabase Auth settings; this repository contains no
-password hashing, no reset token handling and no recovery endpoint of its own.
+Passwords are optional for magic-link users. A teacher may sign in by magic link
+(`signInWithMagicLink`) or by password (`signInWithPassword`), and may set a password
+from Settings (`setPassword`). Someone arriving from an invitation or reset link is asked
+to choose one. Password strength, reset-link expiry, one-time use and email rate limits
+are Supabase Auth settings; this repository contains no password hashing.
+
+### Invitation and reset links
+
+These links are requested without a PKCE challenge, so the session arrives in the URL
+fragment (`src/lib/auth-links.ts`, `src/lib/auth.ts`):
+
+- The tokens are read and removed from the address bar before the app starts, and held
+  in memory only. The browser's history may still have recorded the visited address.
+- Only `type=invite` and `type=recovery` are accepted. The type proves nothing, so the
+  token is checked with the auth server and **nothing is stored until the person presses
+  Continue as <address>**. This is the defence against a link carrying somebody else's
+  session, and against a link silently replacing whoever is signed in.
+- An account with an authenticator is asked for its code before the password can be
+  changed.
+- A reset link works on any device, so whoever can read the email can use it.
+
+None of this has been exercised with real email from a live project.
 
 Provider error messages are rewritten before a teacher sees them
 (`friendlyAuthMessage`, `src/lib/auth.ts:132-147`) so that "no such user" and "signups
@@ -87,24 +106,20 @@ way."* — the sign-in form does not confirm whether an address has an account.
 
 ### Multi-factor authentication
 
-**Not enforced by any code in this repository.** `shared/errors.ts:23` declares an
-`mfa_required` error code, but nothing throws it: a repository-wide search finds no
-call site. MFA for the Super Admin is therefore *guidance*, not a control:
-
-- Enable Multi-Factor Authentication (TOTP) in the Supabase project's Auth settings and
-  enrol the Super Admin account.
-- Treat the Cloudflare account that holds the Worker secrets, and the Supabase account
-  that holds the service-role key, as the two highest-value credentials in the system;
-  both should have MFA enabled at the provider.
-- Until `mfa_required` has a call site, the application cannot refuse a privileged
-  action for want of a second factor. See `docs/SECURITY_AUDIT.md` check 4 and the
-  limitations in §11 below.
+TOTP is optional. For an account that has enrolled a factor, privileged administration
+actions require a session that used it (`requirePrivileged`, `worker/auth.ts`, which
+raises `mfa_required`). An account with no factor is not refused, so enrolling the Super
+Admin is still an operator step. Treat the Cloudflare account that holds the Worker
+secrets and the Supabase account that holds the service-role key as the two
+highest-value credentials; both should have MFA enabled at the provider.
 
 ### Suspension and sign-out
 
-Suspension is a database state, not a token revocation (see §2). Sign-out calls
-`supabase.auth.signOut()` and the app clears that account's offline downloads
-(`clearAccount`, `src/lib/offline.ts:239`), which matters on a shared staffroom device.
+Suspension is a database state, not a token revocation (see §2). Sign-out releases this
+device's push subscription, clears that account's offline downloads and the offline
+startup record, and asks Supabase to end the session (`signOut`, `src/lib/auth.ts`). If
+that request cannot be made, the local session is removed anyway; other devices then stay
+signed in and this session's refresh token is not revoked on the server.
 
 ---
 
@@ -246,12 +261,19 @@ The privileged Postgres functions (`app_rate_limit_hit`, `app_ai_reserve`,
 `app_ai_complete`, `app_claim_reminder`, `app_prune_ephemeral`) are revoked from
 `public`, `authenticated` and `anon` and granted only to `service_role`
 (`supabase/migrations/0005_operations.sql:368-378`). The three functions an ordinary
-teacher may call — `app_claim_invitation`, `app_shared_lesson` and `app_shared_quiz` —
+teacher may call here — `app_claim_invitation`, `app_shared_lesson` and `app_shared_quiz` —
 are revoked from `public` and `anon` and granted to `authenticated` only
 (`supabase/migrations/0008_invitation_claim.sql:84-85`,
 `supabase/migrations/0009_shared_content_sanitised.sql:118-121`); each is
 `security definer` with a pinned `search_path` and derives everything it needs from
 `auth.uid()` rather than from an argument.
+
+Later additions follow the same pattern: `app_claim_reminders` and
+`app_record_push_results` are granted to `service_role` only, and
+`app_release_push_endpoint` (granted to `authenticated`) deletes another account's row for
+a browser only when the caller presents its endpoint and both keys
+(`0040_reminder_budget.sql`). `DELETE` and `TRUNCATE` on `classes` are revoked from
+`authenticated` and `anon`, because a class delete cascades to its records (`0039`).
 
 **Reading the policies as a whole.** `0006_rls.sql` is still the single place to read the
 access model, but two of its policies are superseded: `0009_shared_content_sanitised.sql`
@@ -274,6 +296,9 @@ explicit comment to that effect (`wrangler.jsonc`, the block above `triggers`):
 | --- | --- | --- |
 | `SUPABASE_SERVICE_ROLE_KEY` | Bypasses RLS. Membership administration, the invitation claim, audit writes, quota, rate limits, Storage signing, cron. | **Total.** Read and write of every row and every private file. Treat as a root password. |
 | `GEMINI_API_KEY` | Server-side AI calls. | Provider quota abuse and billing exposure at Google. |
+| `GROQ_API_KEY`, `GROQ_API_KEY_FALLBACK` | Server-side AI calls. | Provider quota abuse. |
+| `AI_KEY_SECRET` | Seals teachers' own provider keys. **Not in any backup**: keep a copy; if lost or changed, each teacher must enter their key again. | With the database or a backup, those keys could be opened. |
+| `SUPABASE_JWT_SECRET` | Legacy HS256 token verification only. | Tokens could be forged. |
 | `VAPID_PRIVATE_KEY` | Signs Web Push JWTs. | Ability to send push notifications to enrolled devices. |
 | `VAPID_SUBJECT` | Contact address in the VAPID JWT. | Low; an address disclosure. |
 | `SUPABASE_URL` | Project origin. | Low; it is also served publicly at `/api/config`. Held as a secret for operational tidiness, not confidentiality. |
@@ -426,6 +451,11 @@ automatically.
 
 ### Validation
 
+Filter values sent to PostgREST are passed exactly as written (`encodeFilterValue`,
+`worker/supabase.ts`): `URLSearchParams` does the URL encoding, and operators and column
+names never come from a request. The `raw` operator, used to build `in.(…)`, must only be
+given values from the code or the database.
+
 Every mutating endpoint validates its body against a Zod schema in `shared/api.ts`
 before anything else happens. Two properties hold across all of them:
 
@@ -559,10 +589,13 @@ policies and replaces them with `security definer` functions that return a sanit
 - `app_shared_quiz(uuid)` (`:78-116`) removes the `answer` object from every question,
   keeping prompts, choices and order.
 
-Both require `app_is_active_member(workspace_id)` and a real `resource_shares` join, so
-suspension and unsharing take effect at once, and both are granted only to `authenticated`
-(`:118-121`). The routes fall back to them for a non-owner
-(`worker/routes/lessons.ts:112`, `worker/routes/quizzes.ts:96`).
+Both require `app_is_active_member(workspace_id)`, a real `resource_shares` join and,
+since migration `0038`, `status = 'approved'`, so suspension, unsharing and a return to
+draft take effect at once. The library row itself is hidden from colleagues unless its
+lesson or quiz is approved (`app_library_material_approved`). Both functions are granted
+only to `authenticated`. The routes fall back to them for a non-owner, including the two
+presentation routes. For the owner's own material those routes refuse anything
+unapproved (`lesson_not_approved`, `quiz_not_approved`).
 
 This placement is the point. `/api/config` must give the browser the Supabase URL and the
 anon key, because the client talks to Supabase Auth directly — so a teacher can query
@@ -599,9 +632,6 @@ functions above. Since migration 0009 both layers strip the same things, so the 
 payload is now redacted twice independently — once in SQL for a shared item, once in
 `shared/present.ts` for every item.
 
-**Known regression:** the two presentation routes were not given the sanitised fallback,
-so they cannot currently load a colleague's shared lesson or quiz at all. See §11 item 1.
-
 ### Offline data on the device
 
 Downloaded classroom material lives in IndexedDB, not in the service worker cache
@@ -620,6 +650,11 @@ The service worker (`src/sw.ts`) precaches the public app shell and nothing else
 (`vite.config.ts:16-23`) — a declarative runtime-caching rule is one regex away from
 catching a private route. The only thing in Cache Storage is the same bundle an
 anonymous visitor would be served.
+
+So that the app can start with no connection, `localStorage` also holds one record with
+the account id, language and public configuration, and no token, name or address
+(`rememberForOffline`, `src/lib/auth.ts`). Suspension cannot be learnt by a device that
+never reaches the server.
 
 Push payloads are generic by design: the sweep sends a fixed title and body with no
 lesson title or class name, because a push payload is stored by the browser's push
@@ -643,24 +678,21 @@ not verified. See §11.
 ### Backups
 
 A free Supabase project has no automatic backups, so `scripts/backup.mjs` is the only
-copy that exists. It writes a plain, inspectable JSON export per table plus a manifest
-of private storage objects, and says in its own header that the output contains real
-teaching data and must be encrypted before it leaves the machine. `scripts/restore.mjs`
+copy that exists. It writes a JSON export per table, `accounts.json` (id, address and
+whether confirmed; no password hash or token), the attachment files and a manifest, in
+folders readable by their owner only. **The output is not encrypted** and must be
+encrypted before it leaves the machine. `scripts/restore.mjs` never reads `.env.local`,
 refuses to run without `--yes`, refuses a target that already holds workspaces unless
-`--force` is given, and does everything in one transaction.
-`tests/integration/backup.test.ts` exercises the round trip against real Postgres,
-asserting table order (foreign keys) and value fidelity (`jsonb`, dates, arrays, nulls)
-using the same table list the script imports — so the test and the script cannot drift.
-What that test does **not** cover is a live Supabase connection or the storage object
-bytes, and it says so itself.
+`--force` is given, refuses a Supabase URL that names a different project from the
+database, and never overwrites a stored file. The tables are replaced in one
+transaction; accounts and files are outside it.
+`tests/integration/backup.test.ts` and `tests/unit/backup-restore.test.ts` cover this
+against PGlite with Auth and Storage stubbed. A live Supabase connection and its APIs are
+not covered.
 
 `docs/BACKUP_RESTORE.md` carries the procedures the scripts cannot: encrypting the
-archive with `openssl` or `age` before it leaves the machine (§3), the off-site copy
-(§3.4), copying the storage object bytes from the `storage_path` column of
-`attachments.json` (§2.3 and §5), restoring the authentication accounts (§4.3), and a
-required rehearsal into a separate test project (§6). It also states plainly what the
-automated test does and does not prove (§7). Those manual steps are marked "Owner-run,
-unverified" there and in §11 item 13 below.
+archive with `openssl` or `age` (§3), the off-site copy (§3.4) and a required rehearsal
+into a separate test project (§6).
 
 ---
 
@@ -985,19 +1017,8 @@ lesson or quiz (same migration), the fail-open rate limiter (§5) and the inert
 invitation-claim route (§2). `docs/SECURITY_AUDIT.md` records the before and after for
 each.
 
-1. **The presentation routes cannot load a colleague's shared content.** Migration 0009
-   correctly dropped `lessons_select_shared` and `quizzes_select_shared`, and
-   `GET /api/lessons/:id` and `GET /api/quizzes/:id` were given a fallback to the
-   sanitised functions. The two Class Mode routes were not:
-   `GET /api/lessons/:id/presentation` (`worker/routes/lessons.ts:128-149`) and
-   `GET /api/quizzes/:id/presentation` (`worker/routes/quizzes.ts:104-122`) still select
-   the raw row filtered by `workspace_id` alone. Those rows are now owner-only, so a
-   teacher projecting a colleague's shared lesson gets `not_found`. Verified by running
-   the route's exact query against the real policies: 0 rows for the colleague, while
-   `app_shared_lesson()` returns 1. This fails closed, so it is lost functionality rather
-   than exposure — but sharing is advertised as including Class Mode, and no test covers
-   either route's data access. Fix: give both handlers the same fallback the `:id` routes
-   have, and build the presentation from the already-sanitised body.
+1. *(Fixed.)* The presentation routes now fall back to the sanitised functions for a
+   colleague's shared material (§6).
 2. **`resources.attachment_id` is ownership-checked on insert but not on update.**
    `resources_insert_own` tests all three referenced ids
    (`supabase/migrations/0009_shared_content_sanitised.sql:156-162`);
@@ -1008,9 +1029,8 @@ each.
    storage policies re-derive the owner from the path — so the consequence is disclosure
    of the attachment's UUID and a library row nobody but the owner can open. Fix: copy
    the four-line `attachment_id` block from the insert policy into the update policy.
-3. **No MFA enforcement in code.** `mfa_required` exists in the error vocabulary and is
-   never thrown. MFA is a Supabase project setting the operator must enable; the
-   application cannot refuse a privileged action for want of a second factor.
+3. **MFA is enforced only for accounts that enrolled it.** An administrator with no
+   factor can perform privileged actions with a password or emailed link alone.
 4. **Postgres TLS certificates are not verified by the scripts.**
    `ssl: { rejectUnauthorized: false }` in `scripts/lib/env.mjs:57` and
    `scripts/db-migrate.mjs:38` means the migration, backup, restore and bootstrap
@@ -1032,14 +1052,9 @@ each.
    a limiter outage, an audit-write failure or a quota exhaustion. The rate limiter's
    fail-closed fix (§5) at least makes a misconfiguration loud in the log rather than
    silent, but nothing turns that line into a notification.
-7. **Backup restore is tested, but not against a live Supabase project.**
-   `tests/integration/backup.test.ts` proves table ordering and value fidelity against
-   real Postgres (PGlite) using the script's own table list. It does not exercise a real
-   Supabase connection, and the private storage object bytes are not copied by
-   `scripts/backup.mjs` at all — only a manifest of them is written.
-   `docs/BACKUP_RESTORE.md` §2.3 and §5 give the manual procedure and label it
-   "Owner-run, unverified". Backups are unencrypted on disk until an operator runs the
-   §3 command.
+7. **Backup restore is tested, but not against a live Supabase project.** The tests
+   do not exercise a real connection, the Auth Admin API or Storage. Backups are
+   unencrypted on disk until an operator runs the `docs/BACKUP_RESTORE.md` §3 command.
 8. **Cross-workspace isolation is read-asserted, not test-asserted.** Every policy tests
    `workspace_id` and the schema is multi-workspace throughout, but
    `tests/support/fixtures.ts:37-38` seeds exactly one workspace, so no test proves that
@@ -1069,12 +1084,11 @@ each.
     the code points at now exists — `docs/AI_PROVIDER.md`, `docs/TEACHER_ONBOARDING.md`,
     `docs/BACKUP_RESTORE.md`, `docs/TESTING.md`, `docs/OPERATIONS.md` — and
     `docs/BACKUP_RESTORE.md` is thorough, covering encryption, the off-site copy and a
-    required rehearsal into a separate project. What remains is that the steps which
-    cannot be tested here are labelled "Owner-run, unverified" in that document and are
-    genuinely so: copying the storage object bytes (§2.3 and §5), restoring the
-    authentication accounts (§4.3), and the rehearsal itself (§6). Until an operator has
-    run them once and recorded the date, recovery is a documented intention for those
-    parts rather than a demonstrated capability.
+    required rehearsal into a separate project. What remains is that account and
+    file restore (`docs/BACKUP_RESTORE.md` §4.3 and §5) and the rehearsal itself (§6) have
+    not been run against a hosted project. Until an operator has run them once and recorded
+    the date, recovery of those parts is a documented intention rather than a demonstrated
+    capability.
 
 ---
 

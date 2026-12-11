@@ -112,6 +112,7 @@ Full code table from `ERROR_CODES` and `ERROR_MESSAGES`:
 | `not_found`              | 404    | That item could not be found.                                                                                                                          |
 | `conflict`               | 409    | That change conflicts with the current version. Reload and try again.                                                                                  |
 | `lesson_not_approved`    | 409    | Approve this lesson before using it with a class. Open it, check it over, and press Approve.                                                           |
+| `quiz_not_approved`      | 409    | Approve this quiz before using it with a class. Open it, check the questions and answers, and approve it.                                              |
 | `quiz_has_results`       | 409    | This quiz has recorded class results, so it is part of the term’s record. Archive it instead — it stays out of your way and the results stay accurate. |
 | `already_exists`         | 409    | That already exists.                                                                                                                                   |
 | `rate_limited`           | 429    | Too many requests. Please wait a moment and try again.                                                                                                 |
@@ -124,8 +125,8 @@ Full code table from `ERROR_CODES` and `ERROR_MESSAGES`:
 | `feature_not_configured` | 503    | This feature has not been configured by your administrator.                                                                                            |
 | `ai_timeout`             | 504    | The AI took too long to respond. Try a shorter request.                                                                                                |
 
-`mfa_required` is declared in the error vocabulary but **no code path throws it**; there
-is no MFA step in this implementation.
+`mfa_required` is raised by `requirePrivileged` on privileged administration actions when
+the caller has enrolled a second factor but did not use it in this session.
 
 Two codes set a `Retry-After` header: `rate_limited` → `60`, `ai_quota_exhausted` →
 `3600`.
@@ -235,7 +236,7 @@ effective limit of 15 per minute for them.
   `replayed: true` and spends no quota. The same key with a _different_ fingerprint is
   refused as `400 invalid_request`. A key whose request is still running returns
   `409 conflict`. See `app_ai_reserve` in [docs/DATABASE.md](DATABASE.md) §12.3.
-- **`POST /api/push/subscribe`** is idempotent by endpoint: an existing row is updated
+- **`POST /api/push/subscribe`** is idempotent by endpoint: the caller's existing row is updated
   (`200`, `updated: true`) rather than duplicated (`201`, `updated: false`).
 - **`POST /api/imports/timetable/commit`** is idempotent by the unique constraint on
   `schedule_slots`, and single-use by preview id: the preview row is deleted after a
@@ -267,9 +268,9 @@ Registered by `registerPublicRoutes` in
 - **Permission.** Authenticated, but deliberately **not** a member — this is registered
   on the public router because the caller is in the one state `requirePrincipal` rejects.
   The bearer token is still fully verified; only the membership requirement is skipped.
-- **Why it exists.** `app_handle_new_user` claims an invitation on a trigger attached to
-  INSERT on `auth.users`, so it can only ever fire for a _new_ account. An invited
-  teacher who already had an account would otherwise remain at "No workspace found"
+- **Why it exists.** `app_handle_new_user` claims an invitation only when an account is
+  created already confirmed or is first confirmed (migration `0039`). An invited teacher
+  whose account was already confirmed would otherwise remain at "No workspace found"
   permanently, with no self-service route, because public registration is disabled.
 - **Request body.** None (`{}`).
 - **Response `200`.** `{ claimed: boolean, workspaceId: string | null }`.
@@ -389,9 +390,12 @@ true` rewrites the timestamp on each call.
 - **Validation.** Beyond the schema, the handler re-parses `endpoint` as a URL and
   requires `https:`, so the scheduled sender cannot be pointed at an arbitrary or
   plaintext host.
-- **Response `200`** `{ "subscribed": true, "updated": true }` when an existing row for
+- **Response `200`** `{ "subscribed": true, "updated": true }` when the caller's row for
   that endpoint was updated; **`201`** `{ "subscribed": true, "updated": false }` when a
   new row was inserted.
+- **A shared browser.** If another account holds the endpoint, the handler calls
+  `app_release_push_endpoint`, which removes that row only when the endpoint **and both
+  keys** match, then inserts again. Otherwise the answer is `409 already_exists`.
 - **Errors.** `503 feature_not_configured` when `capabilities.push` is false.
   `400 validation_failed` with `fields.endpoint` for a non-URL or non-https endpoint.
 - **Side effects.** On update, resets `enabled = true` and `failure_count = 0`, which is
@@ -401,14 +405,11 @@ true` rewrites the timestamp on each call.
 
 ### `DELETE /api/push/subscribe`
 
-- **Query.** `endpoint=<push endpoint>` removes just that device. Without it, **every**
-  device belonging to the caller is unsubscribed. The client always sends the endpoint,
-  so that turning reminders off on a phone does not also turn them off elsewhere.
-
-- **Purpose.** Remove **all** of the caller's push subscriptions.
+- **Purpose.** Unsubscribe one device, or all of the caller's devices.
+- **Query.** `endpoint=<push endpoint>` removes just that device. With **no** `endpoint`
+  parameter, every device belonging to the caller is removed. An empty one, or one over
+  1000 characters, is `400 invalid_request`.
 - **Permission.** Owner — filtered on `user_id = auth.uid()`.
-- **Parameters.** None. It takes no endpoint, so a single device cannot be unsubscribed
-  on its own; every device belonging to the caller is removed.
 - **Response `204`.** No body.
 - **Errors.** No capability check, so it works after push has been switched off.
 - **Side effects.** Cascades to the `reminder_runs` rows for those subscriptions.
@@ -420,12 +421,11 @@ true` rewrites the timestamp on each call.
 - **Permission.** Owner — filtered on `user_id = auth.uid()`.
 - **Response `200`.** `{ available: false, subscriptions: [] }` when
   `capabilities.push` is false — a normal `200`, not an error. Otherwise
-  `{ available: true, subscriptions: [{ id, reminder_time, enabled, failure_count,
-last_success_at, created_at }] }`, capped at 10 rows and filtered to `enabled = true` —
-  a disabled row (expired, or retired after repeated failures) will not receive
-  anything, so it is not counted as "subscribed" (migration 0036). The `endpoint`,
-  `p256dh` and `auth` values are **not** selected, so the per-browser secrets never
-  return to the client.
+  `{ available: true, subscriptions: [{ id, endpoint, reminder_time, enabled,
+failure_count, last_success_at, created_at }] }`, capped at 50 rows and filtered to
+  `enabled = true` — a disabled row (expired, or retired after repeated failures) will
+  not receive anything, so it is not counted as "subscribed". `endpoint` is returned so a
+  browser can find its own row; `p256dh` and `auth` are never selected.
 
 ### `GET /api/quotes`
 
@@ -462,6 +462,9 @@ last_success_at, created_at }] }`, capped at 10 rows and filtered to `enabled = 
   `{ kind: 'lesson'|'quiz'|'topic'|'resource', id: uuid }`, `.strict()`. There is no
   `workspaceId` or `ownerId` — CLAUDE.md rule 2.
 - **Response `200`.** `{ "restored": true }`.
+- **Side effects.** Restoring a lesson or quiz brings back only the library entries that
+  the same trash removed; one removed earlier stays in the trash, also after the trash has
+  been emptied (migration `0038`).
 - **Errors.** `404 not_found` when the function reports no row. Already restored, already
   purged and never the caller's are **all** `404`: distinguishing them would tell a caller
   whether somebody else's id exists.
@@ -854,8 +857,10 @@ body, items, diagrams }] } }`.
   which walks the whole object and throws if any key named `answer`, `rationale`,
   `teacher_notes`, `teacherNotes` or `assessment` appears. Empty sections are dropped so
   the teacher does not page past blank slides.
-- **Errors.** `404 not_found`. A body that fails `LessonBodySchema` or the assertion
-  surfaces as `500 internal_error`.
+- **Errors.** `409 lesson_not_approved` when the caller's own lesson is a draft or
+  archived; a colleague's unapproved lesson is `404 not_found` (`app_shared_lesson`
+  requires approval). `404 not_found` otherwise. A body that fails `LessonBodySchema` or
+  the assertion surfaces as `500 internal_error`.
 
 ### `POST /api/lessons`
 
@@ -1013,8 +1018,9 @@ type, index, prompt, choices: [{ id, text }], diagrams, points, hasAnswer }] } }
   `question.answer`** — the answer is read only to compute the `hasAnswer` boolean, so
   the UI knows whether to show a Reveal control. `assertNoTeacherContent` then walks the
   payload and throws if a key named `answer` or `rationale` appears anywhere.
-- **Errors.** `404 not_found`; `500 internal_error` if the stored body fails
-  `QuizBodySchema`.
+- **Errors.** `409 quiz_not_approved` when the caller's own quiz is a draft or archived;
+  a colleague's unapproved quiz is `404 not_found`. `404 not_found` otherwise;
+  `500 internal_error` if the stored body fails `QuizBodySchema`.
 
 ### `GET /api/quizzes/:id/answers`
 
@@ -1044,15 +1050,16 @@ topicId?, termId?, lessonId? (all uuid|null), body: QuizBodySchema }`, `.strict(
 - **Permission.** Owner — `quizzes_update_own`.
 - **Request body.** `UpdateQuizSchema`: `{ title?, body?, status?, expectedVersion:
 integer >= 0 }`, `.strict()`.
-- **Validation — the approval gate.** When `status` is `'approved'`, the handler runs
-  `validateQuizForApproval` ([shared/quiz.ts](../shared/quiz.ts)) over the incoming body,
-  or over the stored one if no body was sent. That checks for duplicate question ids,
-  empty prompts, multiple-choice questions with fewer than two choices or duplicate
-  choice ids or no marked answer or an answer that is not one of the choices, rubric
-  questions with no criteria, and short-answer or oral questions with no expected answer.
-  Problems are returned as `400 validation_failed` with `fields` keyed
-  `question_0`, `question_1`, … (up to 10). This gate is the difference between a draft
-  and material usable in class, and it has no equivalent on lessons.
+- **Validation — the approval gate.** Whenever the **result** of the request is an
+  approved quiz with questions not yet checked — approving it, or changing the body of an
+  approved one — the handler runs `validateQuizForApproval`
+  ([shared/quiz.ts](../shared/quiz.ts)) over the incoming body, or over the stored one if
+  no body was sent. That checks for duplicate question ids, empty prompts,
+  multiple-choice questions with fewer than two choices or duplicate choice ids or no
+  marked answer or an answer that is not one of the choices, rubric questions with no
+  criteria, and short-answer or oral questions with no expected answer. Problems are
+  returned as `400 validation_failed` with `fields` keyed `question_0`, `question_1`, …
+  (up to 10). Moving to draft or archived, and renaming, are never refused.
 - **Response `200`.** `{ quiz: { … } }`.
 - **Errors.** `400 invalid_request` on an empty patch. `409 conflict` when
   `expectedVersion` does not match — **and also when the quiz does not exist at all**,
@@ -1448,7 +1455,8 @@ publishing it'`. `kind: 'quiz'` reads `quizzes`; `lesson` and `worksheet` both r
   `resources_target` CHECK.
 - **Errors.** `404 not_found` when the source is not the caller's.
 - **Idempotency.** Not idempotent — publishing the same lesson twice creates two
-  resources, since there is no unique constraint on `(lesson_id, owner_id)`.
+  resources, since there is no unique constraint on `(lesson_id, owner_id)`. The quiz
+  editor's **Publish to library** looks for an existing entry first.
 
 ### `POST /api/resources/:id/share`
 
@@ -1465,12 +1473,14 @@ publishing it'`. `kind: 'quiz'` reads `quizzes`; `lesson` and `worksheet` both r
   and `shareWith` are not read. `{}` is the correct body.
 - **Response `201`.** `{ "shared": true }`.
 - **Errors.** `404 not_found` when the resource is not the caller's.
-  `409 already_exists` on `resource_shares_unique (resource_id)` — a resource is shared at
+  `409 lesson_not_approved` or `quiz_not_approved` when the lesson or quiz behind it is
+  no longer approved. `409 already_exists` on `resource_shares_unique (resource_id)` — a resource is shared at
   most once.
 - **Side effects.** Writes a `resource.share` audit event with the resource id as
   `target_id`. The share makes the `resources` row readable to every active member, and
-  through `lessons_select_shared` / `quizzes_select_shared` makes the named lesson or
-  quiz readable too. **It grants nothing else**: `class_logs`, `quiz_results` and
+  makes the named lesson or quiz readable, sanitised, through `app_shared_lesson` /
+  `app_shared_quiz`. Both the entry and the content are hidden from colleagues while the
+  material is not approved. **It grants nothing else**: `class_logs`, `quiz_results` and
   `attachments` have no share policy at all, so there is no implementation for "sharing a
   lesson leaked the class notes" to go wrong in.
 - **Idempotency.** Not idempotent — a repeat is a `409`.
@@ -1593,9 +1603,8 @@ emailSent: boolean, nextStep: string }`.
   - A `teacher.invite` audit event is written with `metadata.status` as `email_sent` or
     `email_unavailable`. **The email address itself is not recorded in the metadata**;
     the membership row holds it and the audit entry points at that row.
-  - The teacher becomes `active` without any further API call: the
-    `app_handle_new_user` trigger claims the invitation when they first sign up with
-    that address.
+  - The teacher stays `invited` until they open the emailed link. Confirming the address
+    fires `app_handle_new_user`, which claims the invitation (migration `0039`).
 - **Idempotency.** Not idempotent — a repeat is a `409`.
 
 ### `DELETE /api/admin/invites/:id`
@@ -1660,8 +1669,8 @@ emailSent: boolean, nextStep: string }`.
   SMTP config is reported in `nextStep` rather than hidden behind a claimed
   success.
 - **Errors.** `404 not_found` when the membership is not in this workspace.
-  `400 invalid_request` when the membership has no `user_id` yet — an
-  invitation that was never accepted has no account to reset.
+  `400 invalid_request` when the membership has no `user_id` yet — the invitation was
+  never confirmed; revoke it and invite again.
   `500 internal_error` if the teacher's email cannot be resolved from
   `auth.users` at all.
 - **Side effects.** Writes a `teacher.reset_password` audit event. The email

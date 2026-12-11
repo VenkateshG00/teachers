@@ -11,6 +11,8 @@
  *  - SAVE STATUS IS ALWAYS VISIBLE and honest. The editor tracks `unsaved`,
  *    `saving`, `saved` and `error`, and a version conflict is reported as a
  *    conflict rather than silently overwriting whatever was saved first.
+ *    Leaving saves a draft first, and asks about an approved lesson (see
+ *    LessonEditor-guard.ts).
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -19,7 +21,7 @@ import { api, ApiClientError, newIdempotencyKey } from '../lib/api.js';
 import { AiProviderPicker, useAiProvider } from '../components/AiProviderPicker.js';
 import { Attachments } from '../components/Attachments.js';
 import { useAppState, useMe } from '../lib/app-state.js';
-import { useNavigate, Link } from '../lib/router.js';
+import { useNavigate, useNavigationGuard, Link } from '../lib/router.js';
 import {
   Badge, Button, Callout, Card, Dialog, SaveStatus, SelectField, SkeletonLines, TextArea, TextField,
 } from '../components/ui.js';
@@ -32,8 +34,9 @@ import type { LessonBody, LessonSection, SectionKind } from '../../shared/lesson
 import { LANGUAGES, LANGUAGE_LABELS, LIMITS } from '../../shared/constants.js';
 import { fillableSide } from '../../shared/lesson.js';
 import type { Language } from '../../shared/constants.js';
-import { saveForOffline, isDownloaded, removeDownload } from '../lib/offline.js';
-import type { PresentationLesson } from '../../shared/present.js';
+import { isDownloaded, removeDownload } from '../lib/offline.js';
+import { REFRESH_MESSAGES, refreshAfterChange, saveDownload } from './Downloads-sync.js';
+import { createDraft, lessonLeaveGuard } from './LessonEditor-guard.js';
 
 interface LessonRow {
   id: string;
@@ -58,7 +61,10 @@ export function LessonEditorScreen({ lessonId }: { lessonId: string }): ReactNod
   const [lesson, setLesson] = useState<LessonRow | null>(null);
   const [body, setBody] = useState<LessonBody>(() => emptyLessonBody('en'));
   const [title, setTitle] = useState('');
-  const [version, setVersion] = useState(0);
+  // A ref, so that a save queued behind another sends the version that one produced.
+  const versionRef = useRef(0);
+  /** The status the server holds, readable before the next render. */
+  const statusRef = useRef<LessonRow['status']>('draft');
   const [status, setStatus] = useState<'draft' | 'approved' | 'archived'>('draft');
   const [publishing, setPublishing] = useState(false);
   const [published, setPublished] = useState(false);
@@ -101,8 +107,9 @@ export function LessonEditorScreen({ lessonId }: { lessonId: string }): ReactNod
   const [downloading, setDownloading] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
 
-  // A ref, so the unload guard always sees the latest value without re-binding.
-  const dirtyRef = useRef(false);
+  // Held once, so the unload guard sees the latest state without re-binding.
+  const [draft] = useState(() => createDraft<{ title: string; body: LessonBody }>());
+  useEffect(() => draft.update({ title, body }));
 
   const load = useCallback(async (): Promise<void> => {
     setLoading(true);
@@ -114,8 +121,12 @@ export function LessonEditorScreen({ lessonId }: { lessonId: string }): ReactNod
       setIsShared(Boolean(response.shared));
       setLesson(response.lesson);
       setTitle(response.lesson.title);
-      setVersion(response.lesson.version);
+      versionRef.current = response.lesson.version;
+      statusRef.current = response.lesson.status;
       setStatus(response.lesson.status);
+      // What was left unsaved on another lesson is not this one's.
+      draft.reset();
+      setSaveState('idle');
 
       const parsed = LessonBodySchema.safeParse(response.lesson.body);
       if (parsed.success) {
@@ -143,7 +154,7 @@ export function LessonEditorScreen({ lessonId }: { lessonId: string }): ReactNod
     } finally {
       setLoading(false);
     }
-  }, [lessonId, me.user.id]);
+  }, [lessonId, me.user.id, draft]);
 
   useEffect(() => {
     void load();
@@ -152,20 +163,19 @@ export function LessonEditorScreen({ lessonId }: { lessonId: string }): ReactNod
   /** Warns before leaving with unsaved work. */
   useEffect(() => {
     const onBeforeUnload = (event: BeforeUnloadEvent): void => {
-      // Still useful for a REAL unload -- a tab close, a reload, a typed URL.
-      // In-app navigation is handled by `leaveTo`, which saves instead of
-      // warning, because the browser will not fire this for a pushState.
-      if (!dirtyRef.current) return;
+      // For a REAL unload -- a tab close, a reload, a typed URL. In-app
+      // navigation and Back are handled by the router guard below.
+      if (!draft.isDirty()) return;
       event.preventDefault();
     };
     window.addEventListener('beforeunload', onBeforeUnload);
     return () => window.removeEventListener('beforeunload', onBeforeUnload);
-  }, []);
+  }, [draft]);
 
   const markDirty = useCallback(() => {
-    dirtyRef.current = true;
+    draft.edit();
     setSaveState('unsaved');
-  }, []);
+  }, [draft]);
 
   const updateSection = useCallback(
     (kind: SectionKind, update: (section: LessonSection) => LessonSection) => {
@@ -274,21 +284,33 @@ export function LessonEditorScreen({ lessonId }: { lessonId: string }): ReactNod
     [body.sections, markDirty, provider, translateKey],
   );
 
-  const save = useCallback(
-    async (nextStatus?: 'draft' | 'approved'): Promise<void> => {
+  /** After a change on the server, the downloaded copy has to follow it. */
+  const refreshDownload = useCallback(async (): Promise<void> => {
+    const result = await refreshAfterChange(api.get, me.user.id, lessonId);
+    if (result === 'not_held') return;
+    setDownloaded(result === 'refreshed');
+    setNotice(REFRESH_MESSAGES[result]);
+  }, [lessonId, me.user.id]);
+
+  const sendSave = useCallback(
+    async (
+      content: { title: string; body: LessonBody },
+      nextStatus?: 'draft' | 'approved',
+    ): Promise<boolean> => {
       setSaveState('saving');
       setSaveError(undefined);
       try {
         const response = await api.patch<{ lesson: LessonRow }>(`/api/lessons/${lessonId}`, {
-          title: title.trim(),
-          body,
+          title: content.title.trim(),
+          body: content.body,
           ...(nextStatus ? { status: nextStatus } : {}),
-          expectedVersion: version,
+          expectedVersion: versionRef.current,
         });
-        setVersion(response.lesson.version);
+        versionRef.current = response.lesson.version;
+        statusRef.current = response.lesson.status;
         setStatus(response.lesson.status);
-        dirtyRef.current = false;
-        setSaveState('saved');
+        void refreshDownload().catch(() => undefined);
+        return true;
       } catch (caught) {
         setSaveState('error');
         if (caught instanceof ApiClientError && caught.code === 'conflict') {
@@ -312,43 +334,32 @@ export function LessonEditorScreen({ lessonId }: { lessonId: string }): ReactNod
         } else {
           setSaveError(caught instanceof Error ? caught.message : 'Could not save.');
         }
+        return false;
       }
     },
-    [lessonId, title, body, version],
+    [lessonId, refreshDownload],
   );
 
-  /**
-   * Leave the editor WITHOUT losing what has been typed.
-   *
-   * THE BUG THIS FIXES. The editor's only guard was a `beforeunload`
-   * listener -- which the browser fires for a tab close or a reload, and NEVER
-   * for a client-side navigation. `src/lib/router.tsx` navigates with
-   * `history.pushState`, so every button in this action row ("Make a quiz",
-   * "Print", "Print worksheet", "Class Mode") discarded unsaved edits in
-   * silence. `dirtyRef` was maintained correctly and read by nothing.
-   *
-   * It is the worst possible place for that bug: "Make a quiz" is one of the
-   * commonest buttons here, and what it threw away was typically a rewritten
-   * Telugu explanation -- the slowest thing a teacher types in this product.
-   *
-   * SAVE, do not ask. A confirm dialog would make the teacher choose between
-   * her work and her errand, and the honest answer is always "keep both".
-   * `save()` clears `dirtyRef` only when the PATCH succeeded, so if it is still
-   * set afterwards the save failed -- and then we stay put, because leaving
-   * would lose exactly what we were trying to protect. The failure is already
-   * on screen in the save slot.
-   */
-  const leaveTo = useCallback(
-    async (to: string): Promise<void> => {
-      if (dirtyRef.current) {
-        await save();
-        if (dirtyRef.current) return;
-      }
-      navigate(to);
+  const save = useCallback(
+    async (nextStatus?: 'draft' | 'approved'): Promise<void> => {
+      let sent = false;
+      await draft.save(async (content) => (sent = await sendSave(content, nextStatus)));
+      // Judged after the draft has recorded what this save covered.
+      if (sent) setSaveState(draft.isDirty() ? 'unsaved' : 'saved');
     },
-    [save, navigate],
+    [draft, sendSave],
   );
 
+  // Covers links, the tab bar, buttons here and Back.
+  useNavigationGuard(() =>
+    lessonLeaveGuard({
+      isDirty: draft.isDirty,
+      isApproved: () => statusRef.current !== 'draft',
+      settle: draft.settle,
+      save: () => save(),
+      confirm: (message) => window.confirm(message),
+    })(),
+  );
 
   /**
    * Regenerate one section.
@@ -429,55 +440,18 @@ export function LessonEditorScreen({ lessonId }: { lessonId: string }): ReactNod
     setDownloading(true);
     setNotice(null);
     try {
-      const [presentation, quizzes] = await Promise.all([
-        api.get<{ presentation: PresentationLesson }>(`/api/lessons/${lessonId}/presentation`),
-        /*
-         * Filtered BY LESSON in SQL. This used to fetch the teacher's 50 most
-         * recently updated quizzes and take the first one, so the bundle stored
-         * an unrelated quiz's presentation AND its answer key against this
-         * lesson -- and in airplane mode Class Mode projected that quiz and
-         * revealed those answers in front of a class.
-         *
-         * Asking the server for the right row is the fix. Picking from a page
-         * client-side can only ever be right about the quizzes on that page.
-         */
-        api.get<{ quizzes: { id: string; title: string }[] }>(
-          `/api/quizzes?scope=mine&lessonId=${lessonId}&limit=1`,
-        ),
-      ]);
-
-      // No quiz for this lesson means no quiz in the bundle. Previously this
-      // branch was unreachable, because some quiz was almost always returned.
-      const linked = quizzes.quizzes[0] ?? null;
-      let quizBundle = null;
-      let answers = null;
-      if (linked) {
-        const [quizPresentation, quizAnswers] = await Promise.all([
-          api.get<{ title: string; presentation: unknown }>(`/api/quizzes/${linked.id}/presentation`),
-          api.get<{ answers: unknown[] }>(`/api/quizzes/${linked.id}/answers`).catch(() => null),
-        ]);
-        quizBundle = {
-          id: linked.id,
-          title: quizPresentation.title,
-          presentation: quizPresentation.presentation as never,
-        };
-        answers = (quizAnswers?.answers ?? null) as never;
-      }
-
-      const ready = await saveForOffline(me.user.id, {
-        lessonId,
-        title: title.trim(),
-        subjectName: '',
+      const { ready, hasQuiz } = await saveDownload(api.get, me.user.id, lessonId, {
         periodDate: lesson?.period_date ?? null,
-        presentation: presentation.presentation,
-        quiz: quizBundle,
-        answers,
       });
 
       setDownloaded(ready);
+      // `linkedQuiz` is looked up in any status, so this is a quiz that exists
+      // and was left out. Silence would be discovered in the classroom.
+      const leftOut =
+        !hasQuiz && linkedQuiz ? ' The attached quiz is not approved, so it was not included.' : '';
       setNotice(
         ready
-          ? 'Ready offline. This lesson opens in Class Mode without a connection.'
+          ? `Ready offline. This lesson opens in Class Mode without a connection.${leftOut}`
           : 'The download did not complete. Try again when you have a steadier connection.',
       );
     } catch (caught) {
@@ -580,7 +554,7 @@ export function LessonEditorScreen({ lessonId }: { lessonId: string }): ReactNod
                 size="sm"
                 variant="ghost"
                 disabled={status !== 'approved'}
-                onClick={() => void leaveTo(`/print/worksheet/${lessonId}`)}
+                onClick={() => navigate(`/print/worksheet/${lessonId}`)}
               >
                 Print worksheet
               </Button>
@@ -613,7 +587,7 @@ export function LessonEditorScreen({ lessonId }: { lessonId: string }): ReactNod
           <Button
             size="sm"
             disabled={status !== 'approved'}
-            onClick={() => void leaveTo(`/class/${lessonId}`)}
+            onClick={() => navigate(`/class/${lessonId}`)}
           >
             Class Mode
           </Button>
@@ -634,7 +608,7 @@ export function LessonEditorScreen({ lessonId }: { lessonId: string }): ReactNod
               size="sm"
               variant="ghost"
               onClick={() =>
-                void leaveTo(
+                navigate(
                   `/assistant?mode=quiz&lesson=${lessonId}` +
                     (lesson?.subject_id ? `&subject=${lesson.subject_id}` : '') +
                     (lesson?.class_id ? `&class=${lesson.class_id}` : ''),
@@ -652,7 +626,7 @@ export function LessonEditorScreen({ lessonId }: { lessonId: string }): ReactNod
             <Button
               size="sm"
               variant="ghost"
-              onClick={() => void leaveTo(`/print/lesson/${lessonId}`)}
+              onClick={() => navigate(`/print/lesson/${lessonId}`)}
             >
             Print
           </Button>

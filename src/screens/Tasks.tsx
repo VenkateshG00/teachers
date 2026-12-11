@@ -6,6 +6,7 @@ import { api } from '../lib/api.js';
 import { Button, Callout, Card, Dialog, EmptyState, SelectField, SkeletonLines, TextArea, TextField } from '../components/ui.js';
 import { TASK_CATEGORIES } from '../../shared/api.js';
 import { LIMITS } from '../../shared/constants.js';
+import { currentEndpoint, thisDevice } from './push-device.js';
 
 interface Task {
   id: string;
@@ -224,13 +225,19 @@ function TaskDetailsDialog({ task, onClose, onSaved }: {
   const [reminder, setReminder] = useState(task.remind_at ? toLocalInputValue(task.remind_at) : '');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [pushAvailable, setPushAvailable] = useState(true);
+  // Where the reminder would arrive. 'here' also covers "not known yet".
+  const [push, setPush] = useState<'here' | 'elsewhere' | 'nowhere'>('here');
 
   useEffect(() => {
-    api
-      .get<{ available: boolean; subscriptions: unknown[] }>('/api/push/status')
-      .then((status) => setPushAvailable(status.available && status.subscriptions.length > 0))
-      .catch(() => setPushAvailable(true)); // Unknown is not the same as "off"; do not warn on a guess.
+    Promise.all([
+      api.get<{ available: boolean; subscriptions: { endpoint: string }[] }>('/api/push/status'),
+      currentEndpoint(),
+    ])
+      .then(([status, endpoint]) => {
+        if (!status.available || status.subscriptions.length === 0) setPush('nowhere');
+        else setPush(thisDevice(status.subscriptions, endpoint) ? 'here' : 'elsewhere');
+      })
+      .catch(() => setPush('here')); // Unknown is not the same as "off"; do not warn on a guess.
   }, []);
 
   const save = async (): Promise<void> => {
@@ -279,9 +286,11 @@ function TaskDetailsDialog({ task, onClose, onSaved }: {
         onChange={setReminder}
         disabled={busy}
         hint={
-          !pushAvailable
-            ? 'Notifications are not turned on for this device. Enable them in Settings first, or the reminder will not be delivered.'
-            : 'Leave blank for no reminder. Fires once, as a push notification.'
+          push === 'nowhere'
+            ? 'Notifications are not turned on for any of your devices. Enable them in Settings first, or the reminder will not be delivered.'
+            : push === 'elsewhere'
+              ? 'This will arrive on your other devices, not this one. To get it here too, turn on reminders in Settings.'
+              : 'Leave blank for no reminder. Fires once, as a push notification.'
         }
       />
       {reminder ? (

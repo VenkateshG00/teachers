@@ -91,10 +91,7 @@ export function registerAdminRoutes(router: Router<AuthedContext>): void {
      * returns only `display_name` -- no email, no language, nothing else.
      */
     /*
-     * `raw`, not `in`: `encodeFilterValue` quotes any value containing a comma
-     * or a bracket, so a plain `['id','in','(a,b)']` would be sent as
-     * `id=in."(a,b)"` and match nothing -- silently, returning every name as
-     * null, which is the bug this block is fixing.
+     * `raw`, because the parenthesised list is the whole expression.
      *
      * The ids are re-checked against the uuid shape even though they come
      * straight out of our own `memberships` rows, because `raw` is the one
@@ -641,7 +638,7 @@ export function registerAdminRoutes(router: Router<AuthedContext>): void {
     });
     if (!target) throw new ApiError('not_found');
     if (!target.user_id) {
-      // Invited but never accepted: there is no account yet to reset.
+      // Invited but never confirmed: the office revokes and invites again.
       throw new ApiError('invalid_request', { detail: 'invitation not yet accepted' });
     }
     if (target.role !== 'teacher') requireSuperAdmin(ctx.principal);

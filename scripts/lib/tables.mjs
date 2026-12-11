@@ -43,9 +43,10 @@ export const TABLES = [
   'class_logs',
   'tasks',
   'quotes',
+  // Before `resources`: a file entry there references its attachment (0009).
+  'attachments',
   'resources',
   'resource_shares',
-  'attachments',
   'push_subscriptions',
   'ai_usage',
   'audit_events',

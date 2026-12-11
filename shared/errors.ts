@@ -30,6 +30,7 @@ export const ERROR_CODES = {
    * offer "approve it" rather than a dead end, which `forbidden` could not.
    */
   lesson_not_approved: 409,
+  quiz_not_approved: 409,
   /*
    * The same shape as `lesson_not_approved`: a state refusal about a row that
    * IS the caller's. A quiz with recorded results is part of the term's record,
@@ -81,6 +82,8 @@ export const ERROR_MESSAGES: Record<ErrorCode, string> = {
   conflict: 'That change conflicts with the current version. Reload and try again.',
   lesson_not_approved:
     'Approve this lesson before using it with a class. Open it, check it over, and press Approve.',
+  quiz_not_approved:
+    'Approve this quiz before using it with a class. Open it, check the questions and answers, and approve it.',
   quiz_has_results:
     'This quiz has recorded class results, so it is part of the term\u2019s record. Archive it instead \u2014 it stays out of your way and the results stay accurate.',
   already_exists: 'That already exists.',

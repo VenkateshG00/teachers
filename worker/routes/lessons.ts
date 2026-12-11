@@ -174,11 +174,10 @@ export function registerLessonRoutes(router: Router<AuthedContext>): void {
      * now the filter above was id + workspace only, while `Today` offered
      * "Open Class Mode" beside a badge that read "Draft".
      *
-     * The check is on the OWNED row only. The shared fallback below cannot be
-     * unapproved: `POST /api/resources/publish` refuses anything whose status
-     * is not `approved`, so a lesson can only be in the library approved. It
-     * also carries no `status` to test -- `app_shared_lesson` does not return
-     * one.
+     * The check is on the OWNED row only. For the shared fallback below the
+     * same test is inside `app_shared_lesson` (migration 0038): publishing
+     * requires approval, but the owner may return the lesson to draft later,
+     * and the function returns no `status` to test here.
      *
      * An archived lesson is refused too, which is deliberate: it was taught,
      * and it is no longer the current material.

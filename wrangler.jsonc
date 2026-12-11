@@ -44,7 +44,8 @@
 
   // Secrets are NEVER listed here. Set them with `wrangler secret put <NAME>`:
   //   SUPABASE_URL, SUPABASE_ANON_KEY, SUPABASE_SERVICE_ROLE_KEY,
-  //   GEMINI_API_KEY, VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY, VAPID_SUBJECT
+  //   GROQ_API_KEY, GROQ_API_KEY_FALLBACK (optional), GEMINI_API_KEY,
+  //   AI_KEY_SECRET, VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY, VAPID_SUBJECT
   // See .dev.vars.example and docs/SECURITY.md §3.
 
   "triggers": {

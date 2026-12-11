@@ -157,10 +157,9 @@ The script prints these next steps itself:
    everyone, including you, so the link is the only way in the first time.
 2. If the link does not arrive, the Supabase free plan's built-in email quota is the
    usual reason. Two owner-side ways round it:
-   - Supabase Studio → Authentication → Users → find your user → send a recovery or
-     magic link from there; or
    - Supabase Studio → Authentication → Users → your user → set a password directly,
-     then sign in with it. Change it from Settings once you are in.
+     then sign in with it. Change it from Settings once you are in. Do not use a
+     magic link sent from Studio: the app does not accept it.
 3. Set a password of your own from **Settings** inside the app.
 4. Turn on MFA for this account — section 6.
 5. Invite your first teacher from the Admin area — `docs/TEACHER_ONBOARDING.md`.
@@ -198,9 +197,9 @@ In rough order of least to most disruptive.
 
 1. **Forgotten password.** Use "Email me a sign-in link" on the sign-in screen, then
    set a new password from Settings.
-2. **No email arriving.** Supabase Studio → Authentication → Users → the user → send
-   a magic link, or set a password directly. This is the path to use when the free
-   plan's email quota is the problem.
+2. **No email arriving.** Supabase Studio → Authentication → Users → the user → set
+   a password directly. This is the path to use when the free plan's email quota is
+   the problem.
 3. **Lost the second factor.** Supabase Studio → Authentication → Users → the user →
    remove the enrolled MFA factor, sign in, then enrol again. Your Supabase dashboard
    login is what makes this possible, which is why section 6 step 2 matters.

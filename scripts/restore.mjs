@@ -7,49 +7,71 @@
  *
  *   DATABASE_URL=<test project> node scripts/restore.mjs --from backups/<stamp> --yes
  *
+ * For a NEW project, also recreate the sign-in accounts and upload the files,
+ * with that project's SUPABASE_SERVICE_ROLE_KEY exported:
+ *
+ *   ... --create-accounts --upload-attachments --supabase-url https://<ref>.supabase.co
+ *
  * Safety, because the usual mistake is pointing a restore at production:
+ *   - it never reads .env.local, so the target is always one you named,
  *   - it refuses to run without --yes,
  *   - it refuses a target that already holds workspaces unless --force is given,
- *   - everything happens in ONE transaction, so a failure leaves the target
- *     exactly as it was.
+ *   - it refuses to upload into a bucket that holds anything unless
+ *     --allow-non-empty-bucket is given, and never overwrites a file,
+ *   - the database is replaced in ONE transaction, so a failure there leaves
+ *     its tables as they were. Accounts and files are outside that transaction,
+ *     and creating an account writes rows of its own (migration 0001).
  */
 import { readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import pg from 'pg';
-import { loadEnvFile, requireEnv, connect } from './lib/env.mjs';
-import { TABLES } from './lib/tables.mjs';
+import { connect } from './lib/env.mjs';
+import { importTables } from './lib/dump.mjs';
+import { createAccounts } from './lib/accounts.mjs';
+import { bucketIsEmpty, uploadObjects } from './lib/storage.mjs';
+import { describeTarget, parseRestoreArgs } from './lib/target.mjs';
+import { describeFailure } from './lib/restore-report.mjs';
 
-loadEnvFile();
-
-function argValue(name) {
-  const index = process.argv.indexOf(`--${name}`);
-  return index !== -1 ? process.argv[index + 1] : undefined;
-}
-
-const from = argValue('from');
-const confirmed = process.argv.includes('--yes');
-const force = process.argv.includes('--force');
-
-if (!from) {
-  console.error('Usage: node scripts/restore.mjs --from backups/<timestamp> --yes');
+function fail(message) {
+  console.error(message);
   process.exit(1);
 }
+
+let options;
+try {
+  options = parseRestoreArgs(process.argv.slice(2), process.env);
+} catch (error) {
+  fail(error.message);
+}
+const { from, databaseUrl, force, supabase } = options;
+
 if (!existsSync(join(from, 'manifest.json'))) {
-  console.error(`No manifest.json in ${from}. Is that a backup directory?`);
-  process.exit(1);
+  fail(`No manifest.json in ${from}. Is that a backup directory?`);
 }
-if (!confirmed) {
-  console.error('Refusing to restore without --yes. This replaces the target database contents.');
-  process.exit(1);
+const read = (name) => {
+  const path = join(from, `${name}.json`);
+  return existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : null;
+};
+const manifest = read('manifest');
+const accounts = options.createAccounts ? read('accounts') : null;
+if (options.createAccounts && !accounts) {
+  fail('This backup has no accounts.json, so --create-accounts has nothing to work from.');
 }
-
-const databaseUrl = requireEnv('DATABASE_URL');
-const manifest = JSON.parse(readFileSync(join(from, 'manifest.json'), 'utf8'));
+let files = options.uploadAttachments ? read('attachments') : null;
+if (options.uploadAttachments && !files) fail('This backup has no attachments.json.');
+// Only what the operator accepted as missing when the backup was taken.
+const accepted = new Set((manifest.storage?.accepted ?? []).map((f) => f.path));
+if (files) files = files.filter((row) => !accepted.has(row.storage_path));
 
 console.log(`\nRestoring the backup taken at ${manifest.takenAt}`);
-console.log(`Target: ${databaseUrl.replace(/:[^:@]+@/, ':****@')}\n`);
+console.log(`Target: ${describeTarget(databaseUrl)}\n`);
+if (manifest.complete === false) {
+  console.warn('WARNING: the backup was recorded as INCOMPLETE. See storage in manifest.json.\n');
+}
 
 const client = await connect(pg, databaseUrl);
+let accountAttempts = 0;
+let tablesRestored = false;
 
 try {
   const { rows: existing } = await client.query('select count(*)::int as n from workspaces');
@@ -61,134 +83,72 @@ try {
     process.exit(1);
   }
 
-  /*
-   * Which columns the database generates and will NOT accept a value for.
-   *
-   * `audit_events.id` is `bigint generated always as identity` (migration
-   * 0005), and Postgres rejects an explicit value for such a column outright:
-   * "cannot insert a non-DEFAULT value into column". So a restore of any
-   * backup containing audit rows failed at that table -- and production had
-   * twenty of them. The round-trip test did not catch it because the seeded
-   * fixture has no audit rows, so the table was skipped as empty: a test that
-   * passed because there was nothing to restore.
-   *
-   * Found by taking a real production backup and restoring it into a database
-   * rebuilt from the migrations, which is the one thing the test suite cannot
-   * do for itself.
-   */
-  const identity = new Map();
-  {
-    const { rows: generated } = await client.query(
-      `select table_name, column_name
-         from information_schema.columns
-        where table_schema = 'public'
-          and is_identity = 'YES'
-          and identity_generation = 'ALWAYS'`,
+  // A target behind the backup would silently lose the newer columns.
+  const applied = new Set(
+    (await client.query('select name from schema_migrations')).rows.map((r) => r.name),
+  );
+  const missing = (manifest.schemaMigrations ?? []).filter((m) => !applied.has(m.name));
+  if (missing.length > 0) {
+    throw new Error(
+      `the target is missing ${missing.map((m) => m.name).join(', ')}. Run npm run db:migrate first`,
     );
-    for (const row of generated) {
-      if (!identity.has(row.table_name)) identity.set(row.table_name, []);
-      identity.get(row.table_name).push(row.column_name);
-    }
   }
 
-  await client.query('begin');
-
-  // Children first, so foreign keys never block the clear. This is also what
-  // makes a restore safe on a project where recreating the authentication
-  // accounts has already fired `app_handle_new_user` and created a profile row
-  // per user (migration 0001): those rows are cleared here before the backup's
-  // own profiles go in, so the restore does not collide with them.
-  for (const table of [...TABLES].reverse()) {
-    await client.query(`delete from ${table}`);
-  }
-
-  let restored = 0;
-  for (const table of TABLES) {
-    const path = join(from, `${table}.json`);
-    if (!existsSync(path)) {
-      console.warn(`  ${table.padEnd(24)} missing from the backup, skipped`);
-      continue;
-    }
-
-    const rows = JSON.parse(readFileSync(path, 'utf8'));
-    if (rows.length === 0) {
-      console.log(`  ${table.padEnd(24)} 0 rows`);
-      continue;
-    }
-
-    const columns = Object.keys(rows[0]);
-    const quoted = columns.map((c) => `"${c}"`).join(', ');
-
-    // Parameterised, in batches. Values never enter the SQL text.
-    const BATCH = 200;
-    for (let i = 0; i < rows.length; i += BATCH) {
-      const batch = rows.slice(i, i + BATCH);
-      const values = [];
-      const tuples = batch.map((row, rowIndex) => {
-        const placeholders = columns.map((column, colIndex) => {
-          const value = row[column];
-          values.push(value !== null && typeof value === 'object' ? JSON.stringify(value) : value);
-          return `$${rowIndex * columns.length + colIndex + 1}`;
-        });
-        return `(${placeholders.join(', ')})`;
-      });
-      /*
-       * `overriding system value` ONLY where the table actually has a
-       * GENERATED ALWAYS column: on any other table Postgres rejects the
-       * clause itself. A backup restores the original ids on purpose --
-       * audit_events.id is referenced by nothing, but an id that changed under
-       * a restore would silently rewrite the audit trail's order.
-       */
-      const overriding = identity.has(table) ? ' overriding system value' : '';
-      await client.query(
-        `insert into ${table} (${quoted})${overriding} values ${tuples.join(', ')}`,
-        values,
-      );
-    }
-
-    restored += rows.length;
-    console.log(`  ${table.padEnd(24)} ${rows.length} rows`);
-  }
-
-  /*
-   * Move each identity sequence past the restored rows.
-   *
-   * Without this the sequence still starts at 1 while the table holds id 20,
-   * so the FIRST audit event written after a recovery collides with a restored
-   * one and the insert fails. The failure would arrive hours after the restore
-   * looked successful, which is the worst time to discover it.
-   */
-  for (const [table, columns] of identity) {
-    if (!TABLES.includes(table)) continue;
-    for (const column of columns) {
-      /*
-       * `setval`, not `alter table ... restart with`. The ALTER needs
-       * OWNERSHIP of the table; setval needs only rights on the sequence. A
-       * restore may well be run with a role that is not the owner -- and
-       * failing there, after every row is already in, would leave a database
-       * that looks restored and rejects the next write.
-       */
-      await client.query(
-        `select setval(
-           pg_get_serial_sequence($1, $2),
-           (select coalesce(max("${column}"), 0) + 1 from ${table}),
-           false
-         )`,
-        [table, column],
+  // Checked before anything is changed.
+  if (options.uploadAttachments && !options.allowNonEmptyBucket) {
+    if (!(await bucketIsEmpty(supabase))) {
+      throw new Error(
+        'the target attachments bucket is not empty. Re-run with --allow-non-empty-bucket ' +
+          'to add only the missing files',
       );
     }
   }
 
-  await client.query('commit');
+  // Before the tables: every owner column references an account.
+  if (accounts) {
+    const result = await createAccounts({
+      accounts,
+      ...supabase,
+      onAttempt: () => (accountAttempts += 1),
+    });
+    console.log(`  accounts: ${result.created.length} created, ${result.existing.length} already there`);
+    for (const { id, reason } of result.failed) console.error(`  account ${id}: ${reason}`);
+    if (result.failed.length > 0) {
+      throw new Error(`${result.failed.length} account(s) could not be recreated`);
+    }
+  }
 
+  const restored = await importTables(
+    client,
+    read,
+    (table, count, dropped) => {
+      if (dropped) console.warn(`  ${table.padEnd(24)} no longer has: ${dropped.join(', ')}`);
+      else if (count === null) console.warn(`  ${table.padEnd(24)} missing from the backup, skipped`);
+      else console.log(`  ${table.padEnd(24)} ${count} rows`);
+    },
+  );
+
+  tablesRestored = true;
   console.log(`\nRestored ${restored} rows.`);
   console.log('\nNow verify, rather than assuming:');
   console.log('  - sign in as a teacher and open a lesson,');
   console.log('  - check the timetable shows the expected week,');
-  console.log('  - confirm attachments resolve (storage objects restore separately).\n');
+  console.log('  - open an attachment.\n');
+
+  if (files) {
+    const result = await uploadObjects({ rows: files, dir: from, ...supabase });
+    console.log(`Files: ${result.uploaded.length} uploaded, ${result.existing.length} already there.`);
+    for (const { path, reason } of result.failed) console.error(`  NOT uploaded: ${path} (${reason})`);
+    if (result.failed.length > 0) {
+      console.error(`\nThe database is restored but ${result.failed.length} file(s) are not.\n`);
+      process.exitCode = 1;
+    }
+  } else {
+    console.log('Attachment files were not uploaded (--upload-attachments).\n');
+  }
 } catch (error) {
-  await client.query('rollback').catch(() => undefined);
-  console.error(`\nRestore failed and was rolled back: ${error.message}\n`);
+  const state = { reason: error.message, accountAttempts, tablesRestored };
+  console.error(`\n${describeFailure(state)}\n`);
   process.exitCode = 1;
 } finally {
   await client.end();

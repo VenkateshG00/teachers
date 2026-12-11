@@ -165,8 +165,12 @@ export function registerResourceRoutes(router: Router<AuthedContext>): void {
 
     // The RLS insert policy already requires ownership; this read makes the
     // failure a clean 404 rather than a policy violation.
-    const [resource] = await db.select<{ id: string }>('resources', {
-      select: 'id',
+    const [resource] = await db.select<{
+      id: string;
+      lesson_id: string | null;
+      quiz_id: string | null;
+    }>('resources', {
+      select: 'id,lesson_id,quiz_id',
       filters: [
         ['id', 'eq', id],
         ['owner_id', 'eq', ctx.principal.user.userId],
@@ -174,6 +178,27 @@ export function registerResourceRoutes(router: Router<AuthedContext>): void {
       limit: 1,
     });
     if (!resource) throw new ApiError('not_found');
+
+    // Colleagues are not shown unapproved material whatever this route does
+    // (migration 0038). Refusing here stops "Share with school" appearing to
+    // work on something that was returned to draft after it was published.
+    const materialId = resource.lesson_id ?? resource.quiz_id;
+    if (materialId) {
+      const [source] = await db.select<{ status: string }>(
+        resource.lesson_id ? 'lessons' : 'quizzes',
+        {
+          select: 'status',
+          filters: [
+            ['id', 'eq', materialId],
+            ['owner_id', 'eq', ctx.principal.user.userId],
+          ],
+          limit: 1,
+        },
+      );
+      if (source?.status !== 'approved') {
+        throw new ApiError(resource.lesson_id ? 'lesson_not_approved' : 'quiz_not_approved');
+      }
+    }
 
     await db.insert('resource_shares', {
       workspace_id: ctx.principal.membership.workspaceId,

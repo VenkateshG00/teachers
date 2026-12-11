@@ -14,6 +14,7 @@ import { GRADES, gradeLabel } from '../../shared/constants.js';
 import {
   Badge, Button, Callout, Card, Dialog, EmptyState, SelectField, SkeletonLines, TextField,
 } from '../components/ui.js';
+import { openPathFor } from './Resources-open.js';
 
 interface Resource {
   id: string;
@@ -193,8 +194,8 @@ export function ResourcesScreen(): ReactNode {
                       Open link
                     </a>
                   ) : null}
-                  {resource.lesson_id ? (
-                    <Button size="sm" onClick={() => navigate(`/lessons/${resource.lesson_id}`)}>
+                  {openPathFor(resource) ? (
+                    <Button size="sm" onClick={() => navigate(openPathFor(resource)!)}>
                       Open
                     </Button>
                   ) : null}

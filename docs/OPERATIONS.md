@@ -4,6 +4,9 @@ Who this is for: the person who keeps LessonWell running day to day — the scho
 owner or administrator. You need a terminal and the Cloudflare and Supabase
 dashboards.
 
+> Where this says nothing is deployed it is out of date: [STATUS.md](STATUS.md)
+> records what is live. The 2026-12-11 changes are not deployed.
+
 **Status (as at 2026-11-27): nothing in this document has been exercised against a
 live deployment.** There is no Cloudflare deployment and no connected Supabase
 project yet. The commands are real and the behaviour is read from the code, but every
@@ -55,6 +58,10 @@ Supabase project pauses itself if it goes quiet**.
    npm run backup
    ```
 
+   It saves the tables, the sign-in accounts (no passwords) and the attachment files.
+   **`BACKUP INCOMPLETE` with a non-zero exit is not a backup you can rely on:** read the
+   listed problems and run it again. `AI_KEY_SECRET` is not in it; keep your own copy.
+
 3. Glance at the Worker logs for a few minutes during a busy period:
 
    ```bash
@@ -85,14 +92,16 @@ Supabase project pauses itself if it goes quiet**.
    npm run verify
    ```
 
-   Only if `npm run verify` exits 0:
+   Only if `npm run verify` exits 0, apply any pending migrations and **then** deploy
+   (the order matters; `docs/DEPLOYMENT.md`):
 
    ```bash
+   npm run db:migrate
    npm run deploy
    ```
 
 5. Confirm the cron trigger is still registered: Cloudflare dashboard → Workers &
-   Pages → `lessonwell` → Settings → Triggers → `*/15 * * * *`.
+   Pages → `teachers` → Settings → Triggers → `*/15 * * * *`.
 
 ### Each term
 
@@ -137,7 +146,7 @@ Match the message to the cause before changing anything:
 | What they see | What it means | What to do |
 | --- | --- | --- |
 | *This account is suspended. Please contact your school administrator.* | Their membership status really is `suspended`. | Check the roster and the audit log. Reactivate if appropriate. |
-| *This account is not a member of the school workspace.* | They have a valid login, but no membership row is linked to it. | This is almost always an invitation that was never claimed. Follow `docs/TEACHER_ONBOARDING.md` section 3.3. |
+| *This account is not a member of the school workspace.* | They have a valid login, but no membership row is linked to it. | Usually there is no invitation for that address, or the account is unconfirmed. Follow `docs/TEACHER_ONBOARDING.md` section 3.3. |
 | *Your session has expired. Please sign in again.* | Normal token expiry. | Sign in again. If it recurs within minutes, check the device's clock. |
 | *Please sign in to continue.* | No valid token. | Sign in again. |
 | *This feature has not been configured by your administrator.* | A capability is off — commonly AI or push. | `curl /api/health` and compare with what you intended. |
@@ -154,9 +163,11 @@ Authentication → Users. The two are different layers and both are worth doing.
 ## 4. Authentication recovery
 
 1. **A teacher cannot sign in and no email arrives.** The free plan's email quota is
-   the usual cause. Supabase Studio → Authentication → Users → find the user → send a
-   magic link, or set a password directly and pass it to them in person. Tell them to
-   change it from Settings.
+   the usual cause. If their row says *Active* and email works again, press **Reset
+   password** in the staff list. Otherwise set a password directly in Supabase Studio →
+   Authentication → Users and pass it to them in person; tell them to change it from
+   Settings. Studio's *Send magic link* does **not** work: the app refuses that kind of
+   link. If the account has an authenticator app, a reset link also asks for its code.
 2. **A teacher never had an account created.** The sign-in screen deliberately will
    not create one (`shouldCreateUser: false`), so self-service is impossible by
    design. Create the account yourself: `docs/TEACHER_ONBOARDING.md` section 3.1.
@@ -267,45 +278,42 @@ How the sweep works, so you can tell a fault from correct behaviour:
    rows older than two hours, and reminder records older than 90 days.
 3. If the `push` capability is false, the sweep logs that and stops. Reminders need
    **all three** VAPID values.
-4. For each workspace it computes the local date and time in **that workspace's own
-   timezone**, and skips the whole workspace if today is not one of its teaching
-   days.
-5. It skips the day if `calendar_days` marks that date as anything other than an
-   `event` — that is how holidays are honoured.
-6. It considers only subscriptions that are `enabled`, and only those belonging to
+4. It considers only subscriptions that are `enabled`, and only those belonging to
    **active** members, so a suspended teacher stops receiving reminders with no
    separate cleanup.
-7. A reminder is due when the local clock has reached the teacher's requested time and
-   is still **within one 15-minute window** of it. A missed window waits for
-   tomorrow rather than firing at an odd hour.
-8. `app_claim_reminder` is then called, which succeeds for exactly **one** caller per
-   subscription per date. Overlapping or retried cron runs therefore cannot send a
+5. A morning reminder is due from the teacher's requested time, in the workspace's own
+   timezone, for **90 minutes**. After that it waits for tomorrow.
+6. It is skipped if the date it was due is not one of the school's teaching days, or if
+   `calendar_days` marks that date as anything other than an `event`.
+7. One run sends at most **8 pushes** and stays within the free plan's 50 requests per
+   invocation. What does not fit is sent by a later run, so with several devices due at
+   once some arrive 15 minutes or more late. Task reminders share the same limit.
+8. `app_claim_reminders` claims the chosen devices in one request; each subscription and
+   date can be won only **once**, so overlapping or retried cron runs cannot send a
    duplicate.
-9. On success, the subscription's `last_success_at` is stamped and its failure count
-   is reset to zero.
+9. `app_record_push_results` records the outcomes. Success stamps `last_success_at` and
+   resets the failure count.
 10. On a **404 or 410** from the push service — the browser has discarded the
-    subscription — the subscription is **disabled immediately**, because retrying it
-    forever is pointless.
-11. On any other failure the failure count is incremented, and the subscription is
-    **disabled once it reaches 10 failures**.
+    subscription — the subscription is **disabled immediately**.
+11. On any other failure the count rises by one per failing run, and the subscription is
+    **disabled once it reaches 10**.
 
 Diagnosis, in order:
 
 1. Is `capabilities.push` true in `/api/health`? If not, the VAPID values are
    incomplete — all three or nothing.
 2. Is the cron trigger still registered in the Cloudflare dashboard?
-3. `npx wrangler tail --search "reminder sweep"` during a morning window. A sweep that
-   logs `count: 0, skipped: n` is working and finding nothing due — which is correct
-   outside the fifteen minutes around each teacher's chosen time.
-4. Ask the teacher to check Settings: is the reminder switched on, and at what time?
-   `GET /api/push/status` returns their subscriptions with `enabled`,
+3. `npx wrangler tail --search "reminder sweep"` during a morning window. `count` is
+   what was sent; `skipped` is what was due but did not fit that run. Both are 0 when
+   nothing is due. Errors mentioning `app_claim_reminders` or `app_record_push_results`
+   mean migration `0040` has not been applied.
+4. Ask the teacher to check Settings **on that device**: reminders are shown and
+   switched per device. `GET /api/push/status` returns their enabled subscriptions with
    `failure_count` and `last_success_at`.
-5. A subscription with `enabled: false` has been retired, either by a 404/410 or by
-   ten failures. The fix is the teacher's, not yours: they turn reminders off and on
-   again in Settings, which creates a fresh subscription. Re-subscribing the same
-   browser updates the existing row rather than adding another.
-6. Reminders are per **browser**, not per person. A teacher who switches phones, or
-   clears site data, has to subscribe again.
+5. A retired subscription no longer appears there, and Settings shows that device as
+   off. The fix is the teacher's: turn reminders on again in Settings.
+6. Reminders are per **browser**, not per person. A teacher who switches phones, clears
+   site data, or **signs out** has to turn them on again.
 7. Today is a holiday or a non-teaching day in `calendar_days`: no reminders is the
    correct outcome. Check the calendar before investigating further.
 
@@ -365,7 +373,7 @@ follow:
 
 | What is down | How it shows | What to do |
 | --- | --- | --- |
-| Cloudflare Workers | The site does not load at all | Check the Cloudflare status page. There is nothing to fail over to; wait. Offline-downloaded lessons still open on teachers' devices, which is the mitigation. |
+| Cloudflare Workers | The site does not load at all | Check the Cloudflare status page. There is nothing to fail over to; wait. Offline-downloaded lessons still open on teachers' devices (the app starts on its Downloads screen), which is the mitigation. |
 | Supabase database | Sign-in fails; API returns `upstream_unavailable` / `internal_error`; `/api/health` still says `ok` | Check the Supabase status page, then whether the project is paused (section 7). |
 | Supabase Auth | Existing sessions keep working until their tokens expire; new sign-ins fail | Wait. Do not rotate keys during a provider outage — it adds a second fault. |
 | Supabase Storage | Lessons and plans work; attachments will not open or upload | Wait. Nothing else is affected. |

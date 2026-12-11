@@ -3,7 +3,7 @@
  *
  * WHY THIS SCREEN EXISTS. A quiz could be created but never opened again.
  * `POST /api/quizzes` had one caller (saving an Assistant draft), which then
- * approved it in a second request, and nothing in the interface reached
+ * approved it unreviewed, and nothing in the interface reached
  * `GET /api/quizzes/:id`, `PATCH` or `DELETE`. Three consequences, all
  * classroom-visible:
  *
@@ -23,7 +23,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 import { api } from '../lib/api.js';
-import { useAppState } from '../lib/app-state.js';
+import { useAppState, useMe } from '../lib/app-state.js';
+import { refreshAfterChange } from './Downloads-sync.js';
 import {
   Badge, Button, Callout, Card, Dialog, EmptyState, SelectField, SkeletonLines,
 } from '../components/ui.js';
@@ -104,6 +105,7 @@ async function fetchAllQuizzes(): Promise<QuizListRow[]> {
 
 export function QuizzesScreen(): ReactNode {
   const { language } = useAppState();
+  const me = useMe();
 
   const [quizzes, setQuizzes] = useState<QuizListRow[]>([]);
   const [subjects, setSubjects] = useState<Subject[]>([]);
@@ -198,6 +200,10 @@ export function QuizzesScreen(): ReactNode {
     setActionError(null);
     try {
       await api.delete(`/api/quizzes/${quiz.id}`);
+      // A downloaded copy of the linked lesson still holds this quiz.
+      if (quiz.lesson_id) {
+        void refreshAfterChange(api.get, me.user.id, quiz.lesson_id).catch(() => undefined);
+      }
       setDeleting(null);
       setNotice(`“${quiz.title}” was deleted.`);
       await load();
@@ -248,7 +254,7 @@ export function QuizzesScreen(): ReactNode {
       {counts.draft > 0 ? (
         <Callout tone="info">
           {counts.draft === 1 ? 'One quiz is' : `${counts.draft} quizzes are`} still a draft. A
-          draft does not appear on After class, so no result can be recorded against it yet.
+          draft cannot be projected in class and does not appear on After class.
         </Callout>
       ) : null}
 

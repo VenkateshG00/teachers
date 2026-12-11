@@ -14,6 +14,49 @@ if it were finished; [docs/STATUS.md](docs/STATUS.md) holds the full picture.
 
 ## [Unreleased]
 
+### Fixed — audit fixes: backups, account links, approval and access (not deployed)
+
+Migrations 0038, 0039 and 0040 are new and **not applied**. Run
+`npm run db:migrate` **before** deploying the new Worker: without 0040 the
+morning reminders fail.
+
+**Backup and restore**
+- Dates could come back a day early. Backups (format 2) are now serialised and
+  parsed by Postgres, from one read-only snapshot. Older backups have their
+  dates repaired on restore; the limits are in docs/BACKUP_RESTORE.md.
+- Restore failed on a foreign-key order (attachments), and triggers could
+  rewrite restored rows.
+- Backups now carry attachment files and the account list, and report
+  themselves incomplete if a file cannot be downloaded.
+
+**Invite and password-reset links**
+- Links from the email now open on a different device or browser from the one
+  that asked, with a clear message when expired or already used. A teacher with
+  two-step sign-in is asked for the code before setting a new password.
+
+**Approval and sharing**
+- Unapproved lessons and quizzes can no longer be shared, published, projected
+  or printed. Restoring from trash revives only what was trashed together.
+- AI-written quizzes are saved as drafts to check and approve.
+- Approved lessons are never auto-saved over.
+
+**Access**
+- An invitation is claimed only once the email address is confirmed, and a
+  class with history cannot be deleted. **Behaviour change:** the office cannot
+  assign classes or a timetable to an invitee until they open their link.
+
+**Reminders, shared phones, offline**
+- Reminders are per device and stay within the free plan's request limit.
+- Signing out removes downloads first, then stops this phone's notifications.
+- A suspended or signed-out account could still open Class Mode by the Back
+  button or a saved link.
+- With no server, the app opens to Downloads and Class Mode.
+- An answer-key print view was added at `/print/answers/:quizId`.
+
+**Database filters**
+- Single-value filters were sent with quotes that PostgREST compares literally,
+  so some lookups silently matched nothing.
+
 ### Fixed — Gemini's default model had been silently retired by Google
 
 The hardcoded default Gemini model, `gemini-2.5-flash`, stopped being

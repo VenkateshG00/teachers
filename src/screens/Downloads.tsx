@@ -4,12 +4,16 @@
  * The brief asks for an explicit "Ready offline" state and a way to remove a
  * download; both are here. The list reads only the signed-in account's records,
  * so a shared staffroom phone never shows one teacher another's material.
+ *
+ * With signal, the copies are then checked against the server.
  */
 
 import { useCallback, useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { useAppState, useMe } from '../lib/app-state.js';
 import { useNavigate } from '../lib/router.js';
+import { api } from '../lib/api.js';
+import { reconcileDownloads } from './Downloads-sync.js';
 import { Badge, Button, Callout, Card, EmptyState, SkeletonLines } from '../components/ui.js';
 import { listDownloads, removeDownload, clearAccount, storageEstimate, isAvailable } from '../lib/offline.js';
 import type { OfflineManifestEntry } from '../lib/offline.js';
@@ -34,7 +38,6 @@ export function DownloadsScreen(): ReactNode {
         setEntries(await listDownloads(me.user.id));
         setStorage(await storageEstimate());
       }
-      setNotice(null);
     } catch {
       // IndexedDB can still throw after isAvailable() succeeded — eviction, a
       // blocked transaction, a quota failure. Without the finally below this
@@ -48,6 +51,22 @@ export function DownloadsScreen(): ReactNode {
   useEffect(() => {
     void load();
   }, [load]);
+
+  // The list above is shown at once; this corrects it when the server can be asked.
+  useEffect(() => {
+    if (!online) return;
+    void (async () => {
+      const { removed } = await reconcileDownloads(api.get, me.user.id);
+      setEntries(await listDownloads(me.user.id));
+      if (removed.length > 0) {
+        setNotice(
+          `Removed from this device, because it is no longer available or approved: ${removed.join(', ')}.`,
+        );
+      }
+    })().catch(() => {
+      // Storage is blocked or failing, which `load` reports.
+    });
+  }, [online, me.user.id]);
 
   if (!supported) {
     return (
@@ -135,7 +154,7 @@ export function DownloadsScreen(): ReactNode {
                   {entry.ready ? (
                     <Badge tone="success">Ready offline</Badge>
                   ) : (
-                    <Badge tone="warning">Incomplete</Badge>
+                    <Badge tone="warning">Out of date or incomplete</Badge>
                   )}
                   <Button size="sm" onClick={() => navigate(`/class/${entry.lessonId}`)}>
                     Open
