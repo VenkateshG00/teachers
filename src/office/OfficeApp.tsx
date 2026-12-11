@@ -53,8 +53,7 @@ import { SettingsScreen } from '../screens/Settings.js';
  * timetable second because it is the longest; cover third because it is the
  * urgent one, needed at 8am when somebody telephones in sick.
  *
- * One list for both the sidebar and the phone bar, unlike the teacher app, which
- * needs two because it has more destinations than a phone has slots. Four fits.
+ * Both navigation layouts use the same destinations and active-route matching.
  */
 const OFFICE_NAV = [
   { to: OFFICE_PREFIX, label: 'Teachers', short: 'Teachers', icon: '◉', exact: true },
@@ -93,7 +92,7 @@ export default function OfficeApp(): ReactNode {
   const { online } = useAppState();
 
   return (
-    <div className="app-shell">
+    <div className="app-shell office-shell">
       <a className="skip-link" href="#main">
         Skip to content
       </a>
@@ -124,9 +123,11 @@ export default function OfficeApp(): ReactNode {
 }
 
 function OfficeHeader(): ReactNode {
+  const route = useRoute();
   const { me, config } = useAppState();
   const appName = config?.appName ?? 'LessonWell';
   const role = me?.membership.role;
+  const settingsPath = `${OFFICE_PREFIX}/settings`;
 
   return (
     <header className="app-header">
@@ -136,31 +137,20 @@ function OfficeHeader(): ReactNode {
         </span>
         <span>
           {appName}
-          {/*
-           * Named in the header, not only in the colour. Colour alone is not an
-           * accessible way to tell two interfaces apart, and this is the one
-           * place where being in the wrong one has consequences.
-           */}
-          <span className="app-brand-door"> School office</span>
+          <span className="app-brand-door">School office</span>
         </span>
       </Link>
       <div className="row">
-        {/*
-         * Visible words, not an `aria-label` on a bare `<span>`.
-         *
-         * An aria-label on a span with no role is ignored by much assistive
-         * technology, so a screen-reader user heard "Administrator" with no
-         * context -- and a sighted user saw one bare word. `signed in as` is
-         * short enough for the header and is the sentence it was pretending to
-         * be. Hidden below 480px, where the header has no room for it; the role
-         * is also on Settings and on More.
-         */}
         {role ? (
-          <span className="text-sm text-muted header-role">
+          <span className="header-role">
             Signed in as {ROLE_LABELS[role]}
           </span>
         ) : null}
-        <Link to={`${OFFICE_PREFIX}/settings`} className="btn btn-ghost">
+        <Link
+          to={settingsPath}
+          className="btn btn-ghost office-settings-link"
+          aria-current={normalisePath(route.path) === settingsPath ? 'page' : undefined}
+        >
           Settings
         </Link>
       </div>
@@ -172,6 +162,7 @@ function OfficeSidebar(): ReactNode {
   const route = useRoute();
   return (
     <nav className="app-sidebar" aria-label="School office">
+      <p className="office-nav-label" aria-hidden="true">School operations</p>
       {OFFICE_NAV.map((item) => (
         <Link
           key={item.to}
@@ -190,12 +181,6 @@ function OfficeSidebar(): ReactNode {
 function OfficeTabBar(): ReactNode {
   const route = useRoute();
   return (
-    /*
-     * Four slots, not five. The office was unreachable on a phone before this:
-     * its links lived only in the desktop sidebar, which renders at 900px and
-     * up, and the teacher tab bar's five slots held none of them. A principal
-     * holding a phone had no route to their own job.
-     */
     <nav className="tabbar tabbar-office" aria-label="School office">
       {OFFICE_NAV.map((item) => (
         <Link

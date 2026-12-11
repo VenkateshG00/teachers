@@ -1,150 +1,150 @@
 /*
- * The school office's look.
- *
- * WHY TOKENS AND NOT COMPONENTS. Every colour in the product already comes from
- * a custom property in tokens.css, so re-pointing those properties under one
- * attribute selector re-skins the entire interface — buttons, focus rings, the
- * active navigation item, badges, callouts — without a single component knowing
- * that two interfaces exist. `.class-mode` in tokens.css does the same thing for
- * a projector. The alternative, an `isOffice` prop threaded through the UI
- * primitives, would put a conditional in every component and go stale the first
- * time somebody added one.
- *
- * WHY THE HEADER ALSO SAYS IT. Colour alone is not an accessible signal — about
- * one man in twelve has a colour vision deficiency, and the office's slate blue
- * against the teacher app's green is exactly the axis most affected. So
- * OfficeApp.tsx writes "School office" into the header next to the brand, and
- * the colour is the fast confirmation rather than the only evidence.
- *
- * CONTRAST. Measured against the surfaces actually used, to the same AA bar as
- * the rest of the product (see docs/DESIGN_SYSTEM.md §3):
- *
- *   --c-primary  #2c3e6b on #ffffff surface   9.0:1   (text, icons)
- *   --c-primary  #2c3e6b with #ffffff text    9.0:1   (primary buttons)
- *   --c-text     #191b22 on #f7f8fb bg       15.6:1   (body)
- *   --c-text-muted #555a68 on #f7f8fb bg      6.6:1   (secondary text, AA body)
- *
- * The office sits at a desk under office lighting rather than in a classroom, so
- * the background is a cool near-white instead of the teacher app's warm paper
- * tone, which was chosen for glare on a phone held at arm's length.
+ * Office tokens also cover sign-in and dialogs, which render outside the office
+ * shell. Layout selectors live under .office-shell so shared screens can keep
+ * their teaching layout when entered from the teacher workspace.
  */
-
 [data-door='office'] {
-  /* Cool, administrative, and nothing like the teacher app's green. */
-  --c-bg: #f7f8fb;
-  --c-surface: #ffffff;
-  --c-surface-sunken: #eef0f6;
-  --c-surface-raised: #ffffff;
-
-  --c-primary: #2c3e6b;
-  --c-primary-hover: #243359;
-  --c-primary-soft: #e8ecf6;
-  --c-primary-contrast: #ffffff;
-
-  /* A warmer counterweight for the few accent uses; still AA on white. */
-  --c-accent: #8a4b16;
-  --c-accent-soft: #f7eee5;
-
-  --c-text: #191b22;
-  --c-text-muted: #555a68;
-  --c-text-faint: #626b7b;
-
-  --c-border: #d7dbe6;
-  --c-border-strong: #788498;
-  /* The focus ring must follow the palette, or it stays green in a blue app. */
-  --c-focus: #2c3e6b;
-
-  /*
-   * `--c-info` is re-pointed, which is not cosmetic.
-   *
-   * The teacher app's info blue (#1f4f7a) sits a few degrees from this door's
-   * primary (#2c3e6b), so an info callout or badge became indistinguishable
-   * from a primary action -- in the one interface whose whole premise is that
-   * colour tells you where you are. Moved to a cooler, lighter blue that reads
-   * as information rather than as something to press. 5.9:1 on #f7f8fb.
-   */
-  --c-info: #2a6f9e;
-  --c-info-soft: #e7f1f8;
+  --c-bg: #f3f5fa;
+  --c-surface-sunken: #ebeff7;
+  --c-primary: #4c5b86;
+  --c-primary-hover: #3d4b74;
+  --c-primary-soft: #dde4f5;
+  --c-text: #212a3c;
+  --c-text-muted: #4f5d76;
+  --c-text-faint: #4f5d76;
+  --c-border: #d5deee;
+  --c-border-strong: #74829d;
+  --c-focus: var(--c-primary);
+  --c-info: #146487;
+  --c-info-soft: #e5f3fa;
+  --office-chrome: #edf1f9;
+  --office-highlight: #e9edf8;
+  --office-highlight-border: #c0cbe3;
+  --office-on-accent: #303d66;
+  --shadow-sm: 0 1px 2px rgb(33 42 60 / 0.04);
+  --header-height: 64px;
 }
 
-/*
- * "School office", beside the brand.
- *
- * Deliberately quiet: it is a label, not a heading, and it must not compete with
- * the screen's own h1. It is the accessible half of the signal described above,
- * so it is never hidden — not even on the narrowest phone, where it wraps under
- * the product name rather than truncating.
- */
-.app-brand-door {
-  display: block;
-  font-size: var(--text-xs);
-  font-weight: var(--weight-normal);
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: var(--c-text-muted);
-}
-
-/*
- * The office has five destinations, like the teacher app, so the five-column
- * grid in app.css already fits. The class is kept as the hook for anything the
- * office's bar needs on its own, and because a sixth office destination would
- * otherwise silently overflow rather than being noticed here.
- *
- * The LABELS differ from the sidebar's: "Substitute" rather than
- * "Substitution", "Report" rather than "Term report". The teacher app keeps two
- * lists for exactly this reason -- a 360px phone divided five ways is 72px per
- * label.
- */
-.tabbar-office {
-  grid-template-columns: repeat(5, 1fr);
-}
-
-/*
- * The header must GROW rather than clip.
- *
- * `.app-header` has a fixed 56px height, and the office brand is two lines
- * because `.app-brand-door` is a block. At the default app name it fits; the
- * name is workspace-configurable, so a long school name wrapped and overlapped
- * the row rather than pushing it down. `min-height` makes the earlier comment
- * in this file true instead of optimistic.
- */
-[data-door='office'] .app-header {
-  height: auto;
+.office-shell .app-header {
   min-height: var(--header-height);
   padding-block: var(--space-2);
+  background: var(--office-chrome);
 }
-
-/* Nothing in the header may be squeezed until its own label wraps. */
-[data-door='office'] .app-header .btn {
+.office-shell .app-brand { gap: var(--space-3); }
+.office-shell .app-brand-mark {
+  width: 2.5rem;
+  height: 2.5rem;
+  background: var(--c-primary-soft);
+  color: var(--office-on-accent);
+  font-size: var(--text-base);
+}
+.office-shell .app-brand-door {
+  display: block;
+  margin-top: 2px;
+  color: var(--c-text-muted);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+}
+.office-shell .office-settings-link {
+  border-color: var(--c-border);
   white-space: nowrap;
-  flex-shrink: 0;
 }
-[data-door='office'] .app-brand {
-  min-width: 0;
-}
-
-/*
- * The role, dropped on a narrow screen.
- *
- * At 360px the office header holds a two-line brand plus "Signed in as
- * Administrator" plus two buttons, which does not fit. The role is also on
- * Settings and on the More screen, so the header is the right place to lose it.
- */
-.header-role {
+.office-shell .office-settings-link[aria-current='page'] { background: var(--c-primary-soft); }
+.office-shell .header-role {
   display: none;
-}
-@media (min-width: 560px) {
-  .header-role {
-    display: inline;
-  }
+  margin-inline-end: var(--space-2);
+  color: var(--c-text-muted);
+  font-size: var(--text-sm);
 }
 
-/*
- * The privacy line an Administrator is shown on the two screens where the
- * question arises. Quiet, at the end, stated as the rule rather than as an
- * error — because it is the rule: migration 0028 gives a teacher's work to the
- * Owner and to nobody else.
- */
+@media (min-width: 560px) {
+  .office-shell .header-role { display: inline; }
+}
+
+@media screen {
+  .office-shell .app-main {
+    width: 100%;
+    max-width: 92rem;
+    margin-inline: auto;
+  }
+  .office-shell .app-main > .stack > .row-between:has(h1) {
+    padding-bottom: var(--space-4);
+    border-bottom: 1px solid var(--c-border);
+  }
+  .office-shell .card-title { letter-spacing: -0.015em; }
+}
+
+.tabbar-office { background: var(--office-chrome); }
+.tabbar-office .tabbar-item { padding-inline: 2px; font-size: clamp(0.625rem, 2.9vw, 0.75rem); }
+.tabbar-office .tabbar-item[aria-current='page'] {
+  background: var(--c-primary-soft);
+  color: var(--office-on-accent);
+}
+
+@media screen and (min-width: 900px) {
+  .office-shell .app-body { grid-template-columns: 14rem minmax(0, 1fr); }
+  .office-shell .app-sidebar {
+    padding: var(--space-4) var(--space-3);
+    background: var(--office-chrome);
+  }
+  .office-nav-label {
+    margin: 0 0 var(--space-3);
+    padding-inline: var(--space-3);
+    color: var(--c-text-muted);
+    font-size: var(--text-xs);
+    font-weight: var(--weight-semibold);
+    letter-spacing: 0.065em;
+    text-transform: uppercase;
+  }
+  .office-shell .sidebar-item {
+    margin-bottom: var(--space-1);
+    color: var(--c-text-muted);
+  }
+  .office-shell .sidebar-item > span[aria-hidden='true'] { background: transparent; }
+  .office-shell .sidebar-item[aria-current='page'] { color: var(--office-on-accent); }
+  .office-shell .sidebar-item[aria-current='page'] > span[aria-hidden='true'] { color: inherit; }
+}
+
+.sign-in-office { background: var(--c-bg); }
+.sign-in-office .sign-in-intro {
+  background: var(--office-highlight);
+  color: var(--c-text);
+}
+.sign-in-office :is(.sign-in-brand, .sign-in-door) { color: var(--office-on-accent); }
+.sign-in-office .sign-in-features li span {
+  border-color: var(--office-highlight-border);
+  background: var(--c-primary-soft);
+  color: var(--office-on-accent);
+}
+.sign-in-office .sign-in-methods { background: var(--c-primary-soft); }
+
+.office-overview { gap: var(--space-4); }
+.office-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+.office-heading h1 { min-width: 0; }
+.office-shortcuts { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.office-shortcuts a {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  min-height: 44px;
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius-md);
+  background: var(--c-surface);
+  color: var(--c-primary);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+  text-decoration: none;
+}
+.office-shortcuts a:hover { background: var(--c-primary-soft); }
+.office-shortcut-icon { color: var(--office-on-accent); }
+
 .office-privacy-note {
   max-inline-size: 70ch;
   margin-block-start: var(--space-4);
@@ -158,7 +158,41 @@
   border-radius: var(--radius-lg);
   background: var(--c-surface);
 }
-.office-sections .btn { min-height: 44px; }
+.office-sections .btn { min-height: 44px; color: var(--c-text-muted); }
+.office-sections .btn[aria-pressed='true'] {
+  background: var(--c-primary-soft);
+  color: var(--c-primary);
+  box-shadow: inset 0 -2px var(--c-primary);
+}
+
+.staff-card .card-header {
+  margin: calc(-1 * var(--card-padding)) calc(-1 * var(--card-padding)) var(--space-3);
+  padding: var(--space-3) var(--card-padding);
+  border-bottom: 1px solid var(--office-highlight-border);
+  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+  background: var(--office-highlight);
+}
+.staff-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  margin: 0 0 var(--space-3);
+}
+.staff-summary > div {
+  display: flex;
+  gap: var(--space-1);
+  align-items: baseline;
+}
+.staff-summary dt {
+  color: var(--c-text-muted);
+  font-size: var(--text-sm);
+}
+.staff-summary dd {
+  margin: 0;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-bold);
+  font-variant-numeric: tabular-nums;
+}
 
 .staff-roster-head { display: none; }
 .staff-roster-list { display: grid; gap: var(--space-3); margin: 0; padding: 0; list-style: none; }
@@ -174,7 +208,19 @@
   border-radius: var(--radius-md);
   overflow-wrap: anywhere;
 }
-.staff-name { grid-area: name; }
+.staff-row:not(:has(.staff-actions)) { grid-template-areas: 'name name' 'role status' 'allowance allowance'; }
+.staff-name { grid-area: name; display: flex; align-items: flex-start; gap: var(--space-3); }
+.staff-name > div { min-width: 0; }
+.staff-avatar {
+  display: grid;
+  place-items: center;
+  flex: 0 0 2.25rem;
+  height: 2.25rem;
+  border-radius: var(--radius-md);
+  background: var(--c-primary-soft);
+  color: var(--c-primary);
+  font-weight: var(--weight-bold);
+}
 .staff-role { grid-area: role; }
 .staff-status { grid-area: status; }
 .staff-allowance { grid-area: allowance; }
@@ -188,10 +234,12 @@
 .staff-allowance .btn, .staff-actions .btn { min-height: 44px; }
 .staff-allowance .btn { display: flex; width: fit-content; padding-inline: var(--space-2); }
 .staff-dialog-actions { justify-content: flex-end; }
-.staff-row:not(:has(.staff-actions)) { grid-template-areas: 'name name' 'role status' 'allowance allowance'; }
 
-@media (min-width: 900px) {
-  .staff-roster { --staff-columns: minmax(0, 1.5fr) minmax(0, 0.85fr) minmax(0, 0.8fr) minmax(0, 0.9fr) minmax(0, 1.2fr); }
+/* The roster needs more room than the navigation breakpoint provides. */
+@media (min-width: 1100px) {
+  .staff-roster {
+    --staff-columns: minmax(0, 1.6fr) minmax(0, 0.85fr) minmax(0, 0.9fr) minmax(0, 1fr) minmax(0, 1.35fr);
+  }
   .staff-roster-head, .staff-row {
     display: grid;
     grid-template-columns: var(--staff-columns);
@@ -200,7 +248,7 @@
   }
   .staff-roster-head {
     border-radius: var(--radius-md);
-    background: var(--c-surface-sunken);
+    background: var(--office-chrome);
     color: var(--c-text-muted);
     font-size: var(--text-sm);
     font-weight: var(--weight-semibold);
@@ -214,6 +262,7 @@
     border-radius: 0;
     font-size: var(--text-sm);
   }
+  .staff-row:last-child { border-bottom: 0; padding-bottom: 0; }
   .staff-field-label { display: none; }
   .staff-allowance .btn, .staff-actions .btn { min-height: 36px; padding-inline: var(--space-1); }
 }

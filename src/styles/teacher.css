@@ -1,0 +1,161 @@
+/*
+ * Teaching uses a powder blue palette. The shell and teacher
+ * sign-in own the screen tokens so shared office, projector and print views
+ * keep their own palettes.
+ */
+@media screen {
+  .teacher-shell, .sign-in-teacher, [data-door='teacher'] .onboarding {
+    --c-bg: #f4fafd;
+    --c-surface-sunken: #eaf4f8;
+    --c-primary: #255e7c;
+    --c-primary-hover: #1d4c65;
+    --c-primary-soft: #cde8f1;
+    --c-focus: var(--c-primary);
+    --c-text: #20333e;
+    --c-text-muted: #425d6d;
+    --c-text-faint: #425d6d;
+    --c-border: #cddfe7;
+    --c-border-strong: #718a99;
+    --teacher-chrome: #e4f3f8;
+    --teacher-highlight: #dceff5;
+    --teacher-highlight-border: #b0d9e7;
+    --teacher-on-accent: #214e65;
+    --header-height: 64px;
+    --shadow-sm: 0 1px 2px rgb(32 51 62 / 0.04);
+  }
+
+  .teacher-shell { background: var(--c-bg); }
+  .teacher-shell .app-header {
+    padding-block: var(--space-2);
+    background: var(--teacher-chrome);
+  }
+  .teacher-shell .app-brand { gap: var(--space-3); }
+  .teacher-shell .app-brand-mark {
+    width: 2.5rem;
+    height: 2.5rem;
+    background: var(--c-primary-soft);
+    color: var(--teacher-on-accent);
+    font-size: var(--text-base);
+  }
+  .teacher-shell .app-brand-door {
+    display: block;
+    margin-top: 2px;
+    color: var(--c-text-muted);
+    font-size: var(--text-xs);
+    font-weight: var(--weight-medium);
+  }
+  .teacher-settings-link { border-color: var(--c-border); }
+  .teacher-settings-link[aria-current='page'] { background: var(--c-primary-soft); }
+
+  .teacher-shell .app-main {
+    width: 100%;
+    max-width: 92rem;
+    margin-inline: auto;
+  }
+  .teacher-shell .app-main > .stack > .row-between:has(h1:not(.sr-only)) {
+    padding-bottom: var(--space-4);
+    border-bottom: 1px solid var(--c-border);
+  }
+  .teacher-shell .card { border-radius: var(--radius-lg); }
+  .teacher-shell .card-title { letter-spacing: -0.025em; }
+
+  .teacher-shell .tabbar { background: var(--teacher-chrome); }
+  .teacher-shell .tabbar-item {
+    padding-inline: 2px;
+    font-size: clamp(0.625rem, 2.9vw, 0.75rem);
+    text-align: center;
+  }
+  .teacher-shell .tabbar-item[aria-current='page'] {
+    background: var(--c-primary-soft);
+    color: var(--teacher-on-accent);
+  }
+
+  .sign-in-teacher { background: var(--c-bg); }
+  .sign-in-teacher .sign-in-intro {
+    background: var(--teacher-highlight);
+    color: var(--c-text);
+  }
+  .sign-in-teacher :is(.sign-in-brand, .sign-in-door) { color: var(--teacher-on-accent); }
+  .sign-in-teacher .sign-in-features li span {
+    border-color: var(--teacher-highlight-border);
+    background: var(--c-primary-soft);
+    color: var(--teacher-on-accent);
+  }
+  .sign-in-teacher .sign-in-methods { background: var(--c-primary-soft); }
+
+  [data-door='teacher'] .onboarding > :first-child {
+    padding: var(--space-4) var(--workspace-gap);
+    border: 1px solid var(--teacher-highlight-border);
+    border-radius: var(--radius-lg);
+    background: var(--teacher-highlight);
+  }
+
+  .teacher-shell .today-period-count {
+    padding: 3px var(--space-3);
+    border: 0;
+    border-radius: var(--radius-pill);
+    background: var(--c-primary-soft);
+    color: var(--teacher-on-accent);
+    font-weight: var(--weight-semibold);
+  }
+  .teacher-shell .today-lead {
+    background: var(--teacher-highlight);
+    border: 1px solid var(--teacher-highlight-border);
+    border-radius: var(--radius-lg);
+  }
+  .teacher-shell .today-phase-label {
+    padding: 2px var(--space-2);
+    border-radius: var(--radius-sm);
+    background: var(--c-primary-soft);
+  }
+  .teacher-shell .today-period-clock {
+    background: var(--teacher-chrome);
+    border-color: var(--teacher-highlight-border);
+  }
+  .teacher-shell .today-timetable .card-header {
+    margin: calc(-1 * var(--card-padding)) calc(-1 * var(--card-padding)) var(--space-3);
+    padding: var(--space-2) var(--card-padding);
+    border-bottom: 1px solid var(--c-border);
+    border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+    background: var(--teacher-chrome);
+  }
+
+  .teacher-shell .teacher-destinations {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr));
+    gap: var(--space-2);
+  }
+  .teacher-shell .more-row {
+    grid-template-columns: 2.25rem minmax(0, 1fr);
+    border: 1px solid var(--c-border);
+    overflow-wrap: anywhere;
+  }
+  .teacher-shell .more-icon {
+    display: grid;
+    place-items: center;
+    height: 2.25rem;
+    border-radius: var(--radius-md);
+    background: var(--c-primary-soft);
+    color: var(--teacher-on-accent);
+  }
+  .teacher-shell .section-editor-header { background: var(--c-primary-soft); }
+}
+
+@media screen and (min-width: 900px) {
+  .teacher-shell .app-sidebar {
+    padding: var(--space-4) var(--space-3);
+    background: var(--teacher-chrome);
+  }
+  .teacher-shell .sidebar-item {
+    margin-bottom: var(--space-1);
+    color: var(--c-text-muted);
+  }
+  .teacher-shell .sidebar-item > span[aria-hidden='true'] { background: transparent; }
+  .teacher-shell .sidebar-item[aria-current='page'] { color: var(--teacher-on-accent); }
+  .teacher-shell .sidebar-item[aria-current='page'] > span[aria-hidden='true'] { color: inherit; }
+  .teacher-shell .sidebar-group-label {
+    margin: var(--space-3) var(--space-3) var(--space-1);
+    padding: var(--space-3) 0 var(--space-1);
+    border-top: 1px solid var(--c-border);
+  }
+}

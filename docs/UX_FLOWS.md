@@ -42,8 +42,10 @@ the primary links move to the bottom tab bar on phones.
 **Assistant chat.** The launcher starts in the lower-right corner of Teaching,
 above the phone tab bar. Drag it with a mouse or by touch, move it with the
 arrow keys while it has focus, or press Home to restore the corner. The browser
-keeps the position across routes and reloads. When the panel opens, focus moves
-into it. Escape or Close returns focus to the launcher.
+keeps the position across routes and reloads. On phones and in the installed
+PWA, chat opens full-screen with a visible Close button. On wider browser
+windows it opens beside the launcher. Escape or Close returns focus to the
+launcher. Reopening the chat keeps the conversation for the current session.
 
 **Offline banner.** `role="status"`, amber, reading: "You are offline. Downloaded lessons and
 quizzes still open; anything that needs the internet is marked." It appears and disappears from

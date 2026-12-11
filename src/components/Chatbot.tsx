@@ -31,7 +31,7 @@
  * simply answered wrongly, which cost a question out of the same allowance.
  */
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, PointerEvent, ReactNode } from 'react';
 import { api, newIdempotencyKey } from '../lib/api.js';
 import { AiProviderPicker, useAiProvider } from './AiProviderPicker.js';
@@ -59,7 +59,10 @@ interface ChatPosition {
 
 const DEFAULT_CHAT_POSITION: ChatPosition = { x: 1, y: 1 };
 const CHAT_POSITION_KEY = 'lessonwell.chatPosition';
+const FULL_SCREEN_CHAT_QUERY =
+  '(max-width: 899px), (display-mode: standalone), (display-mode: fullscreen), (display-mode: minimal-ui)';
 const DRAG_THRESHOLD = 6;
+const TOUCH_DRAG_THRESHOLD = 14;
 const CHAT_MOVE_KEYS: Readonly<Record<string, ChatPosition | undefined>> = {
   ArrowUp: { x: 0, y: -1 },
   ArrowDown: { x: 0, y: 1 },
@@ -244,6 +247,7 @@ function findHelp(question: string): string | null {
 export function Chatbot(): ReactNode {
   const { phase, language, online } = useAppState();
   const [open, setOpen] = useState(false);
+  const [fullScreen, setFullScreen] = useState(() => window.matchMedia(FULL_SCREEN_CHAT_QUERY).matches);
   // A fraction of the usable space follows the screen through resize and rotation.
   const [position, setPosition] = useState(loadChatPosition);
   const dragRef = useRef<ChatDrag | null>(null);
@@ -260,9 +264,10 @@ export function Chatbot(): ReactNode {
   const [attempt, setAttempt] = useState<ChatAttempt | null>(null);
   const [busy, setBusy] = useState(false);
   const bubbleRef = useRef<HTMLButtonElement | null>(null);
-  const panelRef = useRef<HTMLElement | null>(null);
+  const panelRef = useRef<HTMLDialogElement | null>(null);
   const questionRef = useRef<HTMLInputElement | null>(null);
-  const endRef = useRef<HTMLDivElement | null>(null);
+  const contentRef = useRef<HTMLDivElement | null>(null);
+  const logRef = useRef<HTMLDivElement | null>(null);
   const nextId = useRef(1);
   /*
    * A ref, not the `busy` state, because `setBusy(true)` is asynchronous:
@@ -288,32 +293,94 @@ export function Chatbot(): ReactNode {
   const { providers, provider, selectProvider } = useAiProvider(open && canAskAi);
 
   useEffect(() => {
-    if (open) endRef.current?.scrollIntoView({ block: 'end' });
-  }, [turns, attempt, open]);
+    const media = window.matchMedia(FULL_SCREEN_CHAT_QUERY);
+    const update = (): void => setFullScreen(media.matches);
+    update();
+    if (typeof media.addEventListener === 'function') {
+      media.addEventListener('change', update);
+      return () => media.removeEventListener('change', update);
+    }
+    media.addListener(update);
+    return () => media.removeListener(update);
+  }, []);
 
-  useEffect(() => {
-    if (open) panelRef.current?.focus({ preventScroll: true });
-  }, [open]);
+  useLayoutEffect(() => {
+    const panel = panelRef.current;
+    if (!open || !panel) return;
 
-  /*
-   * Escape closes, and focus returns to the bubble.
-   *
-   * Deliberately NOT a focus trap, unlike `Dialog`: this is a non-modal
-   * popover over a page that stays usable, so trapping would be wrong. But a
-   * keyboard user still needs a way out, and without the restore, closing
-   * drops focus to <body> and they lose their place.
-   */
+    // Switching presentation keeps the same conversation and focused control.
+    const focused = document.activeElement;
+    const focusedControl = focused instanceof HTMLElement && panel.contains(focused) ? focused : null;
+    if (panel.open) {
+      if (typeof panel.close === 'function') panel.close();
+      else panel.removeAttribute('open');
+    }
+    if (fullScreen && typeof panel.showModal === 'function') {
+      panel.showModal();
+    } else {
+      // An open dialog still renders in older embedded browsers without the modal API.
+      panel.setAttribute('open', '');
+    }
+    (focusedControl ?? panel.querySelector('button'))?.focus({ preventScroll: true });
+
+    // On-screen keyboards can shrink the visual viewport without changing the
+    // layout viewport. Follow it so the composer does not sit behind the keyboard.
+    if (!fullScreen) return;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const viewport = window.visualViewport;
+    const updateViewport = (): void => {
+      panel.style.setProperty('--chat-viewport-top', `${viewport?.offsetTop ?? 0}px`);
+      panel.style.setProperty('--chat-viewport-left', `${viewport?.offsetLeft ?? 0}px`);
+      panel.style.setProperty('--chat-viewport-width', `${viewport?.width ?? window.innerWidth}px`);
+      panel.style.setProperty('--chat-viewport-height', `${viewport?.height ?? window.innerHeight}px`);
+    };
+    updateViewport();
+    window.addEventListener('resize', updateViewport);
+    viewport?.addEventListener('resize', updateViewport);
+    viewport?.addEventListener('scroll', updateViewport);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      window.removeEventListener('resize', updateViewport);
+      viewport?.removeEventListener('resize', updateViewport);
+      viewport?.removeEventListener('scroll', updateViewport);
+    };
+  }, [available, fullScreen, open]);
+
   useEffect(() => {
     if (!open) return;
+    const scroller = fullScreen ? contentRef.current : logRef.current;
+    if (scroller) scroller.scrollTop = turns.length || attempt ? scroller.scrollHeight : 0;
+  }, [attempt, fullScreen, open, turns]);
+
+  const closeChat = (): void => {
+    const panel = panelRef.current;
+    if (typeof panel?.close === 'function') panel.close();
+    else panel?.removeAttribute('open');
+    setOpen(false);
+    bubbleRef.current?.focus({ preventScroll: true });
+  };
+
+  useEffect(() => {
+    const panel = panelRef.current;
+    if (!open || !panel || (fullScreen && typeof panel.showModal === 'function')) return;
     const onKey = (event: KeyboardEvent): void => {
       if (event.key === 'Escape') {
-        setOpen(false);
-        bubbleRef.current?.focus();
+        closeChat();
+      } else if (fullScreen && event.key === 'Tab') {
+        const controls = panel.querySelectorAll<HTMLElement>('button:enabled, input:enabled, select:enabled');
+        const first = controls[0];
+        const last = controls[controls.length - 1];
+        if (!panel.contains(document.activeElement) ||
+            (event.shiftKey ? document.activeElement === first : document.activeElement === last)) {
+          event.preventDefault();
+          (event.shiftKey ? last : first)?.focus();
+        }
       }
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [open]);
+  }, [fullScreen, open]);
 
   if (!available) return null;
 
@@ -397,18 +464,26 @@ export function Chatbot(): ReactNode {
       travel: getChatTravel(event.currentTarget),
       moved: false,
     };
-    event.currentTarget.setPointerCapture(event.pointerId);
   };
 
   const moveDrag = (event: PointerEvent<HTMLButtonElement>): void => {
     const drag = dragRef.current;
     if (!drag || drag.id !== event.pointerId) return;
-    if (!drag.moved && Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) < DRAG_THRESHOLD) return;
-    drag.moved = true;
+    if (!drag.moved) {
+      // A finger usually shifts a few pixels while tapping. Start a drag only
+      // after deliberate movement and leave ordinary clicks to the button.
+      const threshold = event.pointerType === 'touch' ? TOUCH_DRAG_THRESHOLD : DRAG_THRESHOLD;
+      if (Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) < threshold) return;
+      drag.moved = true;
+      event.currentTarget.setPointerCapture(event.pointerId);
+    }
     setPosition(getDragPosition(drag, event));
   };
 
   const finishDrag = (event: PointerEvent<HTMLButtonElement>): void => {
+    // Touch can implicitly capture the icon first. Moving capture to the
+    // button bubbles a loss from the icon while the drag is still active.
+    if (event.type === 'lostpointercapture' && event.target !== event.currentTarget) return;
     const drag = dragRef.current;
     if (!drag || drag.id !== event.pointerId) return;
     dragRef.current = null;
@@ -446,6 +521,7 @@ export function Chatbot(): ReactNode {
         type="button"
         className="chat-bubble"
         aria-expanded={open}
+        aria-haspopup="dialog"
         aria-controls={open ? 'chat-panel' : undefined}
         aria-label={open ? 'Close the assistant' : 'Ask the assistant'}
         aria-describedby="chat-move-instructions"
@@ -457,7 +533,10 @@ export function Chatbot(): ReactNode {
         onLostPointerCapture={finishDrag}
         onKeyDown={moveWithKeys}
         onClick={(event) => {
-          if (!suppressClick.current || event.detail === 0) setOpen((value) => !value);
+          if (!suppressClick.current || event.detail === 0) {
+            if (open) closeChat();
+            else setOpen(true);
+          }
           suppressClick.current = false;
         }}
       >
@@ -467,12 +546,18 @@ export function Chatbot(): ReactNode {
         Drag or use the arrow keys to move. Press Home to return to the lower corner.
       </span>
       {open ? (
-        <section
+        <dialog
           ref={panelRef}
           id="chat-panel"
           className="chat-panel"
+          data-full-screen={fullScreen ? '' : undefined}
+          role="dialog"
           aria-label="Assistant"
-          tabIndex={-1}
+          aria-modal={fullScreen || undefined}
+          onCancel={(event) => {
+            event.preventDefault();
+            closeChat();
+          }}
         >
           <header className="chat-head">
             <div>
@@ -484,135 +569,133 @@ export function Chatbot(): ReactNode {
             <button
               type="button"
               className="chat-close"
-              onClick={() => {
-                setOpen(false);
-                bubbleRef.current?.focus();
-              }}
+              onClick={closeChat}
             >
               <span aria-hidden="true">✕</span>
-              <span className="sr-only">Close</span>
+              Close
             </button>
           </header>
 
-          <div className="chat-controls">
-            <div className="chat-modes" role="group" aria-label="What to ask about">
-              <button
-                type="button"
-                className={`chat-mode ${effectiveMode === 'teaching' ? 'is-on' : ''}`}
-                disabled={!canAskAi}
-                title={canAskAi ? undefined : 'Needs a connection'}
-                onClick={() => setMode('teaching')}
-              >
-                Teaching
-              </button>
-              <button
-                type="button"
-                className={`chat-mode ${effectiveMode === 'help' ? 'is-on' : ''}`}
-                onClick={() => setMode('help')}
-              >
-                Using LessonWell
-              </button>
+          <div ref={contentRef} className="chat-content">
+            <div className="chat-controls">
+              <div className="chat-modes" role="group" aria-label="What to ask about">
+                <button
+                  type="button"
+                  className={`chat-mode ${effectiveMode === 'teaching' ? 'is-on' : ''}`}
+                  disabled={!canAskAi}
+                  title={canAskAi ? undefined : 'Needs a connection'}
+                  onClick={() => setMode('teaching')}
+                >
+                  Teaching
+                </button>
+                <button
+                  type="button"
+                  className={`chat-mode ${effectiveMode === 'help' ? 'is-on' : ''}`}
+                  onClick={() => setMode('help')}
+                >
+                  Using LessonWell
+                </button>
+              </div>
+
+              {effectiveMode === 'teaching' ? (
+                <label className="chat-style">
+                  <span className="sr-only">Answer language</span>
+                  <select
+                    value={style}
+                    onChange={(event) => setStyle(event.target.value as ChatStyle)}
+                  >
+                    {CHAT_STYLES.map((value) => (
+                      <option key={value} value={value}>
+                        {CHAT_STYLE_LABELS[value]}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ) : null}
             </div>
 
             {effectiveMode === 'teaching' ? (
-              <label className="chat-style">
-                <span className="sr-only">Answer language</span>
-                <select
-                  value={style}
-                  onChange={(event) => setStyle(event.target.value as ChatStyle)}
-                >
-                  {CHAT_STYLES.map((value) => (
-                    <option key={value} value={value}>
-                      {CHAT_STYLE_LABELS[value]}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            ) : null}
-          </div>
-
-          {effectiveMode === 'teaching' ? (
-            <div className="chat-controls chat-model">
-              <AiProviderPicker
-                label="Chat model"
-                providers={providers}
-                provider={provider}
-                onSelect={selectProvider}
-                disabled={busy}
-              />
-            </div>
-          ) : null}
-
-          {/* Announced to a screen reader as answers arrive; without this the
-              user gets silence after sending. */}
-          <div className="chat-log" role="log" aria-live="polite" aria-busy={busy}>
-            {turns.length === 0 && !attempt ? (
-              <div className="chat-empty">
-                <p className="chat-greeting">
-                  {effectiveMode === 'help'
-                    ? 'Ask me how something works.'
-                    : 'Ask me anything about teaching your class.'}
-                </p>
-                <p className="chat-hint">
-                  You can type in English, Telugu or Tenglish.
-                </p>
-                <div className="chat-chips">
-                  {(effectiveMode === 'help'
-                    ? HELP.slice(0, 4).map((h) => h.question)
-                    : [
-                        'How do I explain fractions to Class 5?',
-                        'Give me a 5-minute warm-up for Class 7 science',
-                        'Why do pupils confuse area and perimeter?',
-                      ]
-                  ).map((chip) => (
-                    <button
-                      key={chip}
-                      type="button"
-                      className="chat-chip"
-                      disabled={busy}
-                      onClick={() => void ask(chip)}
-                    >
-                      {chip}
-                    </button>
-                  ))}
-                </div>
+              <div className="chat-controls chat-model">
+                <AiProviderPicker
+                  label="Chat model"
+                  providers={providers}
+                  provider={provider}
+                  onSelect={selectProvider}
+                  disabled={busy}
+                />
               </div>
-            ) : (
-              turns.map((turn) => (
-                <div key={turn.id} className={`chat-turn chat-turn-${turn.from}`}>
-                  <p className="chat-text">{turn.text}</p>
-                  {turn.mode === 'help' && turn.from === 'assistant' ? (
-                    <p className="chat-meta">Answered without using the AI</p>
-                  ) : null}
-                </div>
-              ))
-            )}
-            {attempt ? (
-              <>
-                <div className="chat-turn chat-turn-teacher">
-                  <p className="chat-text">{attempt.request.question}</p>
-                </div>
-                {attempt.error ? (
-                  <div className="chat-turn chat-turn-assistant">
-                    <p className="chat-text">{attempt.error}</p>
-                    {effectiveMode === 'teaching' ? (
-                      <button
-                        type="button"
-                        className="btn btn-secondary"
-                        onClick={() => {
-                          questionRef.current?.focus({ preventScroll: true });
-                          void sendTeachingRequest(attempt.request);
-                        }}
-                      >
-                        Retry question
-                      </button>
-                    ) : null}
-                    <p className="chat-meta">Using LessonWell still works without AI.</p>
-                  </div>
-                ) : <p className="chat-thinking">Thinking…</p>}
-              </>
             ) : null}
-            <div ref={endRef} />
+
+            {/* Announced to a screen reader as answers arrive; without this the
+                user gets silence after sending. */}
+            <div ref={logRef} className="chat-log" role="log" aria-live="polite" aria-busy={busy}>
+              {turns.length === 0 && !attempt ? (
+                <div className="chat-empty">
+                  <p className="chat-greeting">
+                    {effectiveMode === 'help'
+                      ? 'Ask me how something works.'
+                      : 'Ask me anything about teaching your class.'}
+                  </p>
+                  <p className="chat-hint">
+                    You can type in English, Telugu or Tenglish.
+                  </p>
+                  <div className="chat-chips">
+                    {(effectiveMode === 'help'
+                      ? HELP.slice(0, 4).map((h) => h.question)
+                      : [
+                          'How do I explain fractions to Class 5?',
+                          'Give me a 5-minute warm-up for Class 7 science',
+                          'Why do pupils confuse area and perimeter?',
+                        ]
+                    ).map((chip) => (
+                      <button
+                        key={chip}
+                        type="button"
+                        className="chat-chip"
+                        disabled={busy}
+                        onClick={() => void ask(chip)}
+                      >
+                        {chip}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ) : (
+                turns.map((turn) => (
+                  <div key={turn.id} className={`chat-turn chat-turn-${turn.from}`}>
+                    <p className="chat-text">{turn.text}</p>
+                    {turn.mode === 'help' && turn.from === 'assistant' ? (
+                      <p className="chat-meta">Answered without using the AI</p>
+                    ) : null}
+                  </div>
+                ))
+              )}
+              {attempt ? (
+                <>
+                  <div className="chat-turn chat-turn-teacher">
+                    <p className="chat-text">{attempt.request.question}</p>
+                  </div>
+                  {attempt.error ? (
+                    <div className="chat-turn chat-turn-assistant">
+                      <p className="chat-text">{attempt.error}</p>
+                      {effectiveMode === 'teaching' ? (
+                        <button
+                          type="button"
+                          className="btn btn-secondary"
+                          onClick={() => {
+                            questionRef.current?.focus({ preventScroll: true });
+                            void sendTeachingRequest(attempt.request);
+                          }}
+                        >
+                          Retry question
+                        </button>
+                      ) : null}
+                      <p className="chat-meta">Using LessonWell still works without AI.</p>
+                    </div>
+                  ) : <p className="chat-thinking">Thinking…</p>}
+                </>
+              ) : null}
+            </div>
           </div>
 
           <form
@@ -636,7 +719,7 @@ export function Chatbot(): ReactNode {
               <span className="sr-only">Send</span>
             </button>
           </form>
-        </section>
+        </dialog>
       ) : null}
     </div>
   );

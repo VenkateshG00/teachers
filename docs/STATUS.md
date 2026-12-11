@@ -1,7 +1,8 @@
 # Implementation status
 
-**Last updated:** 2026-12-11. The audit fixes below are deployed; their signed-in
-behaviour has not been checked on the live site. Earlier deployment checks record their date and revision separately.
+**Last updated:** 2026-12-11. The teaching and school office redesigns are verified locally.
+The audit fixes below are deployed. Their signed-in behaviour has not been
+checked on the live site.
 
 This document separates four different things, because conflating them is how a
 project comes to look finished and is not:
@@ -19,6 +20,115 @@ test, the test is named.
 ---
 
 ## 1. Verification actually performed
+
+### Floating assistant touch and browser compatibility · 2026-12-11
+
+- **Reproduced and fixed.** A 7px touch movement could be read as a drag.
+  Full-screen chat also failed when the browser lacked `showModal()`.
+  Small movements now open the chat, deliberate drags still move the launcher,
+  and the full-screen fallback works without the native modal methods.
+- **Verified locally.** `npm run verify` passed all 1174 tests, lint, both
+  TypeScript projects and the production build. Mocked Chromium checked taps,
+  deliberate drag, fallback mode, Close, Escape and conversation retention.
+  A separate Chromium check opened and closed chat by touch after a reload
+  controlled by the actual local service worker.
+- **Pending live verification.** The fix is undeployed. The installed app on
+  a physical phone was outside the verification run.
+
+### Full-screen floating assistant · 2026-12-11
+
+- **Implemented.** The floating assistant opens in a full-screen dialog in
+  the installed PWA and on narrow screens. Close and Escape return focus to
+  the launcher. Reopening retains the conversation for the current session.
+- **Verified locally.** `npm run verify` passed all 1174 tests and the production
+  build. The mocked Chromium chat regression passed against the local
+  preview. Additional Chromium checks exercised a 320px-wide viewport,
+  simulated standalone mode and a simulated keyboard resize.
+- **Pending live verification.** The update is undeployed. A physical device
+  running the installed PWA and its on-screen keyboard was outside the check.
+
+### Compact Teaching Today layout · 2026-12-11
+
+- **Implemented.** Today uses a compact status strip when there is no current
+  or next period. Due now and the board quote sit beside the desktop timetable.
+  Planning tools sit below, and on phones Due now comes before the timetable.
+- **Verified locally.** `npm run verify` passed lint, both TypeScript projects,
+  all 1174 tests, and the production build. Mocked Chromium checks covered five
+  widths. With three periods and two due tasks, both Due now and the quote fit
+  in the initial 1440 × 960 desktop viewport. An eight-period fixture confirmed
+  that a long timetable leaves the quote directly below the tasks. The local
+  preview serves the new layout.
+- **Pending live verification.** The layout is undeployed. Production data and
+  physical devices were outside the verification run.
+
+### Teaching powder blue theme · 2026-12-11
+
+- **Implemented.** Powder blue replaces light orange in the Teaching screen
+  palette, with deeper blue for actions and focus indicators.
+- **Verified locally.** `npm run verify` passed all 1174 tests and the production
+  build. Mocked Chromium checks passed at five widths and confirmed the theme
+  and status colours. The local preview serves the new Teaching stylesheet.
+- **Pending live verification.** The theme is undeployed. Live sign-in and
+  physical-device appearance were outside the verification run.
+
+### Teaching light orange theme · 2026-12-11
+
+- **Implemented.** Teaching uses light peach surfaces and burnt-orange actions
+  across the workspace, sign-in and onboarding. Status badges use the shared
+  status colours.
+- **Verified locally.** `npm run verify` passed all 1174 tests, lint, both
+  TypeScript projects and the production build. Mocked Chromium checks
+  confirmed the Teaching palette and green Ready badge, and exercised both
+  workspaces at five widths. The local preview serves the updated stylesheet.
+- **Pending live verification.** The theme is undeployed. Live sign-in and
+  physical-device appearance were outside the verification run.
+
+### Stitch colour and layout pass · 2026-12-11
+
+- **Implemented.** Applied the recoloured Stitch designs to LessonWell's native
+  components. Teaching uses muted teal and a full-width next-period card.
+  School Office uses slate-indigo and a compact roster heading. Existing
+  routes, role checks, API calls, and action handlers were preserved.
+- **Verified locally.** `npm run verify` passed all 1174 tests, lint, both TypeScript
+  projects and the production build. Mocked Chromium checks passed at 320, 390,
+  900, 1100 and 1440px in both workspaces. Checks included opening Class Mode
+  from Today, advancing a slide, selecting a period in Planner, switching office
+  sections, and opening and dismissing staff dialogs. The browser checks made
+  no write requests. The running local preview serves the new styles at both routes.
+- **Pending live verification.** The updates are undeployed. Production sign-in,
+  real writes, print output, and physical-device behaviour were outside the run.
+
+### Teaching workspace redesign · 2026-12-11
+
+- **Implemented in the first pass.** Updated the teaching palette, desktop rail, phone navigation,
+  sign-in and shared screen styling. Today pairs the next period with the
+  timetable and groups planning shortcuts, preparation, due tasks and the
+  board quote. More uses a responsive grid of destination cards.
+- **Verified locally.** `npm run verify` exited 0 with lint, both TypeScript
+  projects, 1174 tests across 49 files, and the production build. Chromium
+  checked Today for page overflow at 320, 390, 900, 1100 and 1440px. Mock
+  responses supported checks of navigation, Planner selection from Today,
+  the empty and error states, and sign-in method switching. Office browser
+  checks passed on the same build. Both browser runs made no write requests.
+  The local preview served the current build at `/` and `/office`.
+- **Pending live verification.** The redesign is undeployed. Live accounts,
+  real writes, physical devices, projector display and print output were
+  outside the verification run.
+
+### School office redesign · 2026-12-11
+
+- **Implemented.** Updated the office sign-in, navigation and shared office
+  styling. The staff overview shows status counts and uses a column layout at
+  wider widths and staff cards on smaller screens.
+- **Verified locally.** `npm run verify` exited 0 with lint, both TypeScript
+  projects, 1174 tests across 49 files, and the production build. Chromium
+  checked for page overflow at 320, 390, 900, 1100 and 1440px. Mock responses
+  supported checks of the office sign-in, navigation, administration sections,
+  roster counts, role-specific controls, and keyboard interaction with the staff
+  dialogs. The browser checks made no write requests.
+- **Pending live verification.** The redesign is undeployed. Signed-in
+  production behaviour, real data changes and physical devices were outside the
+  verification run.
 
 ### Audit fixes · 2026-12-11
 

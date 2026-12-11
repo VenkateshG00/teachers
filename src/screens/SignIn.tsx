@@ -89,7 +89,7 @@ export function SignInScreen({ door = 'teacher' }: { door?: Door }): ReactNode {
   };
 
   return (
-    <main className="auth-screen sign-in">
+    <main className={`auth-screen sign-in sign-in-${door}`}>
       <div className="sign-in-layout">
         <section className="sign-in-intro" aria-labelledby="sign-in-heading">
           <div className="sign-in-brand app-brand">

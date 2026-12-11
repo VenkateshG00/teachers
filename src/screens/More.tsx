@@ -112,7 +112,7 @@ export function MoreScreen(): ReactNode {
       <h1>More</h1>
 
       <Card title="Your work">
-        <nav className="stack-sm" aria-label="More destinations">
+        <nav className="teacher-destinations" aria-label="More destinations">
           {WORK.map((item) => (
             <Link key={item.to} to={item.to} className="more-row">
               <span className="more-icon" aria-hidden="true">

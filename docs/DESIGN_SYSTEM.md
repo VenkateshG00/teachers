@@ -2,13 +2,13 @@
 
 This document records the design system as implemented. Every value below is taken from
 [src/styles/tokens.css](../src/styles/tokens.css), [src/styles/base.css](../src/styles/base.css),
-[src/styles/app.css](../src/styles/app.css), [src/styles/office.css](../src/styles/office.css) and
-[src/styles/print.css](../src/styles/print.css), and
+[src/styles/app.css](../src/styles/app.css), [src/styles/office.css](../src/styles/office.css),
+[src/styles/teacher.css](../src/styles/teacher.css) and [src/styles/print.css](../src/styles/print.css), and
 every component behaviour from [src/components/ui.tsx](../src/components/ui.tsx) and
 [src/components/Diagram.tsx](../src/components/Diagram.tsx). Where something is defined but not
 yet used, it says so.
 
-[src/main.tsx](../src/main.tsx) imports tokens, base styles, app styles, office overrides,
+[src/main.tsx](../src/main.tsx) imports tokens, base styles, app styles, office and teacher overrides,
 and print styles in that order.
 
 ---
@@ -48,9 +48,9 @@ The principles the code actually enforces:
 ## 2. Brand
 
 The theme takes its cues from classroom materials. Warm paper and white cards support
-reading and editing, and ruled panels identify entry points and the office overview.
-Teacher green denotes teaching work. Slate blue denotes school administration. Both
-workspaces share the same page width, typography, spacing and component styles.
+reading and editing. The teaching workspace uses powder blue surfaces and deeper blue actions.
+The school office uses slate-indigo and blue-grey surfaces. Both use light navigation rails
+and share typography, status colours and component primitives.
 
 - **Name.** Configurable. `VITE_APP_NAME` is baked into the PWA manifest at build time
   ([vite.config.ts](../vite.config.ts)), `APP_NAME` is a Worker var
@@ -139,70 +139,60 @@ and the form sit side by side from 900px. Below that, a compact introduction sit
 the form. The password and sign-in-link buttons communicate the selected method with
 `aria-pressed`. The invitation notice follows the form.
 
-Page headings inherit `--text-page` in both workspaces. The school-office overview uses
-the slate-blue hero to make the timetable and cover routes immediately visible. The
-teacher sidebar and the office sidebar use the same active marker. On phones, the
-active tab also gets a tinted icon background. Projector and print surfaces have their
-own typography and presentation rules.
+Page headings inherit `--text-page` in both workspaces. The compact office heading sits
+beside shortcuts to the timetable and substitution when space permits. Office navigation
+has a light indigo rail on desktop and a fixed five-item bar on phones. The current link is
+marked with `aria-current` and a tinted background. Sign-in uses a tinted introduction panel
+in each workspace's accent.
 
-The staff roster aligns identity, role, status, allowance and actions in columns on
-desktop. Below 900px, each member is a card with visible field labels. A member's
-display name is the first line. The Owner edits an AI allowance in a labelled dialog
-with an explicit Save action. Roster controls reflect the same roles as the office API.
+The staff roster shows counts for active, invited and suspended staff using the loaded
+roster. Each member is a card with visible field labels below 1100px. At wider widths,
+identity, role, status, allowance and actions align in columns. The Owner edits an AI
+allowance in a labelled dialog with an explicit Save action. Roster controls reflect
+the same roles as the office API.
 
 ### The Today dashboard
 
-Today uses the teacher palette from [tokens.css](../src/styles/tokens.css). The page and cards
-use the shared background and surface tokens. The next-period card uses `--c-primary`,
-with an inset time panel in `--c-primary-hover`. The primary action uses the white surface
-with green text. The board quote uses the sunken surface, and the lesson status badges
-retain their shared ready and draft colours.
+Today uses the teaching palette from [teacher.css](../src/styles/teacher.css).
+The compact heading shows the date and scheduled period count. A full-width powder blue
+card highlights the current or next period, with its times, readiness and primary action.
+The timetable highlights the same period. Readiness badges use the shared status colours.
+When the teaching day is over or there are no periods scheduled, a compact status strip
+shows the message, tomorrow’s first start time when available, and the Planner link.
 
-The system sans and bundled Telugu face keep Today consistent with the editor. The page title
-scales from 30px to 42px, and the subject title scales from 28px to 36px. The header shows the
-teaching date and scheduled period count. The lead separates start and end times from the
-class and room details. Today fills the shared workspace. At the 900px navigation
-breakpoint, the timetable and lead grow with the available space, while planning and
-task cards share a column between 16rem and 32rem wide.
-On narrower screens, the cards stack in keyboard order and action rows wrap as needed.
-The next-period card puts its time panel beside the class details when its content fits
-in two columns, and stacks them on narrower cards.
-The shortcut card gives the recent draft a soft primary background. Planner uses
-the same colour to mark the period selected from Today and places its next action
-at the top of the week.
+From 900px, Due now and the board quote sit beside the timetable. The quote stays directly
+under Due now, even when the timetable is longer. Planning shortcuts and tomorrow’s
+preparation sit side by side below. On narrower screens the schedule summary is followed
+by Due now, the timetable, the board quote and the planning tools. The clock and actions
+wrap when space is limited.
+Planner marks today's date in powder blue and the selected period with its subject accent.
 The assistant floats over the teaching workspace. Its 56px button starts in
 the lower-right corner above the mobile tab bar. Teachers can drag the button or
 move it with the arrow keys while it has focus. Home restores its starting
 position. The browser remembers the position and scales it with the viewport.
-The panel opens beside the button within the usable screen area and uses a
-sheet on short screens. Opening it moves keyboard focus into the panel, and
-closing it returns focus to the button.
+The installed app and screens narrower than 900px open chat in a full-screen
+dialog. The header keeps a visible Close button, and the composer stays above
+the on-screen keyboard using the visual viewport. The conversation scrolls
+between them. A wider browser window opens chat beside the launcher. Focus
+moves into chat on open and returns to the launcher on close.
 
 ### The school office's palette
 
-The office at `/office` re-points the colour tokens under `[data-door='office']`
-([src/styles/office.css](../src/styles/office.css)) — the same mechanism `.class-mode` uses for
-a projector, so no component knows that two interfaces exist. Measured against the surfaces
-actually used:
+The office at `/office` overrides colour tokens under `[data-door='office']`
+([src/styles/office.css](../src/styles/office.css)). Shared components use the office palette
+on these routes, including in dialogs and on sign-in.
 
-| Token | Value | On | Ratio |
+| Colour | Value | Surface | Ratio |
 | --- | --- | --- | --- |
-| `--c-primary` | `#2c3e6b` | `#f7f8fb` background | 9.9:1 |
-| `--c-primary` with white text | `#2c3e6b` | white on it | 10.5:1 |
-| `--c-text` | `#191b22` | `#f7f8fb` | 16.2:1 |
-| `--c-text-muted` | `#555a68` | `#f7f8fb` | 6.5:1 |
-| `--c-accent` | `#8a4b16` | white surface | 6.8:1 |
-| `--c-info` | `#2a6f9e` | `#f7f8fb` | 5.9:1 |
-| `--c-text-faint` | `#626b7b` | `#f7f8fb` | 5.06:1 |
-| `--c-border-strong` | `#788498` | White fields | 3.78:1 |
+| Primary | `#4c5b86` | White | 6.67:1 |
+| Body text | `#212a3c` | `#f3f5fa` | 13.18:1 |
+| Secondary text | `#4f5d76` | `#f3f5fa` | 6.09:1 |
+| Input borders | `#74829d` | White | 3.87:1 |
+| Information text | `#146487` | `#e5f3fa` | 5.79:1 |
+| Selected navigation text | `#303d66` | `#dde4f5` | 8.31:1 |
 
-`--c-info` is re-pointed rather than inherited: the teacher app's `#1f4f7a` sits a few degrees
-from the office primary, so an info callout became indistinguishable from a primary action in
-the one interface whose premise is that colour tells you where you are.
-
-**Colour is not the only signal.** The office writes "School office" into its header and onto
-its sign-in page, because about one man in twelve has a colour vision deficiency and green
-versus slate blue is the axis most affected.
+The header and sign-in page both say “School office” so users can identify
+the workspace by text.
 
 ## 4. Typography
 
@@ -528,7 +518,7 @@ Specialised card-like surfaces, all in `app.css`:
 
 | Class | What it is |
 |---|---|
-| `.today-lead-period` | Today’s next-period card. Shared primary green and a 20px radius, with an inset time panel and a white primary action |
+| `.today-lead-period` | Today’s next-period card. A powder blue surface and an inset time panel, with a deep blue primary action |
 | `.period-row` | A tappable `<button>` as a three-column grid `76px 1fr auto` (time, title, badge). `.period-row-now` adds a 4px primary left border and a tinted background; `.period-row-cancelled` drops to 0.65 opacity and strikes the title through |
 | `.week-day` | A planner day cell; `.week-day-holiday` sits on the sunken surface |
 | `.today-quote` | The shared sunken surface with a card border |
@@ -566,17 +556,11 @@ is never trapped behind the bar.
 
 ### Desktop — a sidebar
 
-`.app-sidebar` is `display: none` by default and appears at `min-width: 900px` as a
-13rem grid column with a right border, at which point the tab bar is hidden. It holds the
-same five primary items, then a `Your work` group (Tasks, Downloads). The `School` group that
-used to follow it — four administration links, Super Admin only — is gone: because the sidebar
-only renders at 900px and up, those links left the administration area **unreachable on a
-phone** for the person whose whole job it is. They are now the school office at `/office`, which
-has its own sidebar and its own five-column tab bar, so the office works on a phone like
-anything else. `.sidebar-item` is a 44px-tall row of icon and label;
-hover is the sunken surface and `[aria-current='page']` is a soft primary background with
-primary text. `.sidebar-group-label` is uppercase `--text-xs` with `0.04em` letter-spacing in
-`--c-text-faint`.
+At 900px the 14rem teacher sidebar replaces the five-item phone bar. Today, Planner,
+Assistant, Resources and Review sit above the `Your work` group. A soft green background
+marks the current route against the lightly tinted rail. On phones, More groups secondary
+destinations in a list of cards with descriptions. The cards fill a responsive grid when
+space permits.
 
 ### The breakpoint
 
@@ -585,15 +569,13 @@ using as many day columns as fit at a readable width, and the toast region moves
 
 ### The header
 
-The sticky header uses the shared surface and a minimum height of 56px. It identifies
-the current workspace next to the LessonWell mark and puts account settings on
-the right. On desktops, the header links align with the shared content width.
+The sticky header has a 64px minimum height. It identifies the workspace next to the
+LessonWell mark and places account settings on the right.
 
 ### Body layout
 
-The teacher app and office share one centred grid. The header and body use the
-same outer edges, with a single gutter between the sidebar and content on desktop.
-Phones use one content column and reserve space for the bottom tabs. Screen print
+On desktop, both workspaces have a 14rem navigation rail and a content area capped at
+92rem. Phones use one content column and reserve space for the bottom tabs. Screen print
 previews use a narrower reading measure while paper margins come from the print
 stylesheet. Class Mode uses the page gutter and keeps its own reading measure.
 
@@ -794,9 +776,9 @@ as the blanket rule, so any component reading a token also respects the preferen
 
 ### Contrast
 
-On teacher paper, body text measures 16.50:1, muted text 6.81:1 and label text 5.33:1.
-The ruled sign-in panels use shared tokens. At the brightest point of the rules, their soft
-labels measure 5.41:1 in the teacher workspace and 7.21:1 in the office. Status colours are always used as a solid foreground on their own soft
+In the teaching workspace, white text on the primary blue button measures 7.07:1.
+Muted text on the tinted navigation rail measures 6.12:1.
+Status colours are used as a solid foreground on their own soft
 background. Class Mode goes further — pure black on pure white — because a projector at the back
 of a room loses contrast. In print, text becomes `#000000` and borders `#999999`.
 

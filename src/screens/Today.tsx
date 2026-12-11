@@ -211,20 +211,20 @@ export function TodayScreen(): ReactNode {
               Could not refresh. {error} Showing the last loaded timetable.
             </Callout>
           ) : null}
-          <div className="today-grid">
-            {current ? (
-              <NextPeriodCard
-                period={current.period}
-                phase={current.phase}
-                timezone={data.timezone}
-                now={now}
-                subjectName={subjectName(current.period)}
-              />
-            ) : (
-              <Card
-                className="today-lead today-lead-empty"
-                title={day?.periods.length ? 'Teaching day complete' : 'No periods scheduled today'}
-              >
+          {current ? (
+            <NextPeriodCard
+              period={current.period}
+              phase={current.phase}
+              timezone={data.timezone}
+              now={now}
+              subjectName={subjectName(current.period)}
+            />
+          ) : (
+            <section className="today-lead today-status" aria-labelledby="today-status-title">
+              <div>
+                <h2 id="today-status-title">
+                  {day?.periods.length ? 'Teaching day complete' : 'No periods scheduled today'}
+                </h2>
                 {day && !day.isTeachingDay && day.calendarDay ? (
                   <p>{day.calendarDay.label}</p>
                 ) : null}
@@ -233,14 +233,109 @@ export function TodayScreen(): ReactNode {
                     ? `Tomorrow’s first period starts at ${formatTimeLabel(firstTomorrow.startTime)}.`
                     : 'No periods scheduled tomorrow.'}
                 </p>
-                <Link to="/planner" className="btn btn-primary">
-                  {day?.periods.length || day?.calendarDay
-                    ? 'Open Planner'
-                    : 'Set up your timetable'}
-                </Link>
-              </Card>
-            )}
+              </div>
+              <Link to="/planner" className="btn btn-primary">
+                {day?.periods.length || day?.calendarDay
+                  ? 'Open Planner'
+                  : 'Set up your timetable'}
+              </Link>
+            </section>
+          )}
 
+          <div className="today-grid">
+            {data.dueTasks.length > 0 ? (
+              <Card
+                title="Due now"
+                className="today-due"
+                action={
+                  <Link to="/tasks" className="btn btn-ghost">
+                    All tasks
+                  </Link>
+                }
+              >
+                <ul className="today-task-list">
+                  {data.dueTasks.slice(0, 5).map((task) => (
+                    <li key={task.id}>
+                      {task.title}
+                      {task.due_date ? (
+                        <time
+                          className="text-sm text-muted today-row-detail"
+                          dateTime={task.due_date}
+                        >
+                          {formatDateLabel(task.due_date, data.timezone)}
+                        </time>
+                      ) : null}
+                    </li>
+                  ))}
+                </ul>
+              </Card>
+            ) : null}
+
+            {day && (day.periods.length > 0 || day.cancelled.length > 0) ? (
+              <Card
+                title="Today’s timetable"
+                className="today-timetable"
+                action={
+                  <Link to={`/planner?date=${data.date}`} className="btn btn-ghost">
+                    View week
+                  </Link>
+                }
+              >
+                <div className="period-list today-period-list">
+                  {day.periods.map((period) => (
+                    <PeriodRow
+                      key={period.key}
+                      period={period}
+                      phase={resolvePeriodPhase(period, now, data.timezone)}
+                      featured={period.key === current?.period.key}
+                      subjectName={subjectName(period)}
+                    />
+                  ))}
+                </div>
+                {day.cancelled.length > 0 ? (
+                  <div className="today-cancelled">
+                    <h3>Changed or cancelled</h3>
+                    <div className="period-list">
+                      {day.cancelled.map((period) => (
+                        <div key={period.key} className="period-row today-cancelled-row">
+                          <time className="period-time" dateTime={period.startTime}>
+                            {formatTimeLabel(period.startTime)}
+                          </time>
+                          <span>
+                            <del className="period-row-title">{subjectName(period)}</del>
+                            {period.changed?.note ? (
+                              <span className="text-sm text-muted today-row-detail">
+                                {period.changed.note}
+                              </span>
+                            ) : null}
+                          </span>
+                          <Badge tone="neutral">{period.changed?.kind ?? 'Changed'}</Badge>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ) : null}
+              </Card>
+            ) : null}
+
+            {data.quote ? (
+              <Card title="Quote for the board" className="today-quote">
+                <blockquote>
+                  {(language === 'en' || language === 'both') && data.quote.text_en ? (
+                    <p lang="en">{data.quote.text_en}</p>
+                  ) : null}
+                  {(language === 'te' || language === 'both') && data.quote.text_te ? (
+                    <p lang="te">{data.quote.text_te}</p>
+                  ) : null}
+                  {data.quote.attribution ? (
+                    <footer className="text-sm text-muted">— {data.quote.attribution}</footer>
+                  ) : null}
+                </blockquote>
+              </Card>
+            ) : null}
+          </div>
+
+          <div className="today-planning">
             <Card title="Plan & resume" className="today-shortcuts">
               <div className="today-shortcut-list">
                 {recentDraft ? (
@@ -283,53 +378,7 @@ export function TodayScreen(): ReactNode {
               </div>
             </Card>
 
-            {day && (day.periods.length > 0 || day.cancelled.length > 0) ? (
-              <Card
-                title="Today’s timetable"
-                className="today-timetable"
-                action={
-                  <Link to={`/planner?date=${data.date}`} className="btn btn-ghost">
-                    View week
-                  </Link>
-                }
-              >
-                <div className="period-list today-period-list">
-                  {day.periods.map((period) => (
-                    <PeriodRow
-                      key={period.key}
-                      period={period}
-                      phase={resolvePeriodPhase(period, now, data.timezone)}
-                      subjectName={subjectName(period)}
-                    />
-                  ))}
-                </div>
-                {day.cancelled.length > 0 ? (
-                  <div className="today-cancelled">
-                    <h3>Changed or cancelled</h3>
-                    <div className="period-list">
-                      {day.cancelled.map((period) => (
-                        <div key={period.key} className="period-row today-cancelled-row">
-                          <time className="period-time" dateTime={period.startTime}>
-                            {formatTimeLabel(period.startTime)}
-                          </time>
-                          <span>
-                            <del className="period-row-title">{subjectName(period)}</del>
-                            {period.changed?.note ? (
-                              <span className="text-sm text-muted today-row-detail">
-                                {period.changed.note}
-                              </span>
-                            ) : null}
-                          </span>
-                          <Badge tone="neutral">{period.changed?.kind ?? 'Changed'}</Badge>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                ) : null}
-              </Card>
-            ) : null}
-
-            {toPrepare.length > 0 || data.dueTasks.length > 0 || notSavedForTomorrow.length > 0 ? (
+            {toPrepare.length > 0 || notSavedForTomorrow.length > 0 ? (
               <div className="today-work">
                 {/*
                   Quiet, and only when there is something to say. A teacher who
@@ -367,7 +416,7 @@ export function TodayScreen(): ReactNode {
                 ) : null}
 
                 {toPrepare.length > 0 ? (
-                  <Card title="To prepare for tomorrow">
+                  <Card title="To prepare for tomorrow" className="today-tomorrow">
                     <div className="period-list">
                       {toPrepare.map((period) => (
                         <Link
@@ -389,50 +438,7 @@ export function TodayScreen(): ReactNode {
                     </div>
                   </Card>
                 ) : null}
-
-                {data.dueTasks.length > 0 ? (
-                  <Card
-                    title="Due now"
-                    action={
-                      <Link to="/tasks" className="btn btn-ghost">
-                        All tasks
-                      </Link>
-                    }
-                  >
-                    <ul className="today-task-list">
-                      {data.dueTasks.slice(0, 5).map((task) => (
-                        <li key={task.id}>
-                          {task.title}
-                          {task.due_date ? (
-                            <time
-                              className="text-sm text-muted today-row-detail"
-                              dateTime={task.due_date}
-                            >
-                              {formatDateLabel(task.due_date, data.timezone)}
-                            </time>
-                          ) : null}
-                        </li>
-                      ))}
-                    </ul>
-                  </Card>
-                ) : null}
               </div>
-            ) : null}
-
-            {data.quote ? (
-              <Card title="Quote for the board" className="today-quote">
-                <blockquote>
-                  {(language === 'en' || language === 'both') && data.quote.text_en ? (
-                    <p lang="en">{data.quote.text_en}</p>
-                  ) : null}
-                  {(language === 'te' || language === 'both') && data.quote.text_te ? (
-                    <p lang="te">{data.quote.text_te}</p>
-                  ) : null}
-                  {data.quote.attribution ? (
-                    <footer className="text-sm text-muted">— {data.quote.attribution}</footer>
-                  ) : null}
-                </blockquote>
-              </Card>
             ) : null}
           </div>
         </>
@@ -472,47 +478,49 @@ function NextPeriodCard({
 
   return (
     <section className="today-lead today-lead-period" aria-labelledby="today-period-title">
-      <div className="today-period-header">
-        <div className="today-period-context">
-          <div className="today-phase">
-            <span className="today-phase-label">{label}</span>
-            {!inProgress ? (
-              <span>{relativeMinutes(minutesUntil(period, now, timezone))}</span>
+      <div className="today-period-details">
+        <div className="today-period-header">
+          <div className="today-period-context">
+            <div className="today-phase">
+              <span className="today-phase-label">{label}</span>
+              {!inProgress ? (
+                <span>{relativeMinutes(minutesUntil(period, now, timezone))}</span>
+              ) : null}
+            </div>
+            <h2 id="today-period-title">{subjectName}</h2>
+            {period.periodLabel || period.room ? (
+              <p className="today-period-meta">
+                {[period.periodLabel, period.room].filter(Boolean).join(' · ')}
+              </p>
             ) : null}
           </div>
-          <h2 id="today-period-title">{subjectName}</h2>
-          {period.periodLabel || period.room ? (
-            <p className="today-period-meta">
-              {[period.periodLabel, period.room].filter(Boolean).join(' · ')}
-            </p>
-          ) : null}
+          <dl className="today-period-clock">
+            <div>
+              <dt>{inProgress ? 'Started' : 'Starts'}</dt>
+              <dd>
+                <time dateTime={period.startTime}>{formatTimeLabel(period.startTime)}</time>
+              </dd>
+            </div>
+            <div>
+              <dt>Ends</dt>
+              <dd>
+                <time dateTime={period.endTime}>{formatTimeLabel(period.endTime)}</time>
+              </dd>
+            </div>
+          </dl>
         </div>
-        <dl className="today-period-clock">
-          <div>
-            <dt>{inProgress ? 'Started' : 'Starts'}</dt>
-            <dd>
-              <time dateTime={period.startTime}>{formatTimeLabel(period.startTime)}</time>
-            </dd>
-          </div>
-          <div>
-            <dt>Ends</dt>
-            <dd>
-              <time dateTime={period.endTime}>{formatTimeLabel(period.endTime)}</time>
-            </dd>
-          </div>
-        </dl>
-      </div>
-      {period.changed ? (
-        <p className="today-period-meta">
-          {period.changed.kind === 'moved'
-            ? `Moved from ${formatDateLabel(period.changed.originalDate, timezone)}`
-            : 'Period changed'}
-          {period.changed.note ? ` — ${period.changed.note}` : ''}
-        </p>
-      ) : null}
-      <div className="today-lesson">
-        <LessonStatus plan={plan} />
-        {plan ? <span>{plan.lessonTitle}</span> : null}
+        {period.changed ? (
+          <p className="today-period-meta">
+            {period.changed.kind === 'moved'
+              ? `Moved from ${formatDateLabel(period.changed.originalDate, timezone)}`
+              : 'Period changed'}
+            {period.changed.note ? ` — ${period.changed.note}` : ''}
+          </p>
+        ) : null}
+        <div className="today-lesson">
+          <LessonStatus plan={plan} />
+          {plan ? <span>{plan.lessonTitle}</span> : null}
+        </div>
       </div>
       <div className="today-actions">
         {/* The presentation endpoint only serves approved lessons. */}
@@ -543,17 +551,19 @@ function NextPeriodCard({
 function PeriodRow({
   period,
   phase,
+  featured,
   subjectName,
 }: {
   period: ResolvedPeriod;
   phase: PeriodPhase;
+  featured: boolean;
   subjectName: string;
 }): ReactNode {
   const inProgress = phase === 'in_progress';
   return (
     <Link
       to={period.plan ? `/lessons/${period.plan.lessonId}` : plannerPath(period)}
-      className={`period-row${inProgress ? ' today-row-now' : ''}`}
+      className={`period-row${featured ? ' today-row-featured' : ''}`}
     >
       <span className="period-time">
         <time dateTime={period.startTime}>{formatTimeLabel(period.startTime)}</time>

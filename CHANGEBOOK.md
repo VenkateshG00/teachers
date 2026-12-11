@@ -14,6 +14,31 @@ if it were finished; [docs/STATUS.md](docs/STATUS.md) holds the full picture.
 
 ## [Unreleased]
 
+### Changed — full-screen assistant chat
+
+The floating assistant opens full-screen on phones and in the installed PWA.
+It has a visible Close button and keeps the composer above the on-screen
+keyboard. Wider browser windows use the floating panel.
+
+Small finger movements now count as taps, and chat can open full-screen in
+embedded browsers without the native modal API. Deliberate drags still move
+the launcher.
+
+### Changed — teaching workspace interface
+
+The teaching workspace uses a powder blue palette for navigation,
+sign-in and shared screens. Today puts the current or next period first and uses
+a compact status strip when there are no periods left. Due now and the board
+quote sit beside the timetable on desktop, with planning tools below. Due now
+comes before the timetable on phones. The More screen uses responsive destination cards.
+
+### Changed — school office interface
+
+The school office uses the Stitch export's slate-indigo palette for navigation,
+sign-in and shared screens. The staff dashboard has a compact heading and
+role-aware roster with status counts and shortcuts to the timetable and cover.
+Classes, timetable, substitution, term reports and personal settings share the new styling.
+
 ### Fixed — audit fixes: backups, account links, approval and access (deployed 2026-12-11)
 
 Migrations 0038, 0039 and 0040 are applied to production. On any other

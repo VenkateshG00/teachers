@@ -2,9 +2,10 @@ import { expect, test } from '@playwright/test';
 import { AiChatSchema, AiGenerateSchema, AiRegenerateSectionSchema, AiTranslateSchema, SetAiKeySchema } from '../../shared/api.js';
 import { emptyLessonBody } from '../../shared/lesson.js';
 
-test.use({ storageState: { cookies: [], origins: [] }, serviceWorkers: 'block' });
+test.use({ storageState: { cookies: [], origins: [] }, serviceWorkers: 'block', hasTouch: true });
 
 test('teaching chat keeps recent replies and retries the original request', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
   const user = {
     id: 'd6ccb0b0-09ed-4a3d-9e93-a6d84715cfd8',
     email: 'teacher@example.test',
@@ -134,8 +135,9 @@ test('teaching chat keeps recent replies and retries the original request', asyn
   });
 
   await page.goto('/');
-  await page.getByRole('button', { name: 'Ask the assistant' }).click();
-  const chat = page.getByRole('region', { name: 'Assistant', exact: true });
+  const launcher = page.getByRole('button', { name: 'Ask the assistant' });
+  await launcher.click();
+  const chat = page.getByRole('dialog', { name: 'Assistant', exact: true });
   const input = chat.getByRole('textbox', { name: 'Your question' });
   const ask = async (text: string): Promise<void> => {
     await input.fill(text);
@@ -143,6 +145,8 @@ test('teaching chat keeps recent replies and retries the original request', asyn
   };
 
   await expect(chat.getByRole('button', { name: 'Groq' })).toHaveAttribute('aria-pressed', 'true');
+  const modal = page.locator('#chat-panel:modal');
+  await expect(modal).toHaveCount(0);
   await expect(chat.getByRole('group', { name: 'Chat model' }).getByRole('button')).toHaveCount(2);
   await ask(initialQuestion);
   await expect(chat.getByText(longReply.trim(), { exact: true })).toBeVisible();
@@ -193,6 +197,17 @@ test('teaching chat keeps recent replies and retries the original request', asyn
   ]);
 
   await page.setViewportSize({ width: 390, height: 844 });
+  await expect(modal).toBeVisible();
+  await expect(modal).toHaveCSS('height', '844px');
+  await expect(modal).toHaveCSS('width', '390px');
+  await chat.getByRole('button', { name: 'Close', exact: true }).click();
+  await expect(chat).toHaveCount(0);
+  await expect(launcher).toBeFocused();
+  await launcher.press('Enter');
+  await expect(chat.getByText(laterQuestion, { exact: true })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(launcher).toBeFocused();
+  await launcher.press('Enter');
   const model = chat.getByRole('group', { name: 'Chat model' });
   const gemini = model.getByRole('button', { name: 'Google Gemini' });
   await gemini.press('Enter');
@@ -212,12 +227,46 @@ test('teaching chat keeps recent replies and retries the original request', asyn
   expect(requests[7]?.history.at(-1)?.text).toBe('Synthetic Gemini answer.');
   expect(requests[7]?.history.some((turn) => turn.text.includes('geometry'))).toBe(true);
 
+  await chat.getByRole('button', { name: 'Close', exact: true }).tap();
+  const touchSession = await page.context().newCDPSession(page);
+  const touchLauncher = async (xOffset: number, yOffset: number): Promise<void> => {
+    const bounds = await launcher.boundingBox();
+    if (!bounds) throw new Error('The assistant launcher is missing.');
+    const x = bounds.x + bounds.width / 2;
+    const y = bounds.y + bounds.height / 2;
+    await touchSession.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+    await touchSession.send('Input.dispatchTouchEvent', {
+      type: 'touchMove', touchPoints: [{ x: x + xOffset, y: y + yOffset }],
+    });
+    await touchSession.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  };
+  await touchLauncher(7, 0);
+  await expect(modal).toBeVisible();
+  await chat.getByRole('button', { name: 'Close', exact: true }).tap();
+  const beforeDrag = await launcher.boundingBox();
+  await touchLauncher(-42, -28);
+  await expect(chat).toHaveCount(0);
+  expect((await launcher.boundingBox())?.x).toBeLessThan(beforeDrag?.x ?? 0);
+  await touchSession.detach();
+
+  await page.evaluate(() => {
+    for (const method of ['showModal', 'close']) {
+      Object.defineProperty(HTMLDialogElement.prototype, method, { value: undefined, configurable: true });
+    }
+  });
+  await launcher.tap();
+  await expect(chat).toHaveCSS('height', '844px');
+  await expect(chat).toHaveCSS('width', '390px');
+  await expect(chat).toHaveAttribute('aria-modal', 'true');
+  await page.keyboard.press('Escape');
+  await expect(launcher).toBeFocused();
+
   await page.goto('/settings');
   await expect(page.getByText(/ending GROQ/)).toBeVisible();
   await page.getByRole('button', { name: 'Remove', exact: true }).click();
   const keyInput = page.getByLabel('Your Groq API key');
   await expect(keyInput).toHaveValue('');
-  await keyInput.fill('gsk_synthetic_fixture_onlyGROQ2');
+  await keyInput.fill('gsk_syntheticfixtureonlyGROQ2');
   await page.getByRole('button', { name: 'Save my key' }).click();
   await expect(page.getByText(/ending ROQ2/)).toBeVisible();
 

@@ -138,25 +138,21 @@ export function App(): ReactNode {
    * Derived from the DESTINATION, not the path.
    *
    * An Owner or Administrator arriving at `/` is on a teacher path for the one frame
-   * before the redirect lands, so keying this off the path flashed the teacher
-   * app's green before turning blue. The destination already knows where they
-   * are going.
+   * before the redirect lands. Using the resolved destination avoids a flash
+   * of teaching colours on the way to the office.
    */
   const shownDoor: Door = destination.kind === 'teacher' ? 'teacher' : 'office';
   useEffect(() => {
     document.documentElement.dataset.door =
       destination.kind === 'doorless' ? 'teacher' : shownDoor;
     /*
-     * The phone's address bar too, or the office is slate blue with a green
-     * browser chrome above it -- which on an installed PWA is most of what a
-     * teacher sees of the frame. The value matches `--c-primary` for the door in
-     * src/styles/office.css; they are two places because one is CSS and one is
-     * browser UI, and there is no way to read a custom property into a meta tag
-     * without a layout read on every navigation.
+     * Match the browser chrome to each workspace's primary accent. Full-screen
+     * routes keep the original theme with their existing presentation styles.
      */
     document
       .querySelector('meta[name="theme-color"]')
-      ?.setAttribute('content', shownDoor === 'office' ? '#2c3e6b' : '#1f5f4f');
+      ?.setAttribute('content', destination.kind === 'doorless' ? '#1f5f4f'
+        : shownDoor === 'office' ? '#4c5b86' : '#255e7c');
   }, [destination.kind, shownDoor]);
   const redirectTo =
     !legacyRedirect && (phase === 'ready' || phase === 'needs_onboarding') &&
@@ -308,7 +304,7 @@ export function App(): ReactNode {
   if (printAnswers) return <AnswerKeyPrintScreen quizId={printAnswers.quizId!} />;
 
   return (
-    <div className={route.path === '/' ? 'app-shell teacher-dashboard-shell' : 'app-shell'}>
+    <div className="app-shell teacher-shell">
       <a className="skip-link" href="#main">
         Skip to content
       </a>
@@ -338,7 +334,7 @@ function OfflineShell(): ReactNode {
   const { config, refresh } = useAppState();
 
   return (
-    <div className="app-shell">
+    <div className="app-shell teacher-shell">
       <header className="app-header">
         <span className="app-brand">
           <span className="app-brand-mark" aria-hidden="true">
@@ -377,6 +373,7 @@ function SignOutButton(): ReactNode {
 
 function AppHeader(): ReactNode {
   const { config } = useAppState();
+  const route = useRoute();
   const appName = config?.appName ?? 'LessonWell';
 
   return (
@@ -391,7 +388,11 @@ function AppHeader(): ReactNode {
         </span>
       </Link>
       <div className="row">
-        <Link to="/settings" className="btn btn-ghost">
+        <Link
+          to="/settings"
+          className="btn btn-ghost teacher-settings-link"
+          aria-current={isActive('/settings', route.path) ? 'page' : undefined}
+        >
           Settings
         </Link>
       </div>

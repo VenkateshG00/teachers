@@ -61,6 +61,14 @@ const STAFF_STATUS = {
   suspended: { label: 'Suspended', tone: 'danger' },
 } as const;
 
+const ADMIN_SECTIONS = [
+  { key: 'teachers', label: 'Teachers' },
+  { key: 'settings', label: 'School settings' },
+  { key: 'terms', label: 'Terms' },
+  { key: 'usage', label: 'AI usage' },
+  { key: 'audit', label: 'Audit log' },
+] as const;
+
 function staffName(teacher: Teacher): string {
   return teacher.display_name?.trim() || teacher.invited_email || 'Name unavailable';
 }
@@ -125,45 +133,34 @@ interface AuditEvent {
 }
 
 export function AdminScreen(): ReactNode {
-  const [tab, setTab] = useState<'teachers' | 'settings' | 'terms' | 'audit' | 'usage'>(
-    'teachers',
-  );
+  const [tab, setTab] = useState<(typeof ADMIN_SECTIONS)[number]['key']>('teachers');
 
   return (
-    <div className="stack">
-      <header className="office-hero">
-        <div>
-          <h1>Teachers and school settings</h1>
-          <p>Invite teachers, manage the school calendar, and set school-wide options.</p>
-        </div>
-        <div className="row-wrap">
-          <Link to={`${OFFICE_PREFIX}/timetable`} className="btn btn-primary">
-            School timetable <span aria-hidden="true">→</span>
+    <div className="stack office-overview">
+      <header className="office-heading">
+        <h1>Teachers and school settings</h1>
+        <nav className="office-shortcuts" aria-label="School shortcuts">
+          <Link to={`${OFFICE_PREFIX}/timetable`}>
+            <span className="office-shortcut-icon" aria-hidden="true">▦</span>
+            <span>School timetable</span>
           </Link>
-          <Link to={`${OFFICE_PREFIX}/substitute`} className="btn btn-ghost">
-            Arrange cover
+          <Link to={`${OFFICE_PREFIX}/substitute`}>
+            <span className="office-shortcut-icon" aria-hidden="true">⇄</span>
+            <span>Arrange cover</span>
           </Link>
-        </div>
+        </nav>
       </header>
 
       <div className="row-wrap office-sections" role="group" aria-label="Administration sections">
-        {(['teachers', 'settings', 'terms', 'usage', 'audit'] as const).map((key) => (
+        {ADMIN_SECTIONS.map(({ key, label }) => (
           <Button
             key={key}
             size="sm"
-            variant={tab === key ? 'primary' : 'ghost'}
+            variant="ghost"
             onClick={() => setTab(key)}
             aria-pressed={tab === key}
           >
-            {key === 'teachers'
-              ? 'Teachers'
-              : key === 'settings'
-                ? 'School settings'
-                : key === 'terms'
-                  ? 'Terms'
-                  : key === 'usage'
-                    ? 'AI usage'
-                    : 'Audit log'}
+            {label}
           </Button>
         ))}
       </div>
@@ -337,6 +334,9 @@ function TeachersPanel(): ReactNode {
     }
   };
 
+  const staffTotals = { active: 0, invited: 0, suspended: 0 };
+  for (const teacher of teachers) staffTotals[teacher.status] += 1;
+
   return (
     <div className="stack">
       {error ? <Callout tone="danger">{error}</Callout> : null}
@@ -344,6 +344,7 @@ function TeachersPanel(): ReactNode {
 
       <Card
         title="Staff roster"
+        className="staff-card"
         action={
           <Button variant="primary" onClick={() => setInviteOpen(true)}>
             Invite staff
@@ -354,6 +355,14 @@ function TeachersPanel(): ReactNode {
           <SkeletonLines count={3} />
         ) : teachers.length > 0 ? (
           <div className="staff-roster">
+            <dl className="staff-summary">
+              {(['active', 'invited', 'suspended'] as const).map((status) => (
+                <div key={status}>
+                  <dt>{STAFF_STATUS[status].label}</dt>
+                  <dd>{staffTotals[status]}</dd>
+                </div>
+              ))}
+            </dl>
             <div className="staff-roster-head" aria-hidden="true">
               <span>Member</span>
               <span>Role</span>
@@ -376,15 +385,20 @@ function TeachersPanel(): ReactNode {
                 return (
                   <li className="staff-row" key={teacher.id}>
                     <div className="staff-name">
-                      <strong>{name}</strong>
-                      {isOwnAccount ? <span className="staff-meta">Your account</span> : null}
-                      {teacher.invited_email && teacher.invited_email !== name ? (
-                        <span className="staff-meta">{teacher.invited_email}</span>
-                      ) : null}
-                      <span className="staff-meta">
-                        Invited{' '}
-                        <time dateTime={teacher.invited_at}>{teacher.invited_at.slice(0, 10)}</time>
+                      <span className="staff-avatar" aria-hidden="true">
+                        {Array.from(name)[0]?.toLocaleUpperCase()}
                       </span>
+                      <div>
+                        <strong>{name}</strong>
+                        {isOwnAccount ? <span className="staff-meta">Your account</span> : null}
+                        {teacher.invited_email && teacher.invited_email !== name ? (
+                          <span className="staff-meta">{teacher.invited_email}</span>
+                        ) : null}
+                        <span className="staff-meta">
+                          Invited{' '}
+                          <time dateTime={teacher.invited_at}>{teacher.invited_at.slice(0, 10)}</time>
+                        </span>
+                      </div>
                     </div>
                     <div className="staff-role">
                       <span className="staff-field-label" aria-hidden="true">
