@@ -5,7 +5,7 @@ owner or administrator. You need a terminal and the Cloudflare and Supabase
 dashboards.
 
 > Where this says nothing is deployed it is out of date: [STATUS.md](STATUS.md)
-> records what is live. The 2026-12-11 changes are not deployed.
+> records what is live.
 
 **Status (as at 2026-11-27): nothing in this document has been exercised against a
 live deployment.** There is no Cloudflare deployment and no connected Supabase

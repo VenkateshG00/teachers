@@ -11,7 +11,7 @@ this system, by design.
 ## Status of this document (as at 2026-11-27)
 
 > Where this says nothing is deployed it is out of date: [STATUS.md](STATUS.md)
-> records what is live. The 2026-12-11 changes are not deployed.
+> records what is live.
 
 1. `npm run verify` (lint, typecheck, 149 tests, production build) exits 0 on the
    development machine this project was built on.

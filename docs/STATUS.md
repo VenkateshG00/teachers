@@ -1,7 +1,7 @@
 # Implementation status
 
-**Last updated:** 2026-12-11. The audit fixes below are verified locally and not
-deployed. Earlier deployment checks record their date and revision separately.
+**Last updated:** 2026-12-11. The audit fixes below are deployed; their signed-in
+behaviour has not been checked on the live site. Earlier deployment checks record their date and revision separately.
 
 This document separates four different things, because conflating them is how a
 project comes to look finished and is not:
@@ -22,8 +22,9 @@ test, the test is named.
 
 ### Audit fixes · 2026-12-11
 
-- **Implemented, not committed, not deployed.** See the CHANGEBOOK entry.
-  Migrations 0038–0040 are **not applied** to production.
+- **Implemented and deployed 2026-12-11.** Commit `2ea3f06`, Worker version
+  `ba8cf403-51cc-41cf-acc3-c74df55bc3e7`. Migrations 0038–0040 were applied to
+  production first; none are pending. See the CHANGEBOOK entry.
 - **Verified locally.** `npm run verify` exited 0: 49 test files, 1174 tests,
   lint, both TypeScript projects and the production build. Policy and migration
   tests run against PGlite (Postgres), not the live Supabase project.
@@ -31,13 +32,15 @@ test, the test is named.
   reproduced. A backup taken 2026-12-10 (169 rows, 26 tables, no storage
   objects) restored identically into a local database. It predates the change
   that adds attachment files and the account list; take a new one.
-- **Needs the owner.** Real invite and reset emails, the deployed origin, a
-  physical phone (offline, sign-out, notifications) and Class Mode on a
-  projector have not been checked.
-- **Before deploying.** `npm run db:migrate`, then deploy. Confirm that sign-up
-  and auto-confirm are off in Supabase, and list memberships whose email is
-  unconfirmed:
-  `select m.id, m.status, u.email from memberships m join auth.users u on u.id=m.user_id where u.email_confirmed_at is null;`
+- **Checked on production.** Before the migration: public sign-up was off,
+  auto-confirm was **on**, and both memberships had confirmed emails. After the
+  deploy, signed out: `/` and `/api/config` returned 200, `/api/me` and
+  `/api/quizzes` returned 401, and the security headers were present.
+- **Needs the owner.** Turn **Confirm email** on in Supabase (Authentication);
+  the new invitation rule relies on it if sign-up is ever enabled. Real invite
+  and reset emails, signed-in screens, a physical phone (offline, sign-out,
+  notifications), the 15-minute reminder run and Class Mode on a projector have
+  not been checked.
 - **Known limits.** Suspension cannot be learnt while offline. Offline sign-out
   cannot revoke the refresh token or remove the push subscription on the server.
   Teachers need one online sign-in after the release before offline start works.

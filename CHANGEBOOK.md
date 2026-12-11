@@ -14,11 +14,11 @@ if it were finished; [docs/STATUS.md](docs/STATUS.md) holds the full picture.
 
 ## [Unreleased]
 
-### Fixed — audit fixes: backups, account links, approval and access (not deployed)
+### Fixed — audit fixes: backups, account links, approval and access (deployed 2026-12-11)
 
-Migrations 0038, 0039 and 0040 are new and **not applied**. Run
-`npm run db:migrate` **before** deploying the new Worker: without 0040 the
-morning reminders fail.
+Migrations 0038, 0039 and 0040 are applied to production. On any other
+database, run `npm run db:migrate` **before** deploying this Worker: without 0040
+the morning reminders fail.
 
 **Backup and restore**
 - Dates could come back a day early. Backups (format 2) are now serialised and

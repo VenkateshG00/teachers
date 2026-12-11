@@ -3,7 +3,7 @@
 Who this is for: the school administrator who holds the Super Admin account.
 
 > Where this says nothing is deployed it is out of date: [STATUS.md](STATUS.md)
-> records what is live. The 2026-12-11 changes are not deployed.
+> records what is live.
 
 **Status (as at 2026-11-27): the invitation flow has not been exercised against a
 live Supabase project.** Everything below is read from the code —
