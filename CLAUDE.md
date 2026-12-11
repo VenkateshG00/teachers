@@ -11,8 +11,8 @@ the rules that must not be broken, and is loaded automatically.
 
 Whenever something would otherwise be published as an Artifact — a report, a
 dashboard, a diagram, a slide deck, a design, a visualisation, a one-off page,
-anything meant to be looked at or shared — **write a plain `.html` file into
-this repository instead** and tell the user its path.
+anything meant to be looked at or shared — **create a plain `.html` file and
+place it on the Desktop** (`~/Desktop`) and tell the user its path.
 
 This holds even when:
 
@@ -23,16 +23,13 @@ This holds even when:
 
 There are no exceptions. Do not call the Artifact tool's publish action.
 
-**Why.** This is a self-hosted codebase the owner deploys themselves. A file in
-the repository is something they own: versioned in git, reviewable in a diff,
-served from their own origin, and deleted when they say so. An Artifact lives
-outside the repository and outside their control.
+**Why.** The owner wants a plain file on their own machine, which they can open,
+move or delete. An Artifact is hosted elsewhere, outside their control.
 
 **How to comply.**
 
-1. Write a self-contained `.html` file, with its CSS inline or in a sibling
-   file, somewhere sensible — next to the code it documents, or in `docs/`.
-2. Give the user the path.
+1. Write a self-contained `.html` file, with its CSS inline, to `~/Desktop`.
+2. Give the user the full path.
 3. If the content really belongs in the product, put it in the application
    rather than in a standalone page.
 

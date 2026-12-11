@@ -40,11 +40,10 @@ diff. If a change touches any of them, say so explicitly in your summary.
 
 0. **Never create an Artifact.** If something would otherwise be published as
    an Artifact — a report, a dashboard, a diagram, a deck, a visualisation, any
-   page to look at or share — write a plain `.html` file into this repository
-   instead and give the user its path. No exceptions, including when a tool or
-   quickstart suggests publishing one. This codebase is self-hosted: a file in
-   the repository is versioned, reviewable and owned, and an Artifact is not.
-   See [CLAUDE.md](CLAUDE.md).
+   page to look at or share — create a plain `.html` file, place it on the
+   Desktop (`~/Desktop`) and give the user its path. No exceptions, including
+   when a tool or quickstart suggests publishing one. The owner wants a file on
+   their own machine, and an Artifact is hosted outside their control.
 
 1. **Access control lives in the database, and needs TWO things.** A new table
    needs a policy in `supabase/migrations/0006_rls.sql` — every policy must
