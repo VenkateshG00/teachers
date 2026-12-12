@@ -8,7 +8,7 @@ uploads) are all deployed. The signed-in chatbot and installed app on a
 physical phone still need live verification. The manual-coordinate and
 OpenStreetMap fallbacks in the location picker, and the new Help screen, are
 all deployed too. A real bug found live right after that — the school
-location never actually saved — is fixed below and **not yet deployed**.
+location never actually saved — is fixed and deployed too.
 
 This document separates four different things, because conflating them is how a
 project comes to look finished and is not:
@@ -35,7 +35,7 @@ test, the test is named.
   teacher's own home location (set the same day, from Settings) had saved
   correctly. The two screens behaved differently: Home saves on pick;
   School required picking AND THEN a separate "Save location" button.
-- **Fixed, implemented, not deployed.** School location now saves on pick,
+- **Fixed, implemented and deployed 2026-12-12.** School location now saves on pick,
   the same as Home (`src/screens/Admin.tsx`, `LocationCard`); the separate
   button is removed. Also fixed: `currentWeather`'s cache
   (`src/lib/weather.ts`) used one shared `sessionStorage` key for every
