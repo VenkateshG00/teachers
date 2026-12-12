@@ -30,6 +30,23 @@
   <h1>Two doors</h1>
   <p class="meta">Separating the teacher app from the school console · 4 December 2026 · for approval before any code is written</p>
 
+  <div class="warn">
+    <p><strong>Superseded, 12 December 2026.</strong> This proposal was built as
+    written, including the two-sign-in-page design in §4, §6 and the decision
+    in §10.2. The sign-in page was later combined into one shared form for
+    both doors — see <a href="UX_FLOWS.md">UX_FLOWS.md §1c</a> and the
+    "One shared sign-in page for both doors" entry in
+    <a href="../CHANGEBOOK.md">CHANGEBOOK.md</a>. The wrong-door state, the
+    per-door copy and <code>WrongDoorScreen</code> described below no longer
+    exist: a teacher who signs in through <code>/office</code> is now sent
+    straight to Today, and an Owner or Administrator at <code>/</code> is sent
+    to the office, with no message in between. Everything else here — the
+    path split, the lazy console chunk, the server-side guards and the RLS
+    policies — is unchanged and still how the office is built; only the
+    sign-in page itself changed. Kept as written below for the reasoning,
+    not as a description of the current sign-in screen.</p>
+  </div>
+
   <p class="lede">Today one sign-in page leads to one application, and your role only decides
   which menu items appear. This proposes two separate front doors on the same
   origin — a teacher app at <code>/</code> and a school console at
