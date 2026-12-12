@@ -1,10 +1,10 @@
 /*
- * Teaching uses a powder blue palette. The shell and teacher
- * sign-in own the screen tokens so shared office, projector and print views
+ * Teaching uses a powder blue palette. The teaching shell
+ * and onboarding own the screen tokens so shared office, projector and print views
  * keep their own palettes.
  */
 @media screen {
-  .teacher-shell, .sign-in-teacher, [data-door='teacher'] .onboarding {
+  .teacher-shell, [data-door='teacher'] .onboarding {
     --c-bg: #f4fafd;
     --c-surface-sunken: #eaf4f8;
     --c-primary: #255e7c;
@@ -69,19 +69,6 @@
     background: var(--c-primary-soft);
     color: var(--teacher-on-accent);
   }
-
-  .sign-in-teacher { background: var(--c-bg); }
-  .sign-in-teacher .sign-in-intro {
-    background: var(--teacher-highlight);
-    color: var(--c-text);
-  }
-  .sign-in-teacher :is(.sign-in-brand, .sign-in-door) { color: var(--teacher-on-accent); }
-  .sign-in-teacher .sign-in-features li span {
-    border-color: var(--teacher-highlight-border);
-    background: var(--c-primary-soft);
-    color: var(--teacher-on-accent);
-  }
-  .sign-in-teacher .sign-in-methods { background: var(--c-primary-soft); }
 
   [data-door='teacher'] .onboarding > :first-child {
     padding: var(--space-4) var(--workspace-gap);

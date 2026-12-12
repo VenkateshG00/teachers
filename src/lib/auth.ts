@@ -381,7 +381,11 @@ export async function signInWithMagicLink(email: string): Promise<void> {
       shouldCreateUser: false,
     },
   });
-  if (error) throw new Error(friendlyAuthMessage(error.message));
+  // Keep the recovery confirmation identical for known and unknown email
+  // addresses. An error-styled form would otherwise reveal the difference.
+  if (error && !isUnknownSignInEmail(error.message)) {
+    throw new Error(friendlyAuthMessage(error.message));
+  }
 }
 
 export async function setPassword(password: string): Promise<void> {
@@ -577,12 +581,17 @@ export async function onAuthChange(
  * Rewrites provider messages into something a teacher can act on, and avoids
  * confirming whether a particular address has an account (security check 24).
  */
+function isUnknownSignInEmail(raw: string): boolean {
+  const lower = raw.toLowerCase();
+  return lower.includes('signups not allowed') || lower.includes('user not found');
+}
+
 function friendlyAuthMessage(raw: string): string {
   const lower = raw.toLowerCase();
   if (lower.includes('invalid login credentials')) {
     return 'That email address and password did not match. Please try again.';
   }
-  if (lower.includes('signups not allowed') || lower.includes('user not found')) {
+  if (isUnknownSignInEmail(raw)) {
     return 'If that address has an account, a sign-in link is on its way.';
   }
   if (lower.includes('rate limit') || lower.includes('too many')) {

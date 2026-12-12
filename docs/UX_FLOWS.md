@@ -26,13 +26,14 @@ vocabulary (`Loading`, `SkeletonLines`, `EmptyState`, `ErrorState`, `Callout`, `
 | `needs_onboarding` | [src/screens/Onboarding.tsx](../src/screens/Onboarding.tsx) |
 | `ready` | The full shell |
 
-**Two doors.** LessonWell has two interfaces on one origin, each with its own sign-in page:
-the teacher app at `/` and the school office at `/office`. The door is decided by the path
-([src/lib/door.ts](../src/lib/door.ts)) and decides what is DRAWN, never what is permitted —
-that stays with `requireAdmin` in the Worker and with row-level security. Owners
-and Administrators who open a teaching route are sent to the office. A teacher
-who opens `/office` gets a message and a link to their classes. `/admin/*` still
-redirects to `/office/*`.
+**Two doors, one sign-in.** LessonWell has two interfaces on one origin: the teacher
+app at `/` and the school office at `/office`. Everyone signs in on the same screen,
+whichever address they arrive at; the authenticated membership, not the path, decides
+where they land ([src/lib/door.ts](../src/lib/door.ts)). This decides what is DRAWN,
+never what is permitted — that stays with `requireAdmin` in the Worker and with
+row-level security. Owners and Administrators who open a teaching route are sent to
+the office; a teacher who opens `/office` is sent to Today. `/admin/*` still redirects
+to `/office/*`.
 
 The ready teacher shell starts with `Skip to content`, which targets `#main`.
 The header shows the brand and `Settings`.
@@ -128,23 +129,30 @@ area; nothing here is cached.
 
 ### 1c. The teacher signs in
 
-[src/screens/SignIn.tsx](../src/screens/SignIn.tsx).
+[src/screens/SignIn.tsx](../src/screens/SignIn.tsx). One shared form for both doors —
+nothing in it says "teacher" or "office". The authenticated membership decides the
+destination afterwards, in `App.tsx`, from the role the Worker returns.
 
-1. The private landing screen names the teacher workspace or school office alongside
-   the configured app name. The sign-in form sits beside the introduction on desktop
-   and below it on mobile. The invitation notice appears below the form.
+1. The app name, a one-line description, and the form. The invitation notice appears
+   below it.
 2. **Password mode (default).** Email and password fields use `username` and
    `current-password` autocomplete inside a real form. Enter submits it.
-3. **Sign-in link.** The method selector hides the password field, keeps the email
-   address, clears any error, and changes the submit button to `Email me a sign-in link`.
-4. **Submitting.** The button shows `loading`, which also disables it.
+3. **Forgotten your password?** Replaces the password field with the sign-in-link flow,
+   clears any error, and changes the submit button to `Email me a sign-in link`.
+   `Back to sign in` returns to the password form.
+4. **Submitting.** The button shows `loading`, which also disables it; a second click
+   while busy does nothing.
 5. **Success, password.** `refresh()` re-reads the session and profile; the shell moves to
-   `needs_onboarding` or `ready`.
-6. **Success, link.** The card is replaced by a success callout: "If that address has an
-   account, a sign-in link is on its way. Open it on this device, in this same browser — it
-   will not sign you in anywhere else." The same message appears whether or not the address
-   exists, so the screen cannot be used to enumerate staff.
-7. **Error.** A danger callout above the buttons with the message from the auth layer.
+   `needs_onboarding` or `ready`, then to the office or Today once the role is known.
+6. **Success, link.** The card is replaced by a success callout, in a `role="status"`
+   region: "If that address has an account, a sign-in link is on its way. Open it in the
+   same browser where you requested it." This is now the ONLY path for a sign-in-link
+   request, whether or not the address has an account — the earlier version threw for an
+   unknown address and showed the identical wording as a danger callout instead, which
+   gave the two cases different styling and ARIA roles even though the text matched.
+   Covered by `tests/unit/sign-in-enumeration.test.ts` and `tests/e2e/sign-in.spec.ts`.
+7. **Error.** A danger callout above the button with the message from the auth layer —
+   reached only for a failure that is not about whether the address has an account.
 8. **Offline.** Sign-in needs a connection. The failure surfaces as the same danger callout;
    there is no cached-credential path for signing in.
 

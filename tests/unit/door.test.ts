@@ -105,9 +105,9 @@ describe('what each role gets at each door', () => {
     }
   });
 
-  it('gives a teacher their classes, and the wrong-door message at the office', () => {
+  it('takes a teacher to Today after sign-in through an office bookmark', () => {
     expect(destinationFor('/', 'teacher')).toEqual({ kind: 'teacher' });
-    expect(destinationFor(OFFICE_PREFIX, 'teacher')).toEqual({ kind: 'wrong_door' });
+    expect(destinationFor(OFFICE_PREFIX, 'teacher')).toEqual({ kind: 'redirect', to: '/' });
   });
 
   it('never gives a teacher the console, whatever the door', () => {
@@ -127,8 +127,8 @@ describe('what each role gets at each door', () => {
      */
     expect(destinationFor('/', undefined)).toEqual({ kind: 'teacher' });
     expect(destinationFor('/', null)).toEqual({ kind: 'teacher' });
-    expect(destinationFor(OFFICE_PREFIX, undefined)).toEqual({ kind: 'wrong_door' });
-    expect(destinationFor(OFFICE_PREFIX, null)).toEqual({ kind: 'wrong_door' });
+    expect(destinationFor(OFFICE_PREFIX, undefined)).toEqual({ kind: 'redirect', to: '/' });
+    expect(destinationFor(OFFICE_PREFIX, null)).toEqual({ kind: 'redirect', to: '/' });
   });
 
   it('decides something for every role the product defines', () => {
@@ -136,7 +136,7 @@ describe('what each role gets at each door', () => {
     // app at the office door.
     for (const role of ROLES) {
       const atOffice = destinationFor(OFFICE_PREFIX, role);
-      expect(['office', 'wrong_door'], role).toContain(atOffice.kind);
+      expect(['office', 'redirect'], role).toContain(atOffice.kind);
       const atTeacher = destinationFor('/', role);
       expect(['teacher', 'redirect'], role).toContain(atTeacher.kind);
     }
@@ -202,10 +202,11 @@ describe('the views that belong to neither door', () => {
     }
   });
 
-  it('still refuses a teacher at the office door', () => {
+  it('redirects teachers away from office deep links', () => {
     // The doorless list must not have become a way around the door test.
     expect(destinationFor(`${OFFICE_PREFIX}/timetable`, 'teacher')).toEqual({
-      kind: 'wrong_door',
+      kind: 'redirect',
+      to: '/',
     });
   });
 });

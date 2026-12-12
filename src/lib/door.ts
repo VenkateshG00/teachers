@@ -9,19 +9,15 @@
  * WHAT A DOOR IS AND IS NOT. The door decides which interface is DRAWN. It
  * decides nothing about permission. What the office may actually do is decided
  * by `requireAdmin` and `requireSuperAdmin` in the Worker and by row-level
- * security in Postgres — both of which existed before this split and are
- * unchanged by it. A teacher who types `/office` gets told, politely, where
- * their classes are; if that message were ever removed they would get a console
- * whose every request returns 403, which is the correct failure and an awful
- * screen.
+ * security in Postgres. The shared sign-in lets each role land in its own
+ * workspace, even when somebody arrives on a bookmark for the other one.
  *
  * This is worth stating because the opposite belief is dangerous: that putting a
  * screen behind a second URL protects it. It does not. It makes the product
  * legible, which is a different and also worthwhile thing.
  *
- * The door is a pure function of the path, so it is knowable before any network
- * call — which is what lets the sign-in page differ without first asking the
- * server who is knocking.
+ * The route identifies the requested workspace. Only the authenticated
+ * membership determines whether that workspace can be rendered.
  */
 
 import { canAdminister } from '../../shared/constants.js';
@@ -128,10 +124,7 @@ export function isDoorlessPath(path: string): boolean {
  *
  * The cases, and why each is what it is:
  *
- *   TEACHER at the office door -> `wrong_door`. Not a 403 and not an empty
- *   console. The server refuses either way; the difference is whether the
- *   teacher is told where their classes are or left to conclude their password
- *   is broken. See src/screens/WrongDoor.tsx.
+ *   TEACHER at the office door -> sent to Today.
  *
  *   ADMINISTRATOR or OWNER at the teacher door -> sent to the office.
  *   Both roles use the school office for their signed-in workspace.
@@ -142,7 +135,6 @@ export type Destination =
   | { readonly kind: 'teacher' }
   | { readonly kind: 'office' }
   | { readonly kind: 'doorless' }
-  | { readonly kind: 'wrong_door' }
   | { readonly kind: 'redirect'; readonly to: string };
 
 /**
@@ -155,7 +147,7 @@ export function destinationFor(path: string, role: Role | undefined | null): Des
   if (isDoorlessPath(path)) return { kind: 'doorless' };
 
   if (doorFor(path) === 'office') {
-    return canAdminister(role) ? { kind: 'office' } : { kind: 'wrong_door' };
+    return canAdminister(role) ? { kind: 'office' } : { kind: 'redirect', to: homeFor('teacher') };
   }
   if (canAdminister(role)) return { kind: 'redirect', to: OFFICE_PREFIX };
   return { kind: 'teacher' };

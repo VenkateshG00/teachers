@@ -201,35 +201,21 @@ test.describe('the school office screens', () => {
     await expect(page.getByRole('heading', { level: 1 })).toHaveText(/timetable/i);
   });
 
-  /*
-   * The office's OWN sign-in page, signed out.
-   *
-   * Everything above runs as the signed-in owner, so none of it
-   * can tell the office's sign-in screen apart from the teacher one. This is
-   * the one place that distinction actually lives: `src/screens/SignIn.tsx`
-   * keys a whole second set of copy off the door, and it has never been
-   * rendered in a browser. No session is needed and none is created, so this
-   * overrides the shared `storageState` with a blank one rather than using the
-   * signed-in context every other test in this file shares.
-   */
   test.describe('signed out', () => {
     test.use({ storageState: { cookies: [], origins: [] } });
 
-    test('the office sign-in page says what it is, before any session exists', async ({
+    test('Teaching and School Office bookmarks show the same sign-in form', async ({
       page,
     }) => {
       const errors = watchConsole(page);
-      await page.goto('/office');
+      await page.goto('/');
+      await expect(page.getByRole('heading', { name: 'Sign in', exact: true })).toBeVisible();
+      const signInText = await page.locator('.sign-in-layout').innerText();
 
-      await expect(page.getByRole('heading', { level: 1 })).toHaveText(
-        /keep the school day running/i,
-      );
-      await expect(page.getByText(/school office/i).first()).toBeVisible();
-      // The teacher door's own heading must not leak into this one.
-      await expect(page.getByText(/your teaching day, in one place/i)).toHaveCount(0);
-      // The way back for someone who meant the other door.
-      await expect(page.getByRole('link', { name: /teacher workspace/i })).toBeVisible();
-      expect(errors, 'the office sign-in screen must mount without a console error').toEqual([]);
+      await page.goto('/office');
+      await expect(page.locator('.sign-in-layout')).toHaveText(signInText);
+      await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible();
+      expect(errors).toEqual([]);
     });
   });
 });

@@ -1,6 +1,5 @@
 /*
- * Office tokens also cover sign-in and dialogs, which render outside the office
- * shell. Layout selectors live under .office-shell so shared screens can keep
+ * Office tokens follow the office route, including its dialogs. Layout selectors live under .office-shell so shared screens can keep
  * their teaching layout when entered from the teacher workspace.
  */
 [data-door='office'] {
@@ -104,19 +103,6 @@
   .office-shell .sidebar-item[aria-current='page'] { color: var(--office-on-accent); }
   .office-shell .sidebar-item[aria-current='page'] > span[aria-hidden='true'] { color: inherit; }
 }
-
-.sign-in-office { background: var(--c-bg); }
-.sign-in-office .sign-in-intro {
-  background: var(--office-highlight);
-  color: var(--c-text);
-}
-.sign-in-office :is(.sign-in-brand, .sign-in-door) { color: var(--office-on-accent); }
-.sign-in-office .sign-in-features li span {
-  border-color: var(--office-highlight-border);
-  background: var(--c-primary-soft);
-  color: var(--office-on-accent);
-}
-.sign-in-office .sign-in-methods { background: var(--c-primary-soft); }
 
 .office-overview { gap: var(--space-4); }
 .office-heading {

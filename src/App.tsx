@@ -47,7 +47,7 @@ import { ClassHistoryScreen } from './screens/ClassHistory.js';
 import { MoreScreen } from './screens/More.js';
 import { TrashScreen } from './screens/Trash.js';
 import { Chatbot } from './components/Chatbot.js';
-import { OfficeBoundary, WrongDoorScreen, OfficeLoadingScreen } from './screens/WrongDoor.js';
+import { OfficeBoundary, OfficeLoadingScreen } from './screens/OfficeBoundary.js';
 import {
   destinationFor,
   doorFor,
@@ -101,7 +101,6 @@ export function App(): ReactNode {
   const { phase, errorMessage, refresh, online, me } = useAppState();
   const route = useRoute();
   const navigate = useNavigate();
-  const door = doorFor(route.path);
   const role = me?.membership.role;
 
   /*
@@ -123,7 +122,7 @@ export function App(): ReactNode {
   /*
    * The door, on the root element.
    *
-   * On `<html>` and not on a wrapper for two reasons: the sign-in, suspended and
+   * On `<html>` and not on a wrapper for two reasons: the suspended and
    * error screens render OUTSIDE `.app-shell`, and they have to be the office's
    * colour too or the office door would turn blue only after signing in; and an
    * extra wrapper div would break the `min-height: 100%` chain the shell
@@ -141,19 +140,21 @@ export function App(): ReactNode {
    * before the redirect lands. Using the resolved destination avoids a flash
    * of teaching colours on the way to the office.
    */
-  const shownDoor: Door = destination.kind === 'teacher' ? 'teacher' : 'office';
+  const genericSignIn = phase === 'signed_out';
+  const shownDoor: Door = destination.kind === 'redirect' ? doorFor(destination.to)
+    : destination.kind === 'office' ? 'office' : 'teacher';
   useEffect(() => {
     document.documentElement.dataset.door =
-      destination.kind === 'doorless' ? 'teacher' : shownDoor;
+      genericSignIn || destination.kind === 'doorless' ? 'teacher' : shownDoor;
     /*
      * Match the browser chrome to each workspace's primary accent. Full-screen
      * routes keep the original theme with their existing presentation styles.
      */
     document
       .querySelector('meta[name="theme-color"]')
-      ?.setAttribute('content', destination.kind === 'doorless' ? '#1f5f4f'
+      ?.setAttribute('content', genericSignIn ? '#eef5fb' : destination.kind === 'doorless' ? '#1f5f4f'
         : shownDoor === 'office' ? '#4c5b86' : '#255e7c');
-  }, [destination.kind, shownDoor]);
+  }, [destination.kind, genericSignIn, shownDoor]);
   const redirectTo =
     !legacyRedirect && (phase === 'ready' || phase === 'needs_onboarding') &&
     destination.kind === 'redirect'
@@ -229,9 +230,15 @@ export function App(): ReactNode {
     if (printWorksheet) return <WorksheetPrintScreen lessonId={printWorksheet.lessonId!} />;
   }
 
-  if (legacyRedirect || redirectTo) return <OfficeLoadingScreen />;
+  if (legacyRedirect || redirectTo) {
+    return (
+      <div className="auth-screen">
+        <Loading label="Opening your workspace" />
+      </div>
+    );
+  }
 
-  if (phase === 'signed_out') return <SignInScreen door={door} />;
+  if (phase === 'signed_out') return <SignInScreen />;
 
   if (phase === 'suspended') {
     return (
@@ -277,7 +284,6 @@ export function App(): ReactNode {
    * 0028, which is why this can be a plain `if` rather than something more
    * elaborate.
    */
-  if (destination.kind === 'wrong_door') return <WrongDoorScreen />;
   if (destination.kind === 'office') {
     return (
       /*

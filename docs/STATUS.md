@@ -2,6 +2,7 @@
 
 **Last updated:** 2026-12-12. The workspace redesign and chatbot fixes are deployed.
 The signed-in chatbot and installed app on a physical phone still need live verification.
+The shared sign-in page below is verified locally and **not deployed**.
 
 This document separates four different things, because conflating them is how a
 project comes to look finished and is not:
@@ -19,6 +20,35 @@ test, the test is named.
 ---
 
 ## 1. Verification actually performed
+
+### One shared sign-in page for both doors · 2026-12-12
+
+- **Implemented, not deployed.** `src/screens/SignIn.tsx` is now a single form
+  for the teacher app and the school office; which workspace opens after
+  signing in is decided by `destinationFor` (`src/lib/door.ts`) from the
+  membership's role, not by which address the form was requested at. The
+  per-door `WrongDoorScreen` and its "wrong door" message are removed: a
+  teacher who signs in through `/office` is sent straight to Today, and an
+  Administrator or Owner at `/` is sent to the office, the same as they
+  already were.
+- **Fixed, found while making this change:** a sign-in-link request for an
+  address with no account used to throw, and the screen rendered the result
+  as a danger callout with `role="alert"` — identical wording to the success
+  case, but a different colour and a different ARIA role, which is exactly
+  the distinction security check 24 exists to deny. Both cases now take the
+  same success path. See `tests/unit/sign-in-enumeration.test.ts`.
+- **Verified locally.** `npm run verify` passed: 51 test files, 1183 tests
+  (including a new regression test for the enumeration fix above), lint,
+  both TypeScript projects and the production build.
+- **Needs the owner.** Not exercised in a real browser — `tests/e2e/sign-in.spec.ts`
+  exists but Playwright end-to-end tests are not part of `npm run verify`
+  (see `tests/e2e/smoke.spec.ts`) and have not been run this session. Not
+  checked against the deployed origin or a live Supabase project.
+- **Superseded, in the entry below headed "The school office has not been
+  opened in a browser":** its description of "the office's own sign-in
+  screen — distinct heading, distinct copy, a link back to the teacher door"
+  describes the page as it was built that day, not as it is now. There is one
+  sign-in screen for both doors today.
 
 ### Cloudflare deployment · 2026-12-12
 

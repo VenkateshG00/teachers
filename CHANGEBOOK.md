@@ -14,6 +14,34 @@ if it were finished; [docs/STATUS.md](docs/STATUS.md) holds the full picture.
 
 ## [Unreleased]
 
+### Changed — one shared sign-in page for both doors (not deployed)
+
+`src/screens/SignIn.tsx` is now a single form for the teacher app and the
+school office, instead of two pages with their own copy and colours. Whoever
+signs in lands on Today or in the office according to their membership's
+role, not according to which address they used to get to the form — a
+teacher who opens `/office` is now sent to Today rather than shown a "wrong
+door" message, which is removed along with `WrongDoorScreen`.
+
+**Fixed, found while making this change:** a sign-in-link request for an
+address with no account used to throw, and the form showed the result as a
+danger callout — the same wording as success, but a different colour and
+`role="alert"` where success had none, which is exactly the distinction
+"the same message either way" was supposed to deny. Both cases now take the
+identical success path; a new test (`tests/unit/sign-in-enumeration.test.ts`)
+covers it, since nothing had before.
+
+A browser test for the new form (`tests/e2e/sign-in.spec.ts`) initially
+could not find the password field at all: `getByLabel('Password', { exact:
+true })` doesn't match, because the field's accessible name includes its
+required marker ("Password *") even though the marker is `aria-hidden`.
+Every other required field has the same name, and the existing
+`auth.setup.ts` already knew to leave `exact` off; the new test now does
+the same.
+
+Also updated: `minimatch` to 11.0.10, clearing a low-severity advisory in a
+lint/build dependency.
+
 ### Fixed — offline chat and AI model availability
 
 The floating assistant opens after an offline restart for built-in LessonWell
