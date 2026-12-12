@@ -91,6 +91,7 @@ const RAVI: Account = { id: '33333333-3333-4333-8333-333333333333', email: 'ravi
 const b64 = (value: object): string => Buffer.from(JSON.stringify(value)).toString('base64url');
 
 let store: Map<string, string>;
+let sessionStore: Map<string, string>;
 let location: URL;
 let listeners: Map<string, (() => void)[]>;
 let calls: { method: string; url: string; bearer: string; subscribed: boolean }[];
@@ -184,6 +185,7 @@ async function fakeFetch(input: unknown, init: RequestInit = {}): Promise<Respon
 
 beforeEach(() => {
   store = new Map();
+  sessionStore = new Map();
   calls = [];
   tokens = new Map();
   listeners = new Map();
@@ -220,6 +222,11 @@ beforeEach(() => {
   });
   vi.stubGlobal('document', { visibilityState: 'visible' });
   vi.stubGlobal('localStorage', localStorage);
+  vi.stubGlobal('sessionStorage', {
+    getItem: (key: string) => sessionStore.get(key) ?? null,
+    setItem: (key: string, value: string) => void sessionStore.set(key, String(value)),
+    removeItem: (key: string) => void sessionStore.delete(key),
+  });
   const subscription = {
     endpoint: ENDPOINT,
     async unsubscribe() {
@@ -537,5 +544,66 @@ describe('starting with no connection', () => {
     await app.state().refresh();
     await settle();
     expect(app.state().phase).toBe('ready');
+  });
+});
+
+/* ------------------------------------------------------------ impersonation */
+
+/**
+ * An administrator's browser, mid-impersonation: the current real session is
+ * the TEACHER's (exactly what `verifyOtp` in `beginImpersonation` would have
+ * left behind), and the administrator's own session is stashed in
+ * `sessionStorage` the way that function leaves it, so these tests can start
+ * from "already impersonating" without driving a real magic-link exchange.
+ */
+describe('an administrator signed in as a teacher', () => {
+  const LAST_USER_KEY = 'lessonwell.lastUserId';
+
+  const stash = (admin: Account, teacher: Account): void => {
+    const adminIssued = issue(admin);
+    sessionStore.set(
+      'lessonwell.impersonation',
+      JSON.stringify({
+        teacherId: teacher.id,
+        displayName: 'Ravi',
+        adminSession: {
+          access_token: adminIssued.access_token,
+          refresh_token: adminIssued.refresh_token,
+        },
+      }),
+    );
+  };
+
+  it('does not clear the teacher’s downloads or push on load, unlike an ordinary account switch', async () => {
+    store.set(LAST_USER_KEY, ASHA.id); // the administrator's own account was last seen
+    stash(ASHA, RAVI);
+    signedIn(RAVI);
+
+    const app = await boot();
+    expect(app.state().phase).toBe('ready');
+    expect(app.state().impersonating).toEqual({ teacherId: RAVI.id, displayName: 'Ravi' });
+    expect(offline.clearAccount).not.toHaveBeenCalled();
+    expect(pushDeletes()).toHaveLength(0);
+  });
+
+  it('signing out restores the administrator’s own session instead of ending the teacher’s account', async () => {
+    store.set(LAST_USER_KEY, ASHA.id);
+    stash(ASHA, RAVI);
+    signedIn(RAVI);
+    const app = await boot();
+
+    await app.state().signOut();
+    await settle();
+
+    expect(app.state().impersonating).toBeNull();
+    expect(storedSession()).toBe(true); // signed in again -- as the administrator, not signed out
+    // Neither account's local data was touched: not the teacher's (the usual
+    // reasoning for skipping the switch-wipe) and not the administrator's own
+    // (the harm a literal `signOut()` during impersonation would have done).
+    expect(offline.clearAccount).not.toHaveBeenCalled();
+    expect(pushDeletes()).toHaveLength(0);
+
+    await until(() => app.state().me?.user.id === ASHA.id, 2_000);
+    expect(app.state().me?.user.id).toBe(ASHA.id);
   });
 });

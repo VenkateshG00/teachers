@@ -140,6 +140,32 @@ export const CreateTermSchema = z
     path: ['endDate'],
   });
 
+/**
+ * A full replace, not a partial update: editing a term is one form with all
+ * three fields already filled in (`TermsPanel`), and the one caller
+ * (`PUT /api/terms/:id`) always sends all three. Reusing `CreateTermSchema`'s
+ * shape here, rather than making every field independently optional, keeps
+ * the one real invariant -- start before end -- checked the same way in both
+ * places instead of once per combination of fields present.
+ */
+export const UpdateTermSchema = CreateTermSchema;
+
+export const CreateQuoteSchema = z
+  .object({
+    textEn: z.string().trim().max(500),
+    textTe: z.string().trim().max(500),
+    attribution: z.string().trim().max(160).default(''),
+    active: z.boolean().default(true),
+  })
+  .strict()
+  .refine((v) => v.textEn.length > 0 || v.textTe.length > 0, {
+    message: 'a quote needs text in at least one language',
+    path: ['textEn'],
+  });
+
+/** Same full-replace reasoning as `UpdateTermSchema`. */
+export const UpdateQuoteSchema = CreateQuoteSchema;
+
 export const CreateTopicSchema = z
   .object({
     subjectId: uuid,

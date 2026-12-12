@@ -388,6 +388,100 @@ export async function signInWithMagicLink(email: string): Promise<void> {
   }
 }
 
+/* --------------------------------------------------------- impersonation */
+
+/**
+ * A real session as a teacher, opened from an administrator's own browser.
+ *
+ * `POST /api/admin/teachers/:id/impersonate` (worker/routes/admin.ts) returns
+ * a magic-link token the same shape a sign-in email would carry, never sent
+ * anywhere. `verifyOtp` redeems it exactly as that email's link would: this
+ * is an ordinary sign-in, not a simulation of one, which is the whole trade-off
+ * the feature was built on (see the route's own comment).
+ *
+ * The administrator's OWN session is stashed first, in `sessionStorage` --
+ * tab-scoped, gone when the tab closes, never `localStorage` -- so
+ * `stopImpersonating` can put it back. Without this, ending the impersonated
+ * session would leave the administrator signed out of their own account on
+ * their own device, which is a worse failure than the one being fixed.
+ */
+const IMPERSONATION_KEY = 'lessonwell.impersonation';
+
+interface ImpersonationRecord {
+  readonly teacherId: string;
+  readonly displayName: string;
+  readonly adminSession: { access_token: string; refresh_token: string };
+}
+
+/** Null when nobody is being impersonated in this tab. */
+export function currentImpersonation(): { teacherId: string; displayName: string } | null {
+  try {
+    const raw = sessionStorage.getItem(IMPERSONATION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as ImpersonationRecord;
+    return { teacherId: parsed.teacherId, displayName: parsed.displayName };
+  } catch {
+    return null;
+  }
+}
+
+export async function beginImpersonation(
+  tokenHash: string,
+  teacherId: string,
+  displayName: string,
+): Promise<void> {
+  const supabase = await getSupabase();
+  const {
+    data: { session: adminSession },
+  } = await supabase.auth.getSession();
+  if (!adminSession) throw new Error('Your own session could not be read.');
+
+  const record: ImpersonationRecord = {
+    teacherId,
+    displayName,
+    adminSession: {
+      access_token: adminSession.access_token,
+      refresh_token: adminSession.refresh_token,
+    },
+  };
+  // Written before redeeming the token: if the tab is closed between the two,
+  // the stash is there to restore on the next load rather than lost with the
+  // administrator's own session along with it.
+  sessionStorage.setItem(IMPERSONATION_KEY, JSON.stringify(record));
+
+  const { error } = await supabase.auth.verifyOtp({ token_hash: tokenHash, type: 'magiclink' });
+  if (error) {
+    sessionStorage.removeItem(IMPERSONATION_KEY);
+    throw new Error(friendlyAuthMessage(error.message));
+  }
+}
+
+/**
+ * Ends the teacher's session and restores the administrator's own.
+ *
+ * Deliberately NOT the app's `signOut` (src/lib/app-state.tsx): that clears
+ * this device's offline downloads and releases its push subscription for
+ * whoever is signed in, which here would be the TEACHER's — exactly the data
+ * an administrator opening this from their own browser must not touch.
+ * `signOut` below (this file's own, plain Supabase sign-out) does neither.
+ */
+export async function stopImpersonation(): Promise<void> {
+  const raw = sessionStorage.getItem(IMPERSONATION_KEY);
+  sessionStorage.removeItem(IMPERSONATION_KEY);
+  if (!raw) return;
+
+  await signOut();
+
+  const { adminSession } = JSON.parse(raw) as ImpersonationRecord;
+  const supabase = await getSupabase();
+  const { error } = await supabase.auth.setSession(adminSession);
+  if (error) {
+    throw new Error(
+      'Could not return to your own account automatically. Sign in again from Settings.',
+    );
+  }
+}
+
 export async function setPassword(password: string): Promise<void> {
   const supabase = await getSupabase();
   const { error } = await supabase.auth.updateUser({ password });

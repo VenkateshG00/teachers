@@ -173,6 +173,9 @@ export function AdminScreen(): ReactNode {
           {/* Holidays belong with the school year: both are dates that decide
               whether a day has periods. */}
           <SchoolCalendarPanel />
+          {/* Owner-only (see the panel's own doc comment); renders nothing
+              for an Administrator. */}
+          <QuotesPanel />
         </>
       ) : null}
       {tab === 'usage' ? <UsagePanel /> : null}
@@ -182,7 +185,7 @@ export function AdminScreen(): ReactNode {
 }
 
 function TeachersPanel(): ReactNode {
-  const { me } = useAppState();
+  const { me, beginImpersonating } = useAppState();
   const [teachers, setTeachers] = useState<Teacher[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -200,6 +203,10 @@ function TeachersPanel(): ReactNode {
   const [viewed, setViewed] = useState<ViewAsResponse | null>(null);
   const [reason, setReason] = useState('');
   const isOwner = me?.membership.role === 'super_admin';
+
+  const [impersonateTarget, setImpersonateTarget] = useState<Teacher | null>(null);
+  const [impersonateBusy, setImpersonateBusy] = useState(false);
+  const [impersonateError, setImpersonateError] = useState<string | null>(null);
 
   const load = useCallback(async (): Promise<void> => {
     setLoading(true);
@@ -252,6 +259,30 @@ function TeachersPanel(): ReactNode {
       setError(caught instanceof Error ? caught.message : 'Could not open that account.');
     } finally {
       setViewing(null);
+    }
+  };
+
+  const confirmImpersonate = async (): Promise<void> => {
+    if (!impersonateTarget?.user_id) return;
+    setImpersonateBusy(true);
+    setImpersonateError(null);
+    try {
+      const response = await api.post<{
+        tokenHash: string;
+        teacher: { userId: string; displayName: string };
+      }>(`/api/admin/teachers/${impersonateTarget.user_id}/impersonate`);
+      await beginImpersonating(
+        response.tokenHash,
+        response.teacher.userId,
+        response.teacher.displayName || staffName(impersonateTarget),
+      );
+      setImpersonateTarget(null);
+    } catch (caught) {
+      setImpersonateError(
+        caught instanceof Error ? caught.message : 'Could not start that session.',
+      );
+    } finally {
+      setImpersonateBusy(false);
     }
   };
 
@@ -379,6 +410,10 @@ function TeachersPanel(): ReactNode {
                 const canChangeAccess = !isOwnAccount && (isOwner || teacher.role === 'teacher');
                 const canView =
                   isOwner && !isOwnAccount && teacher.status === 'active' && teacher.user_id;
+                // Narrower than `canView`: the owner may VIEW another
+                // administrator's work, but impersonation is refused outright
+                // for anyone but a teacher, by the server as well as here.
+                const canImpersonate = canView && teacher.role === 'teacher';
                 const canSetLimit = isOwner && teacher.status === 'active';
                 const canAct = canView || canChangeAccess;
 
@@ -450,6 +485,19 @@ function TeachersPanel(): ReactNode {
                             onClick={() => void openViewAs(teacher)}
                           >
                             View as
+                          </Button>
+                        ) : null}
+                        {canImpersonate ? (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            aria-label={`Sign in as ${name}`}
+                            onClick={() => {
+                              setImpersonateTarget(teacher);
+                              setImpersonateError(null);
+                            }}
+                          >
+                            Sign in as
                           </Button>
                         ) : null}
                         {canChangeAccess && teacher.status === 'active' ? (
@@ -546,6 +594,38 @@ function TeachersPanel(): ReactNode {
       </Dialog>
 
       <ViewAsDialog data={viewed} onClose={() => setViewed(null)} />
+
+      <Dialog
+        title={impersonateTarget ? `Sign in as ${staffName(impersonateTarget)}?` : 'Sign in as'}
+        open={impersonateTarget !== null}
+        onClose={() => {
+          if (!impersonateBusy) setImpersonateTarget(null);
+        }}
+      >
+        <div className="stack">
+          <Callout tone="danger">
+            This opens a real, working session as {impersonateTarget ? staffName(impersonateTarget) : 'them'} on
+            this device — not a read-only preview. Anything you do (editing a lesson, saving a
+            result, changing a setting) is recorded as <strong>their</strong> own action, not
+            yours; there is no way to tell the two apart afterwards. Use &ldquo;View as&rdquo;
+            instead when a read-only look is enough.
+          </Callout>
+          <p className="text-muted">
+            You will see &ldquo;Impersonating {impersonateTarget ? staffName(impersonateTarget) : ''}&rdquo; on
+            every screen until you choose <strong>Stop impersonating</strong>, which returns you to
+            your own account on this device.
+          </p>
+          {impersonateError ? <Callout tone="danger">{impersonateError}</Callout> : null}
+          <div className="row-wrap staff-dialog-actions">
+            <Button variant="ghost" disabled={impersonateBusy} onClick={() => setImpersonateTarget(null)}>
+              Cancel
+            </Button>
+            <Button variant="danger" loading={impersonateBusy} onClick={() => void confirmImpersonate()}>
+              Sign in as them
+            </Button>
+          </div>
+        </div>
+      </Dialog>
 
       <Dialog
         title="Invite staff"
@@ -1104,17 +1184,21 @@ function ViewAsDialog({
  * not ask "how did Class 6 do in Term 1". 0023 derives a row's term from its
  * own date with a trigger, which means this screen is what decides where a
  * lesson, a result or a class log is filed. It is the only place terms can be
- * defined -- `GET /api/terms` and `POST /api/terms` had no caller at all.
+ * defined.
  *
  * WHAT A TEACHER NEVER SEES. There is no term picker anywhere in the teacher's
  * interface, on purpose. A teacher recording Monday's result knows the date;
  * the school knows the terms. A dropdown would be one more thing to get wrong
  * on a Monday morning, and a wrong term is invisible until a report is read.
+ *
+ * EDITING AND REMOVING, since 0041. Both go through `app_recompute_terms` on
+ * the server, so a changed date range or a removed term is reflected in every
+ * row's `term_id`, not only in work recorded after today. The dialog that
+ * opens for either says so, rather than letting it look like a quiet rename.
  */
 function TermsPanel(): ReactNode {
-  const [terms, setTerms] = useState<
-    { id: string; name: string; start_date: string; end_date: string }[]
-  >([]);
+  type Term = { id: string; name: string; start_date: string; end_date: string };
+  const [terms, setTerms] = useState<Term[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -1124,12 +1208,19 @@ function TermsPanel(): ReactNode {
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
 
+  const [editing, setEditing] = useState<Term | null>(null);
+  const [editName, setEditName] = useState('');
+  const [editStart, setEditStart] = useState('');
+  const [editEnd, setEditEnd] = useState('');
+  const [editError, setEditError] = useState<string | null>(null);
+
+  const [removing, setRemoving] = useState<Term | null>(null);
+  const [removeError, setRemoveError] = useState<string | null>(null);
+
   const load = useCallback(async (): Promise<void> => {
     setLoading(true);
     try {
-      const response = await api.get<{
-        terms: { id: string; name: string; start_date: string; end_date: string }[];
-      }>('/api/terms');
+      const response = await api.get<{ terms: Term[] }>('/api/terms');
       setTerms(response.terms);
       setError(null);
     } catch (caught) {
@@ -1171,6 +1262,59 @@ function TermsPanel(): ReactNode {
     }
   };
 
+  const openEdit = (term: Term): void => {
+    setEditing(term);
+    setEditName(term.name);
+    setEditStart(term.start_date);
+    setEditEnd(term.end_date);
+    setEditError(null);
+  };
+
+  const editOrderWrong = Boolean(editStart) && Boolean(editEnd) && editStart > editEnd;
+  const editOverlapping = terms.find(
+    (t) => t.id !== editing?.id && editStart <= t.end_date && editEnd >= t.start_date,
+  );
+
+  const saveEdit = async (): Promise<void> => {
+    if (!editing) return;
+    setBusy(true);
+    setEditError(null);
+    try {
+      const response = await api.patch<{ refiled: number }>(`/api/terms/${editing.id}`, {
+        name: editName.trim(),
+        startDate: editStart,
+        endDate: editEnd,
+      });
+      setEditing(null);
+      await load();
+      setNotice(
+        response.refiled > 0
+          ? `Saved. ${response.refiled} row${response.refiled === 1 ? '' : 's'} across the workspace were refiled to match the new dates.`
+          : 'Saved. Nothing needed refiling.',
+      );
+    } catch (caught) {
+      setEditError(caught instanceof Error ? caught.message : 'Could not save that change.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const confirmRemove = async (): Promise<void> => {
+    if (!removing) return;
+    setBusy(true);
+    setRemoveError(null);
+    try {
+      await api.delete(`/api/terms/${removing.id}`);
+      setRemoving(null);
+      await load();
+      setNotice(`Removed ${removing.name}. Work dated inside it is not deleted, only unfiled.`);
+    } catch (caught) {
+      setRemoveError(caught instanceof Error ? caught.message : 'Could not remove that term.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   if (loading) return <Card><SkeletonLines count={4} /></Card>;
 
   return (
@@ -1196,6 +1340,7 @@ function TermsPanel(): ReactNode {
                   <th scope="col">Term</th>
                   <th scope="col">From</th>
                   <th scope="col">To</th>
+                  <th scope="col"><span className="sr-only">Actions</span></th>
                 </tr>
               </thead>
               <tbody>
@@ -1204,17 +1349,35 @@ function TermsPanel(): ReactNode {
                     <td>{t.name}</td>
                     <td>{t.start_date}</td>
                     <td>{t.end_date}</td>
+                    <td>
+                      <div className="row-wrap">
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          aria-label={`Edit ${t.name}`}
+                          onClick={() => openEdit(t)}
+                        >
+                          Edit
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          aria-label={`Remove ${t.name}`}
+                          onClick={() => {
+                            setRemoving(t);
+                            setRemoveError(null);
+                          }}
+                        >
+                          Remove
+                        </Button>
+                      </div>
+                    </td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
         )}
-        <p className="text-sm text-muted">
-          A term cannot be edited or removed here yet: the API has no route for it, and changing a
-          term&rsquo;s dates would move work that is already filed. Add the next one rather than
-          stretching the last.
-        </p>
       </Card>
 
       <Card title="Add a term">
@@ -1242,6 +1405,77 @@ function TermsPanel(): ReactNode {
           Add this term
         </Button>
       </Card>
+
+      <Dialog
+        title={editing ? `Edit ${editing.name}` : 'Edit term'}
+        open={editing !== null}
+        onClose={() => {
+          if (!busy) setEditing(null);
+        }}
+      >
+        <Form onSubmit={() => void saveEdit()}>
+          <TextField label="Name" value={editName} onChange={setEditName} />
+          <div className="row-wrap">
+            <TextField label="First day" type="date" value={editStart} onChange={setEditStart} />
+            <TextField
+              label="Last day"
+              type="date"
+              value={editEnd}
+              onChange={setEditEnd}
+              error={editOrderWrong ? 'The last day cannot be before the first.' : undefined}
+            />
+          </div>
+          {editOverlapping && !editOrderWrong ? (
+            <Callout tone="warning">
+              These dates overlap {editOverlapping.name} ({editOverlapping.start_date} to{' '}
+              {editOverlapping.end_date}).
+            </Callout>
+          ) : null}
+          <Callout tone="info">
+            Any lesson, result or log already filed will be refiled to match the new dates — it
+            moves to whichever term now covers its date, which may be a different term or none.
+          </Callout>
+          {editError ? <Callout tone="danger">{editError}</Callout> : null}
+          <div className="row-wrap staff-dialog-actions">
+            <Button variant="ghost" disabled={busy} onClick={() => setEditing(null)}>
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              variant="primary"
+              loading={busy}
+              disabled={editName.trim().length === 0 || !editStart || !editEnd || editOrderWrong}
+            >
+              Save changes
+            </Button>
+          </div>
+        </Form>
+      </Dialog>
+
+      <Dialog
+        title={removing ? `Remove ${removing.name}?` : 'Remove term'}
+        open={removing !== null}
+        onClose={() => {
+          if (!busy) setRemoving(null);
+        }}
+      >
+        <div className="stack">
+          <Callout tone="warning">
+            This does not delete any lesson, result or log dated inside {removing?.name}. It
+            unfiles them from this term; any that fall inside a different remaining term move
+            there instead.
+          </Callout>
+          {removeError ? <Callout tone="danger">{removeError}</Callout> : null}
+          <div className="row-wrap staff-dialog-actions">
+            <Button variant="ghost" disabled={busy} onClick={() => setRemoving(null)}>
+              Cancel
+            </Button>
+            <Button variant="danger" loading={busy} onClick={() => void confirmRemove()}>
+              Remove this term
+            </Button>
+          </div>
+        </div>
+      </Dialog>
     </div>
   );
 }
@@ -1398,5 +1632,221 @@ function SchoolCalendarPanel(): ReactNode {
         }}
       />
     </Card>
+  );
+}
+
+/**
+ * The daily quote pool, shown on a teacher's Today screen.
+ *
+ * `GET /api/quotes` (worker/routes/core.ts) has been live since the first
+ * build; nothing ever wrote a row to show it. `quotes_admin_write` (0006) was
+ * deliberately left at `app_is_super_admin` rather than widened to
+ * `app_is_admin` the way terms and calendar days were (0017) — "no route for
+ * it changed, and widening a policy no route exercises would be unreachable
+ * surface" — so this panel, gated the same way, IS that route, not a
+ * widening of it.
+ *
+ * Retiring a quote (the active toggle) rather than only deleting it exists
+ * because a quote can be seasonal — right for one term, not for the next —
+ * and retyping it later is worse than keeping it switched off.
+ */
+function QuotesPanel(): ReactNode {
+  const { me } = useAppState();
+  type Quote = {
+    id: string;
+    text_en: string;
+    text_te: string;
+    attribution: string;
+    active: boolean;
+  };
+  const [quotes, setQuotes] = useState<Quote[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const [editing, setEditing] = useState<Quote | 'new' | null>(null);
+  const [textEn, setTextEn] = useState('');
+  const [textTe, setTextTe] = useState('');
+  const [attribution, setAttribution] = useState('');
+  const [active, setActive] = useState(true);
+  const [formError, setFormError] = useState<string | null>(null);
+
+  const [removing, setRemoving] = useState<Quote | null>(null);
+  const [removeError, setRemoveError] = useState<string | null>(null);
+
+  const load = useCallback(async (): Promise<void> => {
+    setLoading(true);
+    try {
+      const response = await api.get<{ quotes: Quote[] }>('/api/admin/quotes');
+      setQuotes(response.quotes);
+      setError(null);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'Could not load the quotes.');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  if (me?.membership.role !== 'super_admin') return null;
+
+  const openNew = (): void => {
+    setEditing('new');
+    setTextEn('');
+    setTextTe('');
+    setAttribution('');
+    setActive(true);
+    setFormError(null);
+  };
+
+  const openEdit = (quote: Quote): void => {
+    setEditing(quote);
+    setTextEn(quote.text_en);
+    setTextTe(quote.text_te);
+    setAttribution(quote.attribution);
+    setActive(quote.active);
+    setFormError(null);
+  };
+
+  const ready = textEn.trim().length > 0 || textTe.trim().length > 0;
+
+  const save = async (): Promise<void> => {
+    setBusy(true);
+    setFormError(null);
+    const body = { textEn: textEn.trim(), textTe: textTe.trim(), attribution: attribution.trim(), active };
+    try {
+      if (editing === 'new') {
+        await api.post('/api/admin/quotes', body);
+      } else if (editing) {
+        await api.patch(`/api/admin/quotes/${editing.id}`, body);
+      }
+      setEditing(null);
+      await load();
+      setNotice(editing === 'new' ? 'Quote added.' : 'Quote saved.');
+    } catch (caught) {
+      setFormError(caught instanceof Error ? caught.message : 'Could not save that quote.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const confirmRemove = async (): Promise<void> => {
+    if (!removing) return;
+    setBusy(true);
+    setRemoveError(null);
+    try {
+      await api.delete(`/api/admin/quotes/${removing.id}`);
+      setRemoving(null);
+      await load();
+      setNotice('Quote removed.');
+    } catch (caught) {
+      setRemoveError(caught instanceof Error ? caught.message : 'Could not remove that quote.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="stack">
+      {error ? <Callout tone="danger">{error}</Callout> : null}
+      {notice ? <Callout tone="success">{notice}</Callout> : null}
+
+      <Card
+        title="Quote of the day"
+        action={
+          <Button variant="primary" size="sm" onClick={openNew}>
+            Add a quote
+          </Button>
+        }
+      >
+        <p className="text-muted">
+          Shown on Today. English and Telugu are both optional, but at least one is required.
+        </p>
+        {loading ? (
+          <SkeletonLines count={3} />
+        ) : quotes.length === 0 ? (
+          <Callout tone="info">No quotes yet.</Callout>
+        ) : (
+          <ul className="stack-sm staff-roster">
+            {quotes.map((q) => (
+              <li key={q.id} className="row-between">
+                <div className="stack-sm">
+                  {q.text_en ? <p>{q.text_en}</p> : null}
+                  {q.text_te ? <p lang="te">{q.text_te}</p> : null}
+                  {q.attribution ? <p className="text-sm text-muted">— {q.attribution}</p> : null}
+                  {!q.active ? <Badge tone="neutral">Retired</Badge> : null}
+                </div>
+                <div className="row-wrap">
+                  <Button size="sm" variant="ghost" onClick={() => openEdit(q)}>
+                    Edit
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => {
+                      setRemoving(q);
+                      setRemoveError(null);
+                    }}
+                  >
+                    Remove
+                  </Button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Card>
+
+      <Dialog
+        title={editing === 'new' ? 'Add a quote' : editing ? 'Edit quote' : 'Quote'}
+        open={editing !== null}
+        onClose={() => {
+          if (!busy) setEditing(null);
+        }}
+      >
+        <Form onSubmit={() => void save()}>
+          <TextField label="English" value={textEn} onChange={setTextEn} />
+          <TextField label="Telugu" value={textTe} onChange={setTextTe} lang="te" />
+          <TextField label="Attribution" value={attribution} onChange={setAttribution} placeholder="Optional" />
+          <label className="row-wrap">
+            <input type="checkbox" checked={active} onChange={(e) => setActive(e.target.checked)} />
+            Active (shown on Today)
+          </label>
+          {formError ? <Callout tone="danger">{formError}</Callout> : null}
+          <div className="row-wrap staff-dialog-actions">
+            <Button variant="ghost" disabled={busy} onClick={() => setEditing(null)}>
+              Cancel
+            </Button>
+            <Button type="submit" variant="primary" loading={busy} disabled={!ready}>
+              {editing === 'new' ? 'Add quote' : 'Save changes'}
+            </Button>
+          </div>
+        </Form>
+      </Dialog>
+
+      <Dialog
+        title="Remove this quote?"
+        open={removing !== null}
+        onClose={() => {
+          if (!busy) setRemoving(null);
+        }}
+      >
+        <div className="stack">
+          {removeError ? <Callout tone="danger">{removeError}</Callout> : null}
+          <div className="row-wrap staff-dialog-actions">
+            <Button variant="ghost" disabled={busy} onClick={() => setRemoving(null)}>
+              Cancel
+            </Button>
+            <Button variant="danger" loading={busy} onClick={() => void confirmRemove()}>
+              Remove
+            </Button>
+          </div>
+        </div>
+      </Dialog>
+    </div>
   );
 }

@@ -121,6 +121,34 @@ startup record, and asks Supabase to end the session (`signOut`, `src/lib/auth.t
 that request cannot be made, the local session is removed anyway; other devices then stay
 signed in and this session's refresh token is not revoked on the server.
 
+### Reading or signing in as a teacher
+
+Two different things, both owner-only, both audited, and worth keeping distinct:
+
+- **View as** (`GET /api/admin/view-as/:id`) — read-only. A summary of a teacher's
+  timetable, lesson titles and statuses, syllabus progress and results, built from the
+  service role with the trash and lesson/quiz body deliberately excluded (security
+  check 9's reasoning). No session is created and no write path exists;
+  `viewAsClient` throws on insert, update, delete and rpc.
+- **Sign in as** (`POST /api/admin/teachers/:id/impersonate`) — a real session. Only an
+  active teacher may be the target, never a colleague of equal or higher rank; MFA is
+  required to the same degree as appointing an administrator
+  (`requirePrivileged`); the target's email is resolved from `auth.users`, never
+  from the body; a GoTrue admin-generated magic-link token is returned to the
+  caller directly and never emailed, so the teacher is not notified before the fact.
+
+The trade-off that makes "Sign in as" different from "View as" is deliberate and worth
+stating plainly: because it is a genuine sign-in, not a simulation of one, every request
+made during it carries the teacher's own token. There is no principal in that request
+that says "an administrator is behind this" — so beyond the one audit entry written when
+the session STARTS (`teacher.impersonate_start`), the usual per-action audit trail cannot
+distinguish what the teacher did from what was done as the teacher during that window.
+Ending the session (the banner's button, or any "Sign out" reached while it is active)
+restores the administrator's own session on that device and touches neither account's
+offline downloads or push subscription — `src/lib/auth.ts`'s `beginImpersonation` /
+`stopImpersonation`, and the account-switch guard in `src/lib/app-state.tsx`, which
+recognises an impersonation in progress and does not run its usual wipe for it.
+
 ---
 
 ## 2. Authorisation model

@@ -22,8 +22,12 @@
  * 0019 widens it: 0022 widened SUBJECTS for a Super Admin and says explicitly
  * that it "says nothing about lessons".
  *
- * Three consequences shape this screen, and each one is a defect avoided rather
- * than a feature skipped:
+ * Two consequences shape this screen, and each one is a defect avoided rather
+ * than a feature skipped. A third, that a one-off period did not come back in
+ * this response at all, was closed in 0041: `extra_periods_select_admin`
+ * mirrors `schedule_slots_select_admin` (0019) exactly, and `loadTeachingDays`
+ * already queried the table and already labelled the result `source: 'extra'`
+ * — the read-only visibility was the only piece missing.
  *
  *  1. `period.plan` IS ALWAYS NULL FOR A COLLEAGUE. `loadTeachingDays` reads
  *     the lessons that fill `plan` through the caller's own token with
@@ -46,11 +50,6 @@
  *     listing before the button exists. A button on every row would have been
  *     the repeat of this codebase's most common defect: a control whose server
  *     refuses it.
- *
- *  3. AN EXTRA PERIOD IS INVISIBLE HERE. `extra_periods` got no admin select
- *     policy in 0019, so a one-off cover period she added herself does not come
- *     back in this response at all. The screen says so rather than implying the
- *     day is complete.
  *
  * None of this is worked around. No server change is invented; the view-as
  * route and the library are used exactly as they already are, and every row
@@ -687,9 +686,7 @@ export function SubstituteScreen(): ReactNode {
               &ldquo;view as&rdquo; path, but can open it only if she has published it to the
               school library. A period marked &ldquo;prepared&rdquo; with no button is exactly
               that case &mdash; ask her, or whoever is covering, to work from the syllabus
-              instead. A one-off period she added herself for a single day is not visible to the
-              office at all, so this list shows her weekly timetable and any changes to it, not
-              extra periods.
+              instead.
             </p>
 
             {rosterIsCapped ? (

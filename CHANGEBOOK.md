@@ -14,6 +14,75 @@ if it were finished; [docs/STATUS.md](docs/STATUS.md) holds the full picture.
 
 ## [Unreleased]
 
+### Added — the owner can sign in as a teacher (not deployed)
+
+Office → Teachers → **Sign in as**, owner-only. This opens a real, working
+session as the chosen teacher: not a preview, and not the existing
+read-only **View as** (which stays unchanged, and is the better choice when
+a read-only look is enough). Anything done in it — editing a lesson, saving
+a result, changing a setting — is recorded as the teacher's own action, which
+is the deliberate trade-off of actually being signed in rather than watching
+over someone's shoulder; `docs/SECURITY.md` and the route's own comment say
+so plainly. A sticky red banner naming who is being impersonated is visible
+on every screen until **Stop impersonating** restores the owner's own
+session on the same device.
+
+Gated as strictly as appointing an administrator: owner only, the second
+factor if one is enrolled, only an active teacher (never a colleague of
+equal or higher rank, never the owner's own account), and the start of every
+session is written to the audit log. There is no "log in as" primitive in
+Supabase Auth; this asks its admin API for a magic-link token the same shape
+a sign-in email would carry, and redeems it directly instead of emailing it.
+
+Signing out of an impersonated session, however it happens — the banner's
+own button, or the ordinary "Sign out" on a screen reached while
+impersonating (the suspended-account screen, for one) — restores the
+owner's own session rather than ending it, and does not touch either
+account's downloads or push subscription on this device.
+
+**Not deployed.** `npm run verify`: 53 test files, 1203 tests — new coverage
+for the route's gating and the magic-link exchange
+(`tests/unit/impersonate-route.test.ts`), and for the one real hazard on the
+client side, that an ordinary account switch must not wipe a device's
+downloads mid-impersonation (`tests/unit/session.test.ts`) — lint, both
+TypeScript projects and the build, all green.
+
+### Added — a term can be edited and removed, the office sees one-off cover periods, and two owner-only admin screens (not deployed)
+
+Four small gaps closed, found by checking the code against the project's own
+status docs rather than trusting them:
+
+- **A term can now be edited and removed** (Office → Terms). Editing re-runs
+  the workspace's own date-to-term lookup for every lesson, quiz, result and
+  class log, so a corrected range is reflected everywhere a report reads
+  `term_id`, not only in work recorded after the fix. Removing a term does
+  not delete anything filed under it — it unfiles those rows, and any that
+  fall inside a different remaining term are refiled there automatically (a
+  side effect of an existing trigger, not new code — see
+  `supabase/migrations/0041_terms_editable_and_extra_periods_visible.sql`).
+- **The office can see a colleague's one-off cover period** when arranging
+  substitute cover (`/office/substitute`). The query and the label already
+  existed; only a read-only RLS policy was missing (`extra_periods` got none
+  in 0019, by its own admission). Still read-only: the office cannot create
+  or edit one.
+- **A quote-of-the-day pool, with an owner-only screen to manage it**
+  (Office → Terms → "Quote of the day"). `GET /api/quotes` has shown
+  whatever was in the table since the first build; nothing had ever written
+  a row.
+- **An "orphaned upload" is now visible and removable** (Settings → "Your
+  uploaded files"). `GET /api/attachments` already existed to make a
+  dropped-upload row visible; it had no caller until now.
+
+Migration 0041 adds one new RLS policy (`extra_periods_select_admin`) and
+one new function (`app_recompute_terms`); nothing about the `terms_admin_write`
+or `quotes_admin_write` policies needed to change, since both already permit
+the writes these routes make.
+
+**Not deployed. Not migrated.** `npm run verify`: 52 test files, 1189 tests
+(including a new integration suite against real Postgres,
+`tests/integration/terms-quotes-extra-periods.test.ts`), lint, both
+TypeScript projects and the build, all green.
+
 ### Changed — a real logo, and a link-preview image for chat apps
 
 Replaced the placeholder "L" app icons (`public/icons/`) with a designed

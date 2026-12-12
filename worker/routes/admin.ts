@@ -23,8 +23,10 @@ import {
   SetMembershipStatusSchema,
   SetTeacherAiLimitSchema,
   UpdateSchoolSettingsSchema,
+  CreateQuoteSchema,
+  UpdateQuoteSchema,
 } from '../../shared/api.js';
-import { json, readJson, requireUuid, Router } from '../http.js';
+import { json, noContent, readJson, requireUuid, Router } from '../http.js';
 import { serviceClient, userClient, viewAsClient } from '../supabase.js';
 import { availableAiProviders } from '../env.js';
 import { requirePrivileged, requireAdmin, requireSuperAdmin } from '../auth.js';
@@ -513,6 +515,120 @@ export function registerAdminRoutes(router: Router<AuthedContext>): void {
     });
   });
 
+  /* -------------------------------------------------------- impersonation */
+
+  /**
+   * A real, working session as the teacher — the option view-as's own
+   * comment says the owner was offered once and declined, for a real reason:
+   * everything done in it is recorded as the TEACHER's own action, not the
+   * administrator's. Requested explicitly and knowingly; built as safely as
+   * that choice allows, not as a smaller version of it.
+   *
+   * MECHANISM. There is no "log in as" primitive in Supabase Auth. This asks
+   * GoTrue's admin API for a magic-link token the same way a sign-in email
+   * would carry one (`/auth/v1/admin/generate_link`), but returns the token
+   * to the caller directly instead of emailing it — the teacher is not
+   * notified and no inbox is involved. The browser then redeems it with
+   * `supabase.auth.verifyOtp`, which is a real, ordinary sign-in: the
+   * resulting session can do anything the teacher's own password could,
+   * because it is not pretending to be one, it is one.
+   *
+   * SAFEGUARDS THAT SURVIVE THAT TRADE-OFF:
+   *   - Super Admin only, never `requireAdmin` — the same line view-as draws,
+   *     for the same reason.
+   *   - `requirePrivileged`: the single most powerful action in this product,
+   *     so it is gated at least as strictly as appointing an administrator.
+   *   - Only a `teacher` may be targeted. Impersonating a colleague of equal
+   *     or higher rank has no legitimate use here and is refused outright.
+   *   - Suspended is refused like every other path into a suspended account.
+   *   - Audited on START. It cannot also audit STOP or anything done inside
+   *     the session with the administrator named as actor, because by design
+   *     those requests arrive carrying the TEACHER's own token — there is no
+   *     principal left here that says "an administrator is behind this". The
+   *     start event is the one honest trace this feature can leave; treat an
+   *     impersonation window as a period the usual per-action trail cannot be
+   *     trusted for.
+   */
+  router.post('/api/admin/teachers/:id/impersonate', async (ctx, params) => {
+    requireSuperAdmin(ctx.principal);
+
+    const targetUserId = requireUuid(params, 'id');
+    const workspaceId = ctx.principal.membership.workspaceId;
+    if (targetUserId === ctx.principal.user.userId) {
+      throw new ApiError('invalid_request', { detail: 'that is your own account' });
+    }
+    const service = serviceClient(ctx.env);
+
+    const [membership] = await service.select<MembershipRow>('memberships', {
+      select: 'id,user_id,role,status',
+      filters: [
+        ['workspace_id', 'eq', workspaceId],
+        ['user_id', 'eq', targetUserId],
+      ],
+      limit: 1,
+    });
+    if (!membership || membership.status !== 'active') throw new ApiError('not_found');
+    if (membership.role !== 'teacher') throw new ApiError('forbidden');
+
+    await requirePrivileged(ctx.principal, userClient(ctx.principal, ctx.env));
+
+    // Same reasoning and the same source as the reset-password route above:
+    // memberships holds no email once claimed, so it comes from auth.users,
+    // which only the service role may read.
+    let email: string | null = null;
+    try {
+      const lookup = await fetch(`${ctx.env.SUPABASE_URL}/auth/v1/admin/users/${targetUserId}`, {
+        headers: {
+          apikey: ctx.env.SUPABASE_SERVICE_ROLE_KEY ?? '',
+          authorization: `Bearer ${ctx.env.SUPABASE_SERVICE_ROLE_KEY ?? ''}`,
+        },
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (lookup.ok) email = (await lookup.json<{ email?: string }>()).email ?? null;
+    } catch {
+      email = null;
+    }
+    if (!email) throw new ApiError('internal_error', { detail: 'could not resolve teacher email' });
+
+    const response = await fetch(`${ctx.env.SUPABASE_URL}/auth/v1/admin/generate_link`, {
+      method: 'POST',
+      headers: {
+        apikey: ctx.env.SUPABASE_SERVICE_ROLE_KEY ?? '',
+        authorization: `Bearer ${ctx.env.SUPABASE_SERVICE_ROLE_KEY ?? ''}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ type: 'magiclink', email }),
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!response.ok) {
+      throw new ApiError('upstream_unavailable', { detail: 'could not start that session' });
+    }
+    const body = await response.json<{ hashed_token?: string }>();
+    if (!body.hashed_token) {
+      throw new ApiError('upstream_unavailable', { detail: 'could not start that session' });
+    }
+
+    const [profile] = await service.select<{ display_name: string }>('profiles', {
+      select: 'display_name',
+      filters: [['id', 'eq', targetUserId]],
+      limit: 1,
+    });
+
+    await audit(ctx.env, ctx.log, {
+      workspaceId,
+      actorId: ctx.principal.user.userId,
+      action: 'teacher.impersonate_start',
+      targetType: 'membership',
+      targetId: membership.id,
+    });
+
+    return json({
+      tokenHash: body.hashed_token,
+      email,
+      teacher: { userId: targetUserId, displayName: profile?.display_name ?? '' },
+    });
+  });
+
   /* ------------------------------------------------- suspend / reactivate */
 
   router.patch('/api/admin/teachers/:id/status', async (ctx, params) => {
@@ -929,5 +1045,125 @@ export function registerAdminRoutes(router: Router<AuthedContext>): void {
       byDay: [...byDay.entries()].map(([date, count]) => ({ date, count })),
       byTeacher: [...byTeacher.entries()].map(([userId, count]) => ({ userId, count })),
     });
+  });
+
+  /* ---------------------------------------------------------------- quotes */
+  //
+  // `GET /api/quotes` (worker/routes/core.ts) is Today's own read: active
+  // quotes only, the three display fields only, open to any active member.
+  // These are the owner's write surface, so they return every quote
+  // (including a retired one, so it can be reactivated rather than retyped)
+  // and are gated the same way the database already gates a write to this
+  // table: `quotes_admin_write` (0006) checks `app_is_super_admin`, not
+  // `app_is_admin` -- 0017 deliberately left this policy alone, reasoning
+  // that widening it would be surface no route yet exercised. These routes
+  // are that route, so they are `requireSuperAdmin`, matching the policy
+  // exactly rather than letting an ordinary administrator hit a route that
+  // compiles and then fails at the database with no clear reason why.
+
+  router.get('/api/admin/quotes', async (ctx) => {
+    requireSuperAdmin(ctx.principal);
+    const db = userClient(ctx.principal, ctx.env);
+    const rows = await db.select('quotes', {
+      select: 'id,text_en,text_te,attribution,active,created_at',
+      filters: [['workspace_id', 'eq', ctx.principal.membership.workspaceId]],
+      order: 'created_at.desc',
+      limit: 200,
+    });
+    return json({ quotes: rows });
+  });
+
+  router.post('/api/admin/quotes', async (ctx) => {
+    requireSuperAdmin(ctx.principal);
+    const input = await readJson(ctx.request, CreateQuoteSchema);
+    const db = userClient(ctx.principal, ctx.env);
+
+    const [row] = await db.insert(
+      'quotes',
+      {
+        workspace_id: ctx.principal.membership.workspaceId,
+        text_en: input.textEn,
+        text_te: input.textTe,
+        attribution: input.attribution,
+        active: input.active,
+      },
+      { select: 'id,text_en,text_te,attribution,active,created_at' },
+    );
+
+    await audit(ctx.env, ctx.log, {
+      workspaceId: ctx.principal.membership.workspaceId,
+      actorId: ctx.principal.user.userId,
+      action: 'catalog.quote_update',
+      targetType: 'quote',
+      targetId: (row as { id?: string } | undefined)?.id ?? null,
+    });
+    return json({ quote: row }, 201);
+  });
+
+  router.patch('/api/admin/quotes/:id', async (ctx, params) => {
+    requireSuperAdmin(ctx.principal);
+    const id = requireUuid(params, 'id');
+    const input = await readJson(ctx.request, UpdateQuoteSchema);
+    const db = userClient(ctx.principal, ctx.env);
+
+    const [row] = await db.update(
+      'quotes',
+      {
+        text_en: input.textEn,
+        text_te: input.textTe,
+        attribution: input.attribution,
+        active: input.active,
+      },
+      {
+        filters: [
+          ['id', 'eq', id],
+          ['workspace_id', 'eq', ctx.principal.membership.workspaceId],
+        ],
+        select: 'id,text_en,text_te,attribution,active,created_at',
+      },
+    );
+    if (!row) throw new ApiError('not_found');
+
+    await audit(ctx.env, ctx.log, {
+      workspaceId: ctx.principal.membership.workspaceId,
+      actorId: ctx.principal.user.userId,
+      action: 'catalog.quote_update',
+      targetType: 'quote',
+      targetId: id,
+    });
+    return json({ quote: row });
+  });
+
+  router.delete('/api/admin/quotes/:id', async (ctx, params) => {
+    requireSuperAdmin(ctx.principal);
+    const id = requireUuid(params, 'id');
+    const db = userClient(ctx.principal, ctx.env);
+
+    const [existing] = await db.select<{ id: string }>('quotes', {
+      select: 'id',
+      filters: [
+        ['id', 'eq', id],
+        ['workspace_id', 'eq', ctx.principal.membership.workspaceId],
+      ],
+      limit: 1,
+    });
+    if (!existing) throw new ApiError('not_found');
+
+    await db.delete('quotes', {
+      filters: [
+        ['id', 'eq', id],
+        ['workspace_id', 'eq', ctx.principal.membership.workspaceId],
+      ],
+    });
+
+    await audit(ctx.env, ctx.log, {
+      workspaceId: ctx.principal.membership.workspaceId,
+      actorId: ctx.principal.user.userId,
+      action: 'catalog.quote_update',
+      targetType: 'quote',
+      targetId: id,
+      metadata: { status: 'deleted' },
+    });
+    return noContent();
   });
 }

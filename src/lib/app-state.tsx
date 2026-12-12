@@ -27,6 +27,9 @@ import {
   acceptAuthLink as authAcceptLink,
   dismissAuthLink as authDismissLink,
   hasPendingAuthLink,
+  currentImpersonation,
+  beginImpersonation as authBeginImpersonation,
+  stopImpersonation as authStopImpersonation,
 } from './auth.js';
 import type { AuthArrival, OfflineRecord, PublicConfig, SessionState } from './auth.js';
 import { owesPassword, requirePassword } from './auth-links.js';
@@ -81,6 +84,10 @@ interface AppStateValue {
   readonly authLink: AuthArrival | null;
   readonly acceptAuthLink: () => Promise<void>;
   readonly dismissAuthLink: () => Promise<void>;
+  /** Set only while an administrator is signed in AS a teacher. */
+  readonly impersonating: { teacherId: string; displayName: string } | null;
+  readonly beginImpersonating: (tokenHash: string, teacherId: string, displayName: string) => Promise<void>;
+  readonly stopImpersonating: () => Promise<void>;
 }
 
 const AppStateContext = createContext<AppStateValue | null>(null);
@@ -122,6 +129,9 @@ export function AppStateProvider({ children }: { children: ReactNode }): ReactNo
   const [online, setOnline] = useState<boolean>(() => navigator.onLine);
   const [language, setLanguageState] = useState<Language>('en');
   const [authLink, setAuthLink] = useState<AuthArrival | null>(null);
+  const [impersonating, setImpersonating] = useState<{ teacherId: string; displayName: string } | null>(
+    () => currentImpersonation(),
+  );
   const loadingRef = useRef(false);
   /*
    * Set when a load is dropped because another was already running, and acted
@@ -147,6 +157,17 @@ export function AppStateProvider({ children }: { children: ReactNode }): ReactNo
    * whose phone this is next, and the records are scoped to their account.
    */
   const handleAccountSwitch = useCallback(async (userId: string): Promise<void> => {
+    /*
+     * An administrator's own browser, signed in as a teacher on purpose. This
+     * is the SAME device switching identity, not a different person's device
+     * picking up where someone left off -- the one case this guard exists
+     * to catch -- so neither the wipe below nor `LAST_USER_KEY` runs for it.
+     * Leaving `LAST_USER_KEY` untouched (still the administrator's own id)
+     * is what makes the return trip, once `stopImpersonating` restores their
+     * session, equally a no-op: `previous` already matches.
+     */
+    if (currentImpersonation()?.teacherId === userId) return;
+
     const previous = localStorage.getItem(LAST_USER_KEY);
     const kept = recallForOffline();
     if (kept && kept.userId !== userId) forgetOffline();
@@ -270,6 +291,10 @@ export function AppStateProvider({ children }: { children: ReactNode }): ReactNo
       setMe(profile);
       setLanguageState(profile.user.preferredLanguage);
       showingOffline.current = false;
+      // Resynced on every successful load, not only right after the button
+      // click that started one: a reload in the same tab reads it from
+      // `sessionStorage` exactly the same way.
+      setImpersonating(currentImpersonation());
 
       if (profile.membership.status === 'suspended') shut('suspended');
       else if (owesPassword(userId)) setPhase('needs_new_password');
@@ -375,7 +400,35 @@ export function AppStateProvider({ children }: { children: ReactNode }): ReactNo
     };
   }, [load]);
 
+  const beginImpersonating = useCallback(
+    async (tokenHash: string, teacherId: string, displayName: string): Promise<void> => {
+      await authBeginImpersonation(tokenHash, teacherId, displayName);
+      setImpersonating({ teacherId, displayName });
+      setPhase('loading');
+      await load();
+    },
+    [load],
+  );
+
+  const stopImpersonating = useCallback(async (): Promise<void> => {
+    await authStopImpersonation();
+    setImpersonating(null);
+    setPhase('loading');
+    await load();
+  }, [load]);
+
   const signOut = useCallback(async (): Promise<void> => {
+    /*
+     * "Sign out", while impersonating, must not run the teacher-targeted
+     * steps below at all -- clearing HER downloads and releasing HER push
+     * subscription from the administrator's own browser is exactly the harm
+     * `stopImpersonating` exists to avoid. Every "Sign out" button in the app
+     * calls this one function, including the one on the suspended screen, so
+     * this is also how an administrator escapes back to their own account if
+     * the teacher they are viewing turns out to be suspended mid-session.
+     */
+    if (impersonating) return stopImpersonating();
+
     const userId = me?.user.id ?? localStorage.getItem(LAST_USER_KEY);
     // Downloads go first, ahead of anything that waits on the network, so a
     // teacher who signs out on a shared phone leaves nothing behind even if a
@@ -399,7 +452,7 @@ export function AppStateProvider({ children }: { children: ReactNode }): ReactNo
     await authSignOut();
     setMe(null);
     setPhase('signed_out');
-  }, [me]);
+  }, [me, impersonating, stopImpersonating]);
 
   const acceptAuthLink = useCallback(async (): Promise<void> => {
     await authAcceptLink();
@@ -436,6 +489,9 @@ export function AppStateProvider({ children }: { children: ReactNode }): ReactNo
       authLink,
       acceptAuthLink,
       dismissAuthLink,
+      impersonating,
+      beginImpersonating,
+      stopImpersonating,
     }),
     [
       phase,
@@ -450,6 +506,9 @@ export function AppStateProvider({ children }: { children: ReactNode }): ReactNo
       authLink,
       acceptAuthLink,
       dismissAuthLink,
+      impersonating,
+      beginImpersonating,
+      stopImpersonating,
     ],
   );
 

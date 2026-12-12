@@ -690,6 +690,30 @@
 }
 .online-only { opacity: 0.55; }
 
+/* ------------------------------------------------------------ impersonation */
+
+/*
+ * Sticky, not fixed, and a sibling of the app rather than inside its shell
+ * (see ImpersonationBanner.tsx) -- the rest of the page flows below it
+ * normally, so no screen needs top padding added to avoid sitting under it.
+ * Danger colours deliberately, not warning: this is not a condition the app
+ * is in, it is an action an administrator is taking.
+ */
+.impersonation-banner {
+  position: sticky;
+  top: 0;
+  z-index: 100;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--page-gutter);
+  background: var(--c-danger);
+  color: var(--c-danger-contrast, #fff);
+  font-size: var(--text-sm);
+}
+
 /* ------------------------------------------------------------------ onboard */
 
 .onboarding {

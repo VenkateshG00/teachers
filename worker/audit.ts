@@ -31,12 +31,14 @@ export type AuditAction =
    * construction rather than by anyone remembering to add one.
    */
   | 'teacher.view_as'
+  | 'teacher.impersonate_start'
   | 'school.settings_update'
   | 'school.ai_limits_update'
   | 'catalog.subject_create'
   | 'catalog.subject_update'
   | 'catalog.subject_archive'
   | 'catalog.term_update'
+  | 'catalog.term_delete'
   | 'catalog.calendar_update'
   | 'catalog.quote_update'
   | 'resource.share'

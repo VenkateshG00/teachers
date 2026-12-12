@@ -15,6 +15,7 @@ import {
   CreateClassSchema,
   UpdateClassSchema,
   CreateTermSchema,
+  UpdateTermSchema,
   CreateTopicSchema,
   UpdateTopicProgressSchema,
   UpdateTopicSchema,
@@ -316,6 +317,99 @@ export function registerCurriculumRoutes(router: Router<AuthedContext>): void {
       targetId: (row as { id?: string } | undefined)?.id ?? null,
     });
     return json({ term: row }, 201);
+  });
+
+  /**
+   * A full replace of a term's name and dates, plus the one thing changing its
+   * dates can silently break: `term_id` on everything already filed is frozen
+   * at the moment it was written (0023), not re-derived when `terms` changes.
+   * `app_recompute_terms` (0041) re-runs the same lookup for every row in the
+   * workspace, so a grown, shrunk or shifted range is reflected everywhere a
+   * report reads `term_id`, not only in new rows written after today.
+   */
+  router.patch('/api/terms/:id', async (ctx, params) => {
+    requireAdmin(ctx.principal);
+    const id = requireUuid(params, 'id');
+    const input = await readJson(ctx.request, UpdateTermSchema);
+    const db = userClient(ctx.principal, ctx.env);
+
+    const [row] = await db.update(
+      'terms',
+      { name: input.name, start_date: input.startDate, end_date: input.endDate },
+      {
+        filters: [
+          ['id', 'eq', id],
+          ['workspace_id', 'eq', ctx.principal.membership.workspaceId],
+        ],
+        select: TERM_FIELDS,
+      },
+    );
+    if (!row) throw new ApiError('not_found');
+
+    const moved = await db.rpc<number>('app_recompute_terms', {
+      p_workspace: ctx.principal.membership.workspaceId,
+    });
+
+    await audit(ctx.env, ctx.log, {
+      workspaceId: ctx.principal.membership.workspaceId,
+      actorId: ctx.principal.user.userId,
+      action: 'catalog.term_update',
+      targetType: 'term',
+      targetId: id,
+      metadata: { count: moved },
+    });
+    return json({ term: row, refiled: moved });
+  });
+
+  /**
+   * `terms_admin_write` (0017) already permits this; the FK on every table
+   * that names a term is `on delete set null` (0002, 0004). In practice a
+   * row never even passes through that unfiled state: the FK's SET NULL runs
+   * as an UPDATE, which fires the row's own `_term` BEFORE UPDATE trigger
+   * (0023) on the way through, and that trigger's guard -- "an explicit term
+   * on the incoming row wins" -- does not hold for a value the FK action is
+   * itself in the middle of setting to null, so it recomputes from the row's
+   * own date immediately and finds whichever OTHER term now covers it, if
+   * any. `app_recompute_terms` runs anyway, as a defensive no-op confirmed
+   * by its own test (`tests/integration/terms-quotes-extra-periods.test.ts`):
+   * cheap, and a backstop if a future table referencing `terms` is added
+   * without that trigger.
+   */
+  router.delete('/api/terms/:id', async (ctx, params) => {
+    requireAdmin(ctx.principal);
+    const id = requireUuid(params, 'id');
+    const db = userClient(ctx.principal, ctx.env);
+
+    const [existing] = await db.select<{ id: string }>('terms', {
+      select: 'id',
+      filters: [
+        ['id', 'eq', id],
+        ['workspace_id', 'eq', ctx.principal.membership.workspaceId],
+      ],
+      limit: 1,
+    });
+    if (!existing) throw new ApiError('not_found');
+
+    await db.delete('terms', {
+      filters: [
+        ['id', 'eq', id],
+        ['workspace_id', 'eq', ctx.principal.membership.workspaceId],
+      ],
+    });
+
+    const moved = await db.rpc<number>('app_recompute_terms', {
+      p_workspace: ctx.principal.membership.workspaceId,
+    });
+
+    await audit(ctx.env, ctx.log, {
+      workspaceId: ctx.principal.membership.workspaceId,
+      actorId: ctx.principal.user.userId,
+      action: 'catalog.term_delete',
+      targetType: 'term',
+      targetId: id,
+      metadata: { count: moved },
+    });
+    return noContent();
   });
 
   /* --------------------------------------------------------------- topics */

@@ -38,6 +38,7 @@
     "tests/unit/context-pack.test.ts",
     "tests/unit/approval.test.ts",
     "tests/unit/reminders.test.ts",
-    "tests/unit/reminders-routes.test.ts", "tests/unit/filters.test.ts"
+    "tests/unit/reminders-routes.test.ts", "tests/unit/filters.test.ts",
+    "tests/unit/impersonate-route.test.ts"
   ]
 }

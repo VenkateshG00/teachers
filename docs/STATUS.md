@@ -2,7 +2,10 @@
 
 **Last updated:** 2026-12-12. The workspace redesign and chatbot fixes are deployed.
 The signed-in chatbot and installed app on a physical phone still need live verification.
-The shared sign-in page below is verified locally and **not deployed**.
+The shared sign-in page, the owner's new ability to sign in as a teacher, and
+the four small fixes below (editable terms, the office seeing one-off cover
+periods, the quote pool, and visible orphaned uploads) are verified locally
+and **not deployed**.
 
 This document separates four different things, because conflating them is how a
 project comes to look finished and is not:
@@ -20,6 +23,56 @@ test, the test is named.
 ---
 
 ## 1. Verification actually performed
+
+### The owner can sign in as a teacher · 2026-12-12
+
+- **Implemented, not deployed.** `POST /api/admin/teachers/:id/impersonate`
+  (worker/routes/admin.ts), `beginImpersonation`/`stopImpersonation`
+  (src/lib/auth.ts), and the account-switch guard change in
+  src/lib/app-state.tsx. No migration: no new RLS or grant was needed. See
+  [docs/SECURITY.md](SECURITY.md) ("Reading or signing in as a teacher") for
+  what this does and does not change about the audit trail, and the
+  CHANGEBOOK entry for the full picture.
+- **Verified locally.** `npm run verify`: 53 test files, 1203 tests, lint,
+  both TypeScript projects and the build. New coverage:
+  `tests/unit/impersonate-route.test.ts` (12 tests) — Super Admin only, MFA
+  demanded on the same terms as appointing an administrator, only an active
+  teacher may be the target, the email is resolved from `auth.users` not the
+  membership row, the audit event's shape, and that a failure partway
+  through (no email, GoTrue refusing to issue a link) fails the whole
+  request rather than impersonating nobody. `tests/unit/session.test.ts`
+  gained two tests for the one real hazard on the client side: that an
+  ordinary account switch — which otherwise wipes a device's downloads and
+  push subscription for whoever was previously signed in — recognises an
+  impersonation in progress and does not run for it, in either direction.
+- **Not tested:** the actual magic-link exchange against a live Supabase
+  project (`supabase.auth.verifyOtp`), a real browser, or MFA enrolled on a
+  real account. The route-level test above verifies the request GoTrue is
+  asked to answer, not GoTrue's own answer.
+
+### Four small gaps closed: editable terms, cover visibility, quotes, orphaned uploads · 2026-12-12
+
+- **Implemented, not deployed.** `PATCH`/`DELETE /api/terms/:id`, the
+  `app_recompute_terms` function and `extra_periods_select_admin`
+  (migration 0041, not applied to production); `GET`/`POST`/`PATCH`/`DELETE
+  /api/admin/quotes` (no migration needed — `quotes_admin_write` already
+  permitted the writes). See the CHANGEBOOK entry and §9 items 5–7 below for
+  what each one actually does.
+- **Verified locally.** `npm run verify`: 52 test files, 1189 tests, lint,
+  both TypeScript projects and the build. New integration test
+  (`tests/integration/terms-quotes-extra-periods.test.ts`, 6 tests) against
+  real Postgres (PGlite) covers: an administrator can read but not write a
+  colleague's `extra_periods` row; editing a term's dates refiles every
+  affected row workspace-wide; deleting a term refiles a row into whichever
+  other term now covers it (discovered as an existing trigger's side effect,
+  not new code — documented in the migration); and `quotes_admin_write`
+  still refuses an ordinary administrator after the new routes exist.
+- **Not tested at the HTTP layer or in a browser.** The four Worker routes
+  were traced by hand against the schemas and the RLS tests above, not
+  exercised as HTTP requests; the three new UI panels (Office → Terms edit/
+  remove dialogs and the Quote pool, Settings → "Your uploaded files") pass
+  `tsc` and `eslint` but have not been clicked through in a browser or
+  against the deployed origin.
 
 ### One shared sign-in page for both doors · 2026-12-12
 
@@ -1008,22 +1061,34 @@ Honest list of what I would fix next, in priority order.
    without their periods. The response reports `requested` against what was
    written, so a shortfall is visible rather than silent.
 
-5. **An attachment row is created before its bytes.** `upload-url` inserts the
-   row, then signs; nothing confirms the upload. A dropped PUT on a weak phone
-   connection leaves a row with no object, counting against the 500-per-owner
-   quota. The client deletes the row on every failure path it can see, but a
-   closed tab mid-upload still orphans one, and there is no
-   `GET /api/attachments` to find it with. A list endpoint or a confirm step is
-   the real fix.
+5. **~~An attachment row is created before its bytes.~~ CLOSED 2026-12-12.**
+   `upload-url` still inserts the row before signing, so a dropped PUT on a
+   weak connection still orphans one — that part is unchanged and is not
+   being fixed, since the honest answer is "make it visible and let it be
+   removed," not "stop it happening." `GET /api/attachments` had existed with
+   no caller; Settings → "Your uploaded files" is now that caller, listing
+   every file against the 500-file quota and flagging one not attached to any
+   lesson.
 
-6. **A term cannot be edited or removed.** `/api/terms` has GET and POST only.
-   Overlapping terms are not forbidden by the database either, and 0023's
-   lookup resolves an overlap by taking the earliest match — so the later term
-   would silently collect nothing. The Terms panel warns about overlap before
-   it is created, which is all it can do.
+6. **~~A term cannot be edited or removed.~~ CLOSED 2026-12-12.** `PATCH` and
+   `DELETE /api/terms/:id` exist now (migration 0041). Overlap is still not
+   forbidden by the database and the Terms panel still only warns about it —
+   that has not changed. Editing a term's dates re-runs 0023's lookup for
+   every row in the workspace that names a term, via a new
+   `app_recompute_terms` function, so a correction is reflected in existing
+   work, not only in rows written after it. See the CHANGEBOOK entry for what
+   deleting one actually does (nothing is lost; rows are unfiled or refiled).
 
-7. **Several tables still have no UI.** `extra_periods` and `quotes` are
-   reachable only through the API or direct SQL.
+7. **~~Several tables still have no UI.~~ CLOSED 2026-12-12 for quotes; still
+   true for `extra_periods`.** A new owner-only screen (Office → Terms →
+   "Quote of the day") manages the quote pool. `extra_periods` still has no
+   dedicated admin screen — but it was never only reachable by SQL to begin
+   with: a teacher has created and deleted her own one-off periods from the
+   Planner since the feature was built. What was genuinely missing, and is
+   now fixed, is narrower: the office could not **see** a colleague's one-off
+   period when arranging substitute cover (`/office/substitute`), which this
+   list previously described as the table having no admin policy in 0019.
+   `extra_periods_select_admin` (0041) closes exactly that, read-only.
 
 8. **A suspended teacher keeps readable offline downloads until next sign-in.**
    Deliberate — the alternative is a lesson vanishing mid-class — and

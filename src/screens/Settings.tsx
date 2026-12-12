@@ -13,10 +13,13 @@ import {
 } from '../lib/auth.js';
 import type { MfaEnrollment } from '../lib/auth.js';
 import { useAppState, useMe } from '../lib/app-state.js';
-import { Button, Callout, Card, Loading, SelectField, TextField } from '../components/ui.js';
-import { CHAT_AI_PROVIDER_LABELS, ROLE_LABELS, LANGUAGES, LANGUAGE_LABELS } from '../../shared/constants.js';
+import {
+  Badge, Button, Callout, Card, Loading, SelectField, SkeletonLines, TextField,
+} from '../components/ui.js';
+import { CHAT_AI_PROVIDER_LABELS, ROLE_LABELS, LANGUAGES, LANGUAGE_LABELS, LIMITS } from '../../shared/constants.js';
 import type { Language } from '../../shared/constants.js';
 import { getPublicConfig } from '../lib/auth.js';
+import { formatBytes } from '../lib/format.js';
 import { currentEndpoint, thisDevice } from './push-device.js';
 
 export function SettingsScreen(): ReactNode {
@@ -719,7 +722,125 @@ export function SettingsScreen(): ReactNode {
           Sign out
         </Button>
       </Card>
+
+      <AttachmentsPanel />
     </div>
+  );
+}
+
+/**
+ * Every file uploaded against this account, across every lesson.
+ *
+ * WHY THIS EXISTS. `upload-url` (worker/routes/resources.ts) creates the
+ * `attachments` row before the bytes are sent, and nothing confirms the
+ * upload afterwards. On a weak connection -- the case this product is built
+ * for -- a dropped PUT or a closed tab leaves a row with no object behind it,
+ * counting against the 500-file ceiling with no way to see or clear it. The
+ * lesson editor's own `Attachments` component only ever shows one lesson's
+ * own files, by id, from its own saved list -- it has no way to surface a
+ * row that never made it onto any lesson. `GET /api/attachments` (no
+ * `lessonId`) has existed since that defect was written up, with no caller
+ * until this panel.
+ */
+function AttachmentsPanel(): ReactNode {
+  interface Attachment {
+    readonly id: string;
+    readonly lesson_id: string | null;
+    readonly original_name: string;
+    readonly content_type: string;
+    readonly size_bytes: number;
+    readonly created_at: string;
+  }
+  const [files, setFiles] = useState<Attachment[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [removingId, setRemovingId] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const load = useCallback(async (): Promise<void> => {
+    try {
+      // `/api/attachments` caps a page at `LIMITS.pageSize` (100); the quota
+      // this panel reports against is 500, so one page cannot show them all.
+      const page = 100;
+      const rows: Attachment[] = [];
+      for (let offset = 0; offset < LIMITS.attachmentsPerLesson * 50; offset += page) {
+        const response = await api.get<{ attachments: Attachment[] }>(
+          `/api/attachments?limit=${page}&offset=${offset}`,
+        );
+        rows.push(...response.attachments);
+        if (response.attachments.length < page) break;
+      }
+      setFiles(rows);
+      setError(null);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'Could not load your files.');
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const remove = async (id: string): Promise<void> => {
+    setRemovingId(id);
+    setNotice(null);
+    try {
+      await api.delete(`/api/attachments/${id}`);
+      await load();
+      setNotice('Removed.');
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'Could not remove that file.');
+    } finally {
+      setRemovingId(null);
+    }
+  };
+
+  const quota = LIMITS.attachmentsPerLesson * 50;
+  const orphaned = files?.filter((f) => f.lesson_id === null).length ?? 0;
+
+  return (
+    <Card title="Your uploaded files">
+      <p className="text-muted">
+        Every file attached to a lesson, across your whole account. A file a lesson no longer
+        points to still counts against your {quota}-file limit; remove it here to free the space.
+      </p>
+      {error ? <Callout tone="danger">{error}</Callout> : null}
+      {notice ? <Callout tone="success">{notice}</Callout> : null}
+      {files === null ? (
+        <SkeletonLines count={3} />
+      ) : files.length === 0 ? (
+        <Callout tone="info">Nothing uploaded yet.</Callout>
+      ) : (
+        <>
+          <p className="text-sm text-muted">
+            {files.length} of {quota} used
+            {orphaned > 0 ? `, ${orphaned} not attached to any lesson` : ''}.
+          </p>
+          <ul className="stack-sm staff-roster">
+            {files.map((f) => (
+              <li key={f.id} className="row-between">
+                <div className="stack-sm">
+                  <p>
+                    {f.original_name || 'Untitled file'}{' '}
+                    {f.lesson_id === null ? <Badge tone="warning">Not attached to any lesson</Badge> : null}
+                  </p>
+                  <p className="text-sm text-muted">
+                    {formatBytes(f.size_bytes)} · {formatKeyDate(f.created_at)}
+                  </p>
+                </div>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  loading={removingId === f.id}
+                  onClick={() => void remove(f.id)}
+                >
+                  Remove
+                </Button>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </Card>
   );
 }
 

@@ -435,6 +435,47 @@ failure_count, last_success_at, created_at }] }`, capped at 50 rows and filtered
 - **Response `200`.** `{ quotes: [{ id, text_en, text_te, attribution }] }`, filtered to
   `active = true` and capped at 100. Not paginated.
 
+### `GET /api/admin/quotes`
+
+- **Purpose.** Manage the pool, including a retired quote (so it can be
+  reactivated rather than retyped).
+- **Permission.** **Super Admin** — `requireSuperAdmin`, matching
+  `quotes_admin_write`, which 0017 deliberately left at `app_is_super_admin`
+  rather than widening it the way `terms` was: "no route for it changed, and
+  widening a policy no route exercises would be unreachable surface." This is
+  that route.
+- **Response `200`.** `{ quotes: [{ id, text_en, text_te, attribution, active,
+created_at }] }`, every quote in the workspace, newest first, capped at 200.
+
+### `POST /api/admin/quotes`
+
+- **Permission.** Super Admin, as above.
+- **Request body.** `CreateQuoteSchema`: `{ textEn: ≤500, textTe: ≤500, attribution:
+≤160 (default ''), active: boolean (default true) }`, `.strict()`, refined so at
+  least one of `textEn`/`textTe` is non-empty (the database repeats this as
+  `quotes_has_text`).
+- **Response `201`.** `{ quote: { id, text_en, text_te, attribution, active,
+created_at } }`.
+- **Side effects.** Writes a `catalog.quote_update` audit event.
+
+### `PATCH /api/admin/quotes/:id`
+
+- **Permission.** Super Admin, as above.
+- **Request body.** `UpdateQuoteSchema` — the same shape as `CreateQuoteSchema`, a
+  full replace.
+- **Response `200`.** `{ quote: { id, text_en, text_te, attribution, active,
+created_at } }`.
+- **Errors.** `404 not_found` for an id outside the caller's workspace.
+- **Side effects.** Writes a `catalog.quote_update` audit event.
+
+### `DELETE /api/admin/quotes/:id`
+
+- **Permission.** Super Admin, as above.
+- **Response `204`.** No body.
+- **Errors.** `404 not_found` for an id outside the caller's workspace.
+- **Side effects.** Writes a `catalog.quote_update` audit event with
+  `metadata.status = 'deleted'`.
+
 ### `GET /api/trash`
 
 - **Purpose.** What the caller has thrown away in the last 7 days, across all four
@@ -636,9 +677,10 @@ code: 2–40 lowercased, `^[a-z0-9][a-z0-9_-]*$`, visibility?: 'private'|'shared
 
 ### `POST /api/terms`
 
-- **Permission.** **Super Admin** — `requireSuperAdmin` first, then `terms_admin_write`.
-  Note that it uses `userClient`, not the service role, so the policy is the real
-  boundary.
+- **Permission.** An administrator — `requireAdmin` first, then `terms_admin_write`
+  (widened from Super Admin only in 0017: "term dates are office work, so the
+  policies follow the routes"). Uses `userClient`, not the service role, so the
+  policy is the real boundary.
 - **Request body.** `CreateTermSchema`: `{ name: 1–60, startDate: 'YYYY-MM-DD',
 endDate: 'YYYY-MM-DD' }`, `.strict()`, refined so `startDate <= endDate` (error on
   `endDate`: "the term must not end before it starts"). The database repeats the rule as
@@ -647,6 +689,32 @@ endDate: 'YYYY-MM-DD' }`, `.strict()`, refined so `startDate <= endDate` (error 
 - **Errors.** `403 forbidden` for a teacher. `409 already_exists` on `terms_unique`.
 - **Side effects.** Writes a `catalog.term_update` audit event. Note the action name is
   `…_update` even for a creation; there is no `catalog.term_create` action.
+
+### `PATCH /api/terms/:id`
+
+- **Permission.** An administrator — `requireAdmin`, then `terms_admin_write`.
+- **Request body.** `UpdateTermSchema`, the same shape and validation as
+  `CreateTermSchema` — a full replace, not a partial patch.
+- **Response `200`.** `{ term: { id, name, start_date, end_date }, refiled: number }`.
+  `refiled` is `app_recompute_terms`' own count: how many rows across `lessons`,
+  `quiz_results`, `class_logs` and `quizzes`, workspace-wide, changed `term_id` as a
+  result (0041) — not only rows that named this term.
+- **Errors.** `403 forbidden` for a teacher. `404 not_found` for an id outside the
+  caller's workspace.
+- **Side effects.** Writes a `catalog.term_update` audit event with `metadata.count`
+  set to the same `refiled` figure.
+
+### `DELETE /api/terms/:id`
+
+- **Permission.** An administrator — `requireAdmin`, then `terms_admin_write`.
+- **Response `204`.** No body.
+- **Errors.** `404 not_found` for an id outside the caller's workspace.
+- **Side effects.** The FK from every table naming a term is `on delete set null`
+  (0002, 0004); in practice a row never reaches that null state, because the FK's
+  SET NULL runs as an UPDATE and fires the row's own `_term` BEFORE UPDATE trigger
+  (0023) on the way through, which recomputes `term_id` from the row's own date and
+  finds whichever other term now covers it. `app_recompute_terms` still runs
+  afterwards as a defensive no-op. Writes a `catalog.term_delete` audit event.
 
 ### `GET /api/topics`
 

@@ -4,6 +4,7 @@ import { registerSW } from 'virtual:pwa-register';
 import { App } from './App.js';
 import { RouterProvider } from './lib/router.js';
 import { AppStateProvider } from './lib/app-state.js';
+import { ImpersonationBanner } from './components/ImpersonationBanner.js';
 import './styles/tokens.css';
 import './styles/base.css';
 import './styles/app.css';
@@ -78,6 +79,7 @@ createRoot(container).render(
   <StrictMode>
     <RouterProvider>
       <AppStateProvider>
+        <ImpersonationBanner />
         <App />
       </AppStateProvider>
     </RouterProvider>
