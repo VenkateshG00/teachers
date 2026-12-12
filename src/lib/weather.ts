@@ -19,12 +19,9 @@ export interface CurrentWeather extends WeatherLook {
   readonly temperatureC: number;
 }
 
-const CACHE_KEY = 'lessonwell.weather';
 const CACHE_MS = 20 * 60 * 1000;
 
 interface Cached {
-  readonly lat: number;
-  readonly lon: number;
   readonly at: number;
   readonly weather: CurrentWeather;
 }
@@ -32,12 +29,20 @@ interface Cached {
 /** Rounded: the cache key does not need to change for a metre of GPS noise. */
 const round = (n: number): number => Math.round(n * 100) / 100;
 
+/**
+ * One key per place, not one key shared by every place -- a school's header
+ * shows up to two (its own location and a teacher's own "home"), and a single
+ * shared slot would have the second call's result overwrite the first's,
+ * rather than each keeping its own.
+ */
+const cacheKey = (latitude: number, longitude: number): string =>
+  `lessonwell.weather.${round(latitude)},${round(longitude)}`;
+
 function readCache(latitude: number, longitude: number): CurrentWeather | null {
   try {
-    const raw = sessionStorage.getItem(CACHE_KEY);
+    const raw = sessionStorage.getItem(cacheKey(latitude, longitude));
     if (!raw) return null;
     const cached = JSON.parse(raw) as Cached;
-    if (cached.lat !== round(latitude) || cached.lon !== round(longitude)) return null;
     if (Date.now() - cached.at > CACHE_MS) return null;
     return cached.weather;
   } catch {
@@ -47,8 +52,8 @@ function readCache(latitude: number, longitude: number): CurrentWeather | null {
 
 function writeCache(latitude: number, longitude: number, weather: CurrentWeather): void {
   try {
-    const entry: Cached = { lat: round(latitude), lon: round(longitude), at: Date.now(), weather };
-    sessionStorage.setItem(CACHE_KEY, JSON.stringify(entry));
+    const entry: Cached = { at: Date.now(), weather };
+    sessionStorage.setItem(cacheKey(latitude, longitude), JSON.stringify(entry));
   } catch {
     // Storage full or blocked: the weather is simply fetched again next time.
   }

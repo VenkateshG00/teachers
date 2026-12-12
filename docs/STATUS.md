@@ -7,7 +7,8 @@ the office seeing one-off cover periods, the quote pool, and visible orphaned
 uploads) are all deployed. The signed-in chatbot and installed app on a
 physical phone still need live verification. The manual-coordinate and
 OpenStreetMap fallbacks in the location picker, and the new Help screen, are
-all deployed too.
+all deployed too. A real bug found live right after that — the school
+location never actually saved — is fixed below and **not yet deployed**.
 
 This document separates four different things, because conflating them is how a
 project comes to look finished and is not:
@@ -25,6 +26,27 @@ test, the test is named.
 ---
 
 ## 1. Verification actually performed
+
+### The school location never actually saved; a weather cache collision · 2026-12-12
+
+- **Found live, not from a test.** Checked directly against production
+  (read-only): `workspaces.latitude/longitude` were still null after the
+  owner reported setting them in Office → School settings, while a
+  teacher's own home location (set the same day, from Settings) had saved
+  correctly. The two screens behaved differently: Home saves on pick;
+  School required picking AND THEN a separate "Save location" button.
+- **Fixed, implemented, not deployed.** School location now saves on pick,
+  the same as Home (`src/screens/Admin.tsx`, `LocationCard`); the separate
+  button is removed. Also fixed: `currentWeather`'s cache
+  (`src/lib/weather.ts`) used one shared `sessionStorage` key for every
+  location instead of one per place, which could have made the header's
+  two weathers (school and home) overwrite each other's cached entry.
+- **Verified locally.** `npm run verify`: 56 test files, 1236 tests
+  (one new: two places keep independent cache entries rather than
+  colliding), lint, both TypeScript projects and the build.
+- **Needs the owner:** reselect the school's location once this is
+  deployed — it was never in the database to begin with, so there is
+  nothing to migrate or backfill.
 
 ### A Help screen for teachers · 2026-12-12
 

@@ -63,6 +63,30 @@ describe('currentWeather', () => {
     expect(calls).toHaveLength(2);
   });
 
+  it('keeps each place in its own cache slot, so a second place does not overwrite the first', async () => {
+    // A real bug, once: one cache slot shared by every call meant the header's
+    // "home" and "school" calls (both going through this same function) could
+    // make each other refetch or disappear depending on which happened to
+    // write last. Two distinct temperatures here prove they do not collide.
+    stubFetch((url) => {
+      const lat = url.searchParams.get('latitude');
+      const temp = lat === '16.5' ? 31 : 20;
+      return new Response(JSON.stringify({ current: { temperature_2m: temp, weather_code: 0 } }));
+    });
+    const { currentWeather } = await import('../../src/lib/weather.js');
+    const school = await currentWeather(16.5, 80.6);
+    const home = await currentWeather(28.6, 77.2);
+    expect(school?.temperatureC).toBe(31);
+    expect(home?.temperatureC).toBe(20);
+
+    // Both now cached: re-fetching each must still return its OWN value, not
+    // whichever was written to the cache most recently.
+    calls.length = 0;
+    expect((await currentWeather(16.5, 80.6))?.temperatureC).toBe(31);
+    expect((await currentWeather(28.6, 77.2))?.temperatureC).toBe(20);
+    expect(calls).toHaveLength(0); // both answered from cache, neither refetched
+  });
+
   it('resolves to null rather than throwing, on a failed response', async () => {
     stubFetch(() => new Response('server error', { status: 500 }));
     const { currentWeather } = await import('../../src/lib/weather.js');

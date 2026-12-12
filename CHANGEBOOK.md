@@ -14,6 +14,30 @@ if it were finished; [docs/STATUS.md](docs/STATUS.md) holds the full picture.
 
 ## [Unreleased]
 
+### Fixed — the school location never actually saved, and a cache bug that could have hidden either weather
+
+Found live: an administrator picked a school location in Office → School
+settings, and it was never written to the database. The Home location in a
+teacher's own Settings saves the moment you pick a result; the School
+location required picking a result AND THEN pressing a separate "Save
+location" button below it — easy to miss, since the picker already shows
+the place as chosen. School location now saves on pick too, the same as
+Home; the "Save location" button is gone because there is nothing left for
+it to do.
+
+Also found and fixed while looking into it, not yet seen to cause a visible
+problem: `currentWeather` (src/lib/weather.ts) cached every location's
+result under one shared key instead of one key per place. With the header
+showing up to two weathers (school and a teacher's own home) going through
+the same function, this could have made one answer overwrite the other's
+cached entry and force an unnecessary refetch. New regression test:
+`tests/unit/weather-client.test.ts`, proving two different places keep
+independent, correctly-returned cache entries.
+
+**If you already picked a school location and it does not show:** open
+Office → School settings and pick it again — it never reached the database
+the first time, so there is nothing stored to display yet.
+
 ### Added — a Help screen for teachers (not deployed)
 
 `src/screens/Help.tsx`, reachable from the sidebar and from More. A plain

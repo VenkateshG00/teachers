@@ -980,14 +980,13 @@ function LocationCard({
   save: (patch: SettingsPatch) => Promise<void>;
   busy: boolean;
 }): ReactNode {
-  const hasLocation = settings.latitude !== null && settings.longitude !== null;
-
   return (
     <Card title="School location">
       <p className="text-muted">
         Shown as the weather beside a teacher&rsquo;s greeting. Optional — with nothing set here,
         the greeting shows with no weather. Each teacher can also set their own home location in
-        their own Settings; the header shows both when both exist.
+        their own Settings; the header shows both when both exist. Picking a place here saves it
+        at once — there is no separate Save button to remember.
       </p>
 
       <LocationPicker
@@ -996,7 +995,9 @@ function LocationCard({
         locationLabel={settings.location_label}
         busy={busy}
         onPick={(latitude, longitude, label) =>
-          setSettings({ ...settings, latitude, longitude, location_label: label })
+          void save({ latitude, longitude, locationLabel: label }).then(() =>
+            setSettings({ ...settings, latitude, longitude, location_label: label }),
+          )
         }
         onClear={() =>
           void save({ latitude: null, longitude: null, locationLabel: '' }).then(() =>
@@ -1004,22 +1005,6 @@ function LocationCard({
           )
         }
       />
-
-      {hasLocation ? (
-        <Button
-          variant="primary"
-          loading={busy}
-          onClick={() =>
-            void save({
-              latitude: settings.latitude,
-              longitude: settings.longitude,
-              locationLabel: settings.location_label,
-            })
-          }
-        >
-          Save location
-        </Button>
-      ) : null}
     </Card>
   );
 }
