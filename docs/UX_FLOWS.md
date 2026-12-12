@@ -54,8 +54,9 @@ the browser's `online` / `offline` events.
 **Starting with no connection.** When the server cannot be reached and this device still
 holds the signed-in account's offline record, the app opens in an `offline` phase: the
 brand, `Sign out`, the banner "No connection to LessonWell. Only what is saved on this
-device is shown.", `Try to connect`, and Downloads whatever the address. Class Mode also
-opens. It reloads by itself when the browser reports a connection. If the connection drops
+device is shown.", `Try to connect`, and Downloads whatever the address. The floating
+assistant opens in Using LessonWell mode with built-in help. Class Mode also opens.
+The app reloads by itself when the browser reports a connection. If the connection drops
 while the app is already in use, the current screens stay under the banner.
 
 **Navigation.** Five primary destinations — Today, Planner, Assistant, Resources, Review — in

@@ -54,7 +54,7 @@ interface LessonRow {
 
 export function LessonEditorScreen({ lessonId }: { lessonId: string }): ReactNode {
   const { online } = useAppState();
-  const { providers, provider, selectProvider } = useAiProvider(online);
+  const { providers, provider, selectProvider, status: providerStatus, retry: retryProviders } = useAiProvider(online);
   const me = useMe();
   const navigate = useNavigate();
 
@@ -713,6 +713,8 @@ export function LessonEditorScreen({ lessonId }: { lessonId: string }): ReactNod
         <Card title="AI model for rewriting and translation">
           <AiProviderPicker
             providers={providers}
+            status={providerStatus}
+            retry={retryProviders}
             provider={provider}
             disabled={regenerating !== null || translating !== null}
             onSelect={(name) => {

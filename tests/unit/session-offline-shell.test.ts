@@ -48,6 +48,7 @@ describe('with no server', () => {
       const html = await draw(path);
       expect(html).toContain('<h1>Downloads</h1>');
       expect(html).toContain('Only what is saved on this device is shown');
+      expect(html).toContain('Ask the assistant');
       expect(html).toContain('Sign out');
       expect(html).not.toContain('href="/settings"');
       expect(html).not.toContain('tabbar');

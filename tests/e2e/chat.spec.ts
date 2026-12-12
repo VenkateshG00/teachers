@@ -19,6 +19,9 @@ test('teaching chat keeps recent replies and retries the original request', asyn
   const workspaceId = 'fixture-workspace';
 
   await page.addInitScript((fixtureUser) => {
+    for (const helper of ['any', 'timeout']) {
+      Object.defineProperty(AbortSignal, helper, { value: undefined, configurable: true });
+    }
     localStorage.setItem('sb-fixture-auth-token', JSON.stringify({
       access_token: 'synthetic',
       refresh_token: 'synthetic',
@@ -48,6 +51,7 @@ test('teaching chat keeps recent replies and retries the original request', asyn
 
   const keys = new Map([['groq', 'GROQ']]);
   let workspaceLimit: number | null = null;
+  let chatOptions: 'unreachable' | 'groq-only' | 'both' = 'unreachable';
   await page.route('**/api/**', async (route) => {
     switch (new URL(route.request().url()).pathname) {
       case '/api/config':
@@ -114,7 +118,10 @@ test('teaching chat keeps recent replies and retries the original request', asyn
         } });
       }
       case '/api/ai/chat/options':
-        return route.fulfill({ json: { providers: ['groq', 'gemini'] } });
+        if (chatOptions === 'unreachable') {
+          return route.fulfill({ status: 503, json: { error: { code: 'upstream_unavailable' } } });
+        }
+        return route.fulfill({ json: { providers: chatOptions === 'both' ? ['groq', 'gemini'] : ['groq'] } });
       case '/api/ai/chat': {
         const payload = AiChatSchema.parse(route.request().postDataJSON());
         requests.push(payload);
@@ -144,6 +151,15 @@ test('teaching chat keeps recent replies and retries the original request', asyn
     await input.press('Enter');
   };
 
+  const retryOptions = chat.getByRole('button', { name: 'Retry loading AI models' });
+  await expect(retryOptions).toBeVisible();
+  chatOptions = 'groq-only';
+  await retryOptions.click();
+  await expect(chat.getByRole('button', { name: 'Google Gemini' })).toBeDisabled();
+  await expect(chat.getByText(/Gemini isn’t available for this school/)).toBeVisible();
+  await chat.getByRole('button', { name: 'Close', exact: true }).click();
+  chatOptions = 'both';
+  await launcher.click();
   await expect(chat.getByRole('button', { name: 'Groq' })).toHaveAttribute('aria-pressed', 'true');
   const modal = page.locator('#chat-panel:modal');
   await expect(modal).toHaveCount(0);
@@ -210,6 +226,7 @@ test('teaching chat keeps recent replies and retries the original request', asyn
   await launcher.press('Enter');
   const model = chat.getByRole('group', { name: 'Chat model' });
   const gemini = model.getByRole('button', { name: 'Google Gemini' });
+  await expect(gemini).toBeEnabled();
   await gemini.press('Enter');
   await expect(gemini).toHaveAttribute('aria-pressed', 'true');
   await ask('Test a sample geometry exercise.');

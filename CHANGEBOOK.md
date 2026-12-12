@@ -14,6 +14,13 @@ if it were finished; [docs/STATUS.md](docs/STATUS.md) holds the full picture.
 
 ## [Unreleased]
 
+### Fixed — offline chat and AI model availability
+
+The floating assistant opens after an offline restart for built-in LessonWell
+help. Older browsers can load the model list without the newer AbortSignal
+helpers. The picker explains unavailable Gemini setup and offers retry when
+the lookup fails.
+
 ### Changed — full-screen assistant chat
 
 The floating assistant opens full-screen on phones and in the installed PWA.

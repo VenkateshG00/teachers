@@ -348,6 +348,26 @@ describe('authenticated dispatch', () => {
   });
 });
 
+/* ------------------------------------------------------ AI provider options */
+
+describe('AI chat provider options', () => {
+  it.each([
+    { geminiKey: ' ', enabled: 'true', providers: ['groq'] },
+    { geminiKey: 'fixture-gemini-key', enabled: 'true', providers: ['groq', 'gemini'] },
+    { geminiKey: 'fixture-gemini-key', enabled: 'false', providers: [] },
+  ])('lists configured providers when AI_ENABLED=$enabled', async ({ geminiKey, enabled, providers }) => {
+    const response = await call('GET', '/api/ai/chat/options', {}, makeEnv({
+      AI_ENABLED: enabled,
+      AI_PROVIDER: 'groq',
+      GROQ_API_KEY: 'fixture-groq-key',
+      GEMINI_API_KEY: geminiKey,
+    }));
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ providers });
+    expect(userClient).not.toHaveBeenCalled();
+  });
+});
+
 /* ------------------------------------------------- degraded configuration */
 
 describe('unconfigured database', () => {

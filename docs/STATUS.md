@@ -1,8 +1,7 @@
 # Implementation status
 
-**Last updated:** 2026-12-11. The teaching and school office redesigns are verified locally.
-The audit fixes below are deployed. Their signed-in behaviour has not been
-checked on the live site.
+**Last updated:** 2026-12-12. The workspace redesign and chatbot fixes are deployed.
+The signed-in chatbot and installed app on a physical phone still need live verification.
 
 This document separates four different things, because conflating them is how a
 project comes to look finished and is not:
@@ -20,6 +19,42 @@ test, the test is named.
 ---
 
 ## 1. Verification actually performed
+
+### Cloudflare deployment · 2026-12-12
+
+- **Deployed.** Version `024018ff-66ce-4576-8dce-1173cc787d9f` serves 100%
+  of traffic for `teachers.lessonwell.workers.dev`. It includes the workspace
+  refresh, full-screen and offline chat fixes, and the AI model picker retry.
+  The deployment retained the Gemini and Groq secret bindings, and AI is
+  enabled. No migrations ran and existing routes and cron triggers stayed in place.
+- **Verified live, signed out.** The teaching and office entry pages, health,
+  public configuration, new chatbot bundle and matching service worker served
+  successfully. `/api/me` and `/api/ai/chat/options` still returned 401 while
+  signed out.
+- **Pending signed-in verification.** A production Gemini reply and the
+  installation update on a physical phone were outside the verification run.
+  The previous entries record what had been verified when each change was made.
+
+### Offline chat and Gemini availability · 2026-12-12
+
+- **Reproduced and fixed.** The signed-in offline shell omitted the chatbot.
+  It now opens built-in help after a cold offline start. On browsers without
+  `AbortSignal.any`, loading the model list failed and disabled every model.
+  Requests now use an abort controller and the picker distinguishes a failed
+  lookup from missing setup. A browser that refuses native dialog opening can
+  use the existing full-screen fallback.
+- **Verified locally.** `npm run verify` passed all 1176 tests and the build.
+  Mocked Chromium covered the teacher and office workspaces, the options
+  retry, selecting Gemini when configured, and touch and drag controls.
+  With the built service worker controlling the page, chat opened after a
+  cold offline reload and answered a help question.
+- **Follow-up.** Worker routing tests confirmed the model list excludes Gemini
+  with a blank key, includes it with a configured key, and respects the AI
+  switch. The full suite passed 1179 tests. The local preview and its service
+  worker manifest served the current picker build.
+- **Pending live verification.** The local Gemini credential is blank, so the
+  Gemini selection and response were checked with mocks. The work is undeployed
+  and was not tested on a physical device.
 
 ### Floating assistant touch and browser compatibility · 2026-12-11
 

@@ -45,7 +45,7 @@ interface QuotaInfo {
 
 export function AssistantScreen(): ReactNode {
   const { online } = useAppState();
-  const { providers, provider, selectProvider } = useAiProvider(online);
+  const { providers, provider, selectProvider, status: providerStatus, retry: retryProviders } = useAiProvider(online);
   const me = useMe();
   const route = useRoute();
   const navigate = useNavigate();
@@ -392,6 +392,8 @@ export function AssistantScreen(): ReactNode {
           <div className="stack">
             <AiProviderPicker
               providers={providers}
+              status={providerStatus}
+              retry={retryProviders}
               provider={provider}
               disabled={busy}
               onSelect={(name) => {

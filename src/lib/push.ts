@@ -9,6 +9,8 @@
  * switch the row to delete belongs to the session that has just been replaced.
  */
 
+import { withRequestTimeout } from './request-timeout.js';
+
 export async function deviceSubscription(): Promise<PushSubscription | null> {
   try {
     if (!('serviceWorker' in navigator)) return null;
@@ -40,12 +42,14 @@ export async function releaseSubscription(
   }
   if (!accessToken) return;
   try {
-    await fetch(`/api/push/subscribe?endpoint=${encodeURIComponent(subscription.endpoint)}`, {
-      method: 'DELETE',
-      headers: { authorization: `Bearer ${accessToken}` },
-      credentials: 'omit',
-      signal: AbortSignal.timeout(5_000),
-    });
+    await withRequestTimeout(5_000, (signal) =>
+      fetch(`/api/push/subscribe?endpoint=${encodeURIComponent(subscription.endpoint)}`, {
+        method: 'DELETE',
+        headers: { authorization: `Bearer ${accessToken}` },
+        credentials: 'omit',
+        signal,
+      }),
+    );
   } catch {
     // Offline. See above.
   }

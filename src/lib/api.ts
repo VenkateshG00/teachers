@@ -10,6 +10,7 @@
 import { isApiErrorBody } from '../../shared/errors.js';
 import type { ErrorCode } from '../../shared/errors.js';
 import { getAccessToken } from './auth.js';
+import { withRequestTimeout } from './request-timeout.js';
 
 export class ApiClientError extends Error {
   readonly code: ErrorCode | 'network' | 'offline';
@@ -63,20 +64,20 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
   if (token) headers.authorization = `Bearer ${token}`;
   if (body !== undefined) headers['content-type'] = 'application/json';
 
-  // Combine the caller's signal with our own timeout so either can cancel.
-  const timeout = AbortSignal.timeout(timeoutMs);
-  const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
-
   let response: Response;
+  let text: string;
   try {
-    response = await fetch(path, {
-      method,
-      headers,
-      body: body === undefined ? undefined : JSON.stringify(body),
-      signal: combined,
-      // No cookies are used, so none are sent.
-      credentials: 'omit',
-    });
+    ({ response, text } = await withRequestTimeout(timeoutMs, async (requestSignal) => {
+      const result = await fetch(path, {
+        method,
+        headers,
+        body: body === undefined ? undefined : JSON.stringify(body),
+        signal: requestSignal,
+        // No cookies are used, so none are sent.
+        credentials: 'omit',
+      });
+      return { response: result, text: result.status === 204 ? '' : await result.text() };
+    }, signal));
   } catch (error) {
     if ((error as Error).name === 'TimeoutError') {
       throw new ApiClientError('network', 'That took too long. Please try again.');
@@ -87,7 +88,6 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
 
   if (response.status === 204) return undefined as T;
 
-  const text = await response.text();
   let parsed: unknown = null;
   if (text) {
     try {

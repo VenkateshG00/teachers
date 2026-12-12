@@ -18,6 +18,7 @@ import type { Language } from '../../shared/constants.js';
 import { clearPasswordOwed, readAuthLink, requirePassword } from './auth-links.js';
 import type { AuthLink, LinkProblem, LinkType } from './auth-links.js';
 import { deviceSubscription, releaseSubscription } from './push.js';
+import { withRequestTimeout } from './request-timeout.js';
 
 /**
  * Validated rather than asserted. This arrives over the network, and a response
@@ -136,12 +137,11 @@ export async function within<T>(ms: number, work: Promise<T>, fallback: T): Prom
 export async function loadPublicConfig(): Promise<PublicConfig> {
   if (publicConfig) return publicConfig;
   try {
-    const response = await fetch('/api/config', {
-      credentials: 'omit',
-      signal: AbortSignal.timeout(8_000),
+    const parsed = await withRequestTimeout(8_000, async (signal) => {
+      const response = await fetch('/api/config', { credentials: 'omit', signal });
+      if (!response.ok) throw new Error('Could not load application configuration.');
+      return PublicConfigSchema.safeParse(await response.json());
     });
-    if (!response.ok) throw new Error('Could not load application configuration.');
-    const parsed = PublicConfigSchema.safeParse(await response.json());
     if (!parsed.success) {
       throw new Error('The server returned an unexpected configuration response.');
     }

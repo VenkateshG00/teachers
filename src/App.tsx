@@ -358,6 +358,7 @@ function OfflineShell(): ReactNode {
           </div>
         </main>
       </div>
+      <Chatbot />
     </div>
   );
 }

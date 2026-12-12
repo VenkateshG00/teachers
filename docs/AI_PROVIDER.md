@@ -320,6 +320,11 @@ platform-level key every workspace already uses for lesson and quiz generation
 model switcher — whichever is configured is immediately usable, with no
 personal key, no verification step, and no separate trial mode.
 
+The picker has a Retry action when it cannot load provider availability. If
+Gemini is unavailable in a successful response, check for a non-empty
+`GEMINI_API_KEY` in the Worker environment serving that app. The local Worker
+reads its own `.dev.vars` and does not inherit production secrets.
+
 Both providers count toward any daily caps the school chooses to set, and both
 read from the same `GEMINI_API_KEY` / `GROQ_API_KEY` Worker secrets described
 in §1 — there is nothing provider-specific left to configure for the chat

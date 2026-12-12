@@ -121,7 +121,7 @@ interface Turn {
 interface ChatRequest {
   readonly question: string;
   readonly style: ChatStyle;
-  readonly provider?: ChatAiProvider;
+  readonly provider: ChatAiProvider;
   readonly history: readonly { role: Turn['from']; text: string }[];
   readonly idempotencyKey: string;
 }
@@ -247,7 +247,9 @@ function findHelp(question: string): string | null {
 export function Chatbot(): ReactNode {
   const { phase, language, online } = useAppState();
   const [open, setOpen] = useState(false);
-  const [fullScreen, setFullScreen] = useState(() => window.matchMedia(FULL_SCREEN_CHAT_QUERY).matches);
+  const [fullScreen, setFullScreen] = useState(() =>
+    typeof window !== 'undefined' && (window.matchMedia?.(FULL_SCREEN_CHAT_QUERY).matches ?? false),
+  );
   // A fraction of the usable space follows the screen through resize and rotation.
   const [position, setPosition] = useState(loadChatPosition);
   const dragRef = useRef<ChatDrag | null>(null);
@@ -265,6 +267,7 @@ export function Chatbot(): ReactNode {
   const [busy, setBusy] = useState(false);
   const bubbleRef = useRef<HTMLButtonElement | null>(null);
   const panelRef = useRef<HTMLDialogElement | null>(null);
+  const nativeModal = useRef(false);
   const questionRef = useRef<HTMLInputElement | null>(null);
   const contentRef = useRef<HTMLDivElement | null>(null);
   const logRef = useRef<HTMLDivElement | null>(null);
@@ -276,24 +279,14 @@ export function Chatbot(): ReactNode {
    */
   const sending = useRef(false);
 
-  /*
-   * The help mode is supposed to work when a teacher is stuck — which includes
-   * offline. Gating the whole widget on `phase === 'ready'` broke exactly that
-   * case: a cold start with no network cannot reach /api/config, so the phase
-   * becomes 'error' and the offline help table was unreachable. The one
-   * scenario the comment promised was the one it failed.
-   *
-   * So: the widget appears for anything past loading and sign-in, and the
-   * TEACHING mode is what requires a ready session, since only that spends
-   * quota and needs a workspace.
-   */
-  const available = phase !== 'loading' && phase !== 'signed_out' && phase !== 'unconfigured';
+  // The signed-in offline shell can use the built-in help without a model.
   const canAskAi = phase === 'ready' && online;
 
-  const { providers, provider, selectProvider } = useAiProvider(open && canAskAi);
+  const { providers, provider, selectProvider, status: providerStatus, retry: retryProviders } = useAiProvider(open && canAskAi);
 
   useEffect(() => {
-    const media = window.matchMedia(FULL_SCREEN_CHAT_QUERY);
+    const media = window.matchMedia?.(FULL_SCREEN_CHAT_QUERY);
+    if (!media) return;
     const update = (): void => setFullScreen(media.matches);
     update();
     if (typeof media.addEventListener === 'function') {
@@ -315,12 +308,18 @@ export function Chatbot(): ReactNode {
       if (typeof panel.close === 'function') panel.close();
       else panel.removeAttribute('open');
     }
+    nativeModal.current = false;
     if (fullScreen && typeof panel.showModal === 'function') {
-      panel.showModal();
-    } else {
-      // An open dialog still renders in older embedded browsers without the modal API.
-      panel.setAttribute('open', '');
+      try {
+        panel.showModal();
+        nativeModal.current = true;
+      } catch (error) {
+        // A host can expose the method but refuse the top layer. The fallback
+        // still opens and handles its own keyboard focus.
+        if (!(error instanceof DOMException)) throw error;
+      }
     }
+    if (!nativeModal.current) panel.setAttribute('open', '');
     (focusedControl ?? panel.querySelector('button'))?.focus({ preventScroll: true });
 
     // On-screen keyboards can shrink the visual viewport without changing the
@@ -345,7 +344,7 @@ export function Chatbot(): ReactNode {
       viewport?.removeEventListener('resize', updateViewport);
       viewport?.removeEventListener('scroll', updateViewport);
     };
-  }, [available, fullScreen, open]);
+  }, [fullScreen, open]);
 
   useEffect(() => {
     if (!open) return;
@@ -363,7 +362,7 @@ export function Chatbot(): ReactNode {
 
   useEffect(() => {
     const panel = panelRef.current;
-    if (!open || !panel || (fullScreen && typeof panel.showModal === 'function')) return;
+    if (!open || !panel || nativeModal.current) return;
     const onKey = (event: KeyboardEvent): void => {
       if (event.key === 'Escape') {
         closeChat();
@@ -382,11 +381,10 @@ export function Chatbot(): ReactNode {
     return () => document.removeEventListener('keydown', onKey);
   }, [fullScreen, open]);
 
-  if (!available) return null;
-
   // Follows the connection rather than being set once: a teacher who loses
   // signal mid-lesson should not have to notice and switch modes themselves.
   const effectiveMode: Mode = canAskAi ? mode : 'help';
+  const canSubmit = effectiveMode === 'help' || provider !== undefined;
 
   const addExchange = (mode: Conversation, question: string, reply: string): void => {
     const exchange: Turn[] = [
@@ -397,7 +395,8 @@ export function Chatbot(): ReactNode {
   };
 
   const sendTeachingRequest = async (request: ChatRequest): Promise<void> => {
-    if (sending.current || !canAskAi) return;
+    if (sending.current || !canAskAi || providerStatus !== 'ready' ||
+        !providers.includes(request.provider)) return;
     sending.current = true;
     setBusy(true);
     setAttempt({ request, error: null });
@@ -416,7 +415,7 @@ export function Chatbot(): ReactNode {
 
   const ask = async (text: string): Promise<void> => {
     const trimmed = text.trim();
-    if (!trimmed || sending.current) return;
+    if (!trimmed || sending.current || !canSubmit) return;
     setQuestion('');
 
     if (effectiveMode === 'help') {
@@ -429,6 +428,7 @@ export function Chatbot(): ReactNode {
       );
       return;
     }
+    if (!provider) return;
 
     // A retry must send the original style and history with the original key.
     if (attempt?.error && attempt.request.question === trimmed && attempt.request.style === style &&
@@ -619,6 +619,8 @@ export function Chatbot(): ReactNode {
                 <AiProviderPicker
                   label="Chat model"
                   providers={providers}
+                  status={providerStatus}
+                  retry={retryProviders}
                   provider={provider}
                   onSelect={selectProvider}
                   disabled={busy}
@@ -652,7 +654,7 @@ export function Chatbot(): ReactNode {
                         key={chip}
                         type="button"
                         className="chat-chip"
-                        disabled={busy}
+                        disabled={busy || !canSubmit}
                         onClick={() => void ask(chip)}
                       >
                         {chip}
@@ -682,6 +684,7 @@ export function Chatbot(): ReactNode {
                         <button
                           type="button"
                           className="btn btn-secondary"
+                          disabled={providerStatus !== 'ready' || !providers.includes(attempt.request.provider)}
                           onClick={() => {
                             questionRef.current?.focus({ preventScroll: true });
                             void sendTeachingRequest(attempt.request);
@@ -714,7 +717,7 @@ export function Chatbot(): ReactNode {
               aria-label="Your question"
               maxLength={1000}
             />
-            <button type="submit" disabled={busy || !question.trim()}>
+            <button type="submit" disabled={busy || !canSubmit || !question.trim()}>
               <span aria-hidden="true">➤</span>
               <span className="sr-only">Send</span>
             </button>
