@@ -5,8 +5,9 @@ shared sign-in page, the owner's new ability to sign in as a teacher, the
 header greeting and weather, and the four small fixes below (editable terms,
 the office seeing one-off cover periods, the quote pool, and visible orphaned
 uploads) are all deployed. The signed-in chatbot and installed app on a
-physical phone still need live verification. The manual-coordinate fallback
-in the location picker (just added) is verified locally and **not deployed**.
+physical phone still need live verification. The manual-coordinate and
+OpenStreetMap fallbacks in the location picker, and the new Help screen, are
+verified locally and **not deployed**.
 
 This document separates four different things, because conflating them is how a
 project comes to look finished and is not:
@@ -24,6 +25,18 @@ test, the test is named.
 ---
 
 ## 1. Verification actually performed
+
+### A Help screen for teachers · 2026-12-12
+
+- **Implemented, not deployed.** `src/screens/Help.tsx`, linked from the
+  sidebar and from More (`src/App.tsx`, `src/screens/More.tsx`). Plain
+  language throughout, one `<details>` per topic, closed by default. No new
+  endpoint and no migration — purely a static guide reading nothing from the
+  server.
+- **Verified locally.** `npm run verify`: 56 test files, 1235 tests, lint,
+  both TypeScript projects and the build.
+- **Not tested:** a real phone or a real teacher reading it. The wording was
+  not checked with a teacher for whether it is genuinely easy to follow.
 
 ### A time-of-day greeting and the school's/a teacher's weather in the header · 2026-12-12
 

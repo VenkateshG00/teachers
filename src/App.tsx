@@ -49,6 +49,7 @@ import { QuizEditorScreen } from './screens/QuizEditor.js';
 import { ClassHistoryScreen } from './screens/ClassHistory.js';
 import { MoreScreen } from './screens/More.js';
 import { TrashScreen } from './screens/Trash.js';
+import { HelpScreen } from './screens/Help.js';
 import { Chatbot } from './components/Chatbot.js';
 import { OfficeBoundary, OfficeLoadingScreen } from './screens/OfficeBoundary.js';
 import {
@@ -550,6 +551,13 @@ function Sidebar(): ReactNode {
       >
         <span aria-hidden="true">⊘</span> Trash
       </Link>
+      <Link
+        to="/help"
+        className="sidebar-item"
+        aria-current={isActive('/help', route.path) ? 'page' : undefined}
+      >
+        <span aria-hidden="true">?</span> Help
+      </Link>
 
       {/*
        * The "School" group that used to sit here has moved to /office.
@@ -617,6 +625,7 @@ function Routes(): ReactNode {
    * screen a teacher opens when something has gone wrong, not every day.
    */
   if (route.path === '/trash') return <TrashScreen />;
+  if (route.path === '/help') return <HelpScreen />;
 
   const lesson = matchPath('/lessons/:id', route.path);
   if (lesson) return <LessonEditorScreen lessonId={lesson.id!} />;

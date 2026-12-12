@@ -102,6 +102,12 @@ const WORK: readonly Destination[] = [
     description:
       'Lessons, quizzes, topics and library entries you deleted. You have 7 days to put one back.',
   },
+  {
+    to: '/help',
+    icon: '?',
+    label: 'Help',
+    description: 'A simple guide to every screen in the app, in plain words.',
+  },
 ];
 
 export function MoreScreen(): ReactNode {

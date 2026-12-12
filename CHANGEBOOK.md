@@ -14,6 +14,18 @@ if it were finished; [docs/STATUS.md](docs/STATUS.md) holds the full picture.
 
 ## [Unreleased]
 
+### Added — a Help screen for teachers (not deployed)
+
+`src/screens/Help.tsx`, reachable from the sidebar and from More. A plain
+guide to the teacher side of the app — Today, Planner, the Assistant,
+writing and approving a lesson or quiz, Class Mode, After class, Review,
+Syllabus, Tasks, Resources, Downloads and offline use, Trash, Settings, the
+header greeting/weather, and signing out — written in short, everyday
+sentences for a teacher reading it for the first time, not developer
+documentation. One question per topic, closed by default
+(`<details>`/`<summary>`, no JavaScript needed to open one, and a phone's
+own page search can still find text while it is closed).
+
 ### Added — a time-of-day greeting and up to two weather readings in the teacher header (not deployed)
 
 The teacher header now reads "Good morning, Priya" (morning/afternoon/evening,
