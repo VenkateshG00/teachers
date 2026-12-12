@@ -2,10 +2,10 @@
 
 **Last updated:** 2026-12-12. The workspace redesign and chatbot fixes are deployed.
 The signed-in chatbot and installed app on a physical phone still need live verification.
-The shared sign-in page, the owner's new ability to sign in as a teacher, and
-the four small fixes below (editable terms, the office seeing one-off cover
-periods, the quote pool, and visible orphaned uploads) are verified locally
-and **not deployed**.
+The shared sign-in page, the owner's new ability to sign in as a teacher, the
+header greeting and weather, and the four small fixes below (editable terms,
+the office seeing one-off cover periods, the quote pool, and visible orphaned
+uploads) are verified locally and **not deployed**.
 
 This document separates four different things, because conflating them is how a
 project comes to look finished and is not:
@@ -23,6 +23,32 @@ test, the test is named.
 ---
 
 ## 1. Verification actually performed
+
+### A time-of-day greeting and the school's/a teacher's weather in the header · 2026-12-12
+
+- **Implemented, not deployed.** `src/App.tsx` (`AppHeader`, `useWeatherAt`),
+  `src/lib/weather.ts`, `shared/weather.ts`, `shared/time.ts` (`partOfDay`),
+  `src/components/LocationPicker.tsx` (shared by Admin's "School location"
+  and Settings' "Home location"). Migrations 0042 (`workspaces`) and 0043
+  (`profiles`), both additive and nullable: no backfill, nothing required of
+  an existing row. The CSP (`shared/security-headers.mjs`) now allows the
+  browser to reach `api.open-meteo.com` and `geocoding-api.open-meteo.com`
+  directly — no Worker secret, no account, no key.
+- **Verified locally.** `npm run verify`: 56 test files, 1230 tests, lint,
+  both TypeScript projects and the build. New: `tests/unit/time.test.ts`
+  (the four parts of a day and their boundaries), `tests/unit/weather.test.ts`
+  (the WMO code table), `tests/unit/weather-client.test.ts` (the fetch and
+  the 20-minute cache, against a fake `fetch`, including every failure path
+  resolving to `null` rather than throwing), `tests/unit/api-schemas.test.ts`
+  (the paired-coordinates rule), and `tests/integration/location.test.ts`
+  (the same pairing and range rules as real Postgres CHECK constraints, on
+  both new tables). `tests/unit/security-headers.test.ts` gained a
+  regression guard: Open-Meteo's own always-present origins must not make
+  the build's "did this ship with a Supabase origin" safety check pass when
+  `SUPABASE_URL` was never read — the exact outage that check exists for.
+- **Not tested:** a real browser, a real city search against Open-Meteo's
+  live API, or what the header actually looks like with both locations set
+  and wrapping on a narrow phone screen.
 
 ### The owner can sign in as a teacher · 2026-12-12
 

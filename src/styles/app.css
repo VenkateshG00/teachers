@@ -35,6 +35,26 @@
   border-radius: var(--radius-md);
   font-size: var(--text-sm);
 }
+.app-brand-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+/*
+ * "{Good morning}, {first name} · {weather}" -- the teacher-side header's
+ * subtitle, where ".app-brand-door" ("Teaching" / "School office") sits for
+ * the office. Same visual weight by design: see teacher.css/office.css for
+ * that rule, which this intentionally matches rather than duplicates fresh.
+ */
+.app-greeting {
+  display: block;
+  margin-top: 2px;
+  overflow-wrap: anywhere;
+  color: var(--c-text-muted);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+}
+.app-weather { white-space: nowrap; }
 
 .app-body {
   display: grid;

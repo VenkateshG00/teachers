@@ -154,6 +154,46 @@ describe('UpdateSchoolSettingsSchema', () => {
       aiPerTeacherPerDay: null, aiPerWorkspacePerDay: null,
     })).toEqual({ aiPerTeacherPerDay: null, aiPerWorkspacePerDay: null });
   });
+
+  it('accepts the school location as a real coordinate pair', () => {
+    const result = UpdateSchoolSettingsSchema.safeParse({
+      latitude: 16.5, longitude: 80.6, locationLabel: 'Vijayawada, Andhra Pradesh, India',
+    });
+    expect(result.success).toBe(true);
+  });
+
+  it('accepts clearing the location, both fields null together', () => {
+    expect(UpdateSchoolSettingsSchema.safeParse({ latitude: null, longitude: null }).success).toBe(
+      true,
+    );
+  });
+
+  it('refuses one half of the pair without the other', () => {
+    expect(UpdateSchoolSettingsSchema.safeParse({ latitude: 16.5 }).success).toBe(false);
+    expect(UpdateSchoolSettingsSchema.safeParse({ longitude: 80.6 }).success).toBe(false);
+  });
+
+  it('refuses a number set against a null, either way round', () => {
+    expect(UpdateSchoolSettingsSchema.safeParse({ latitude: 16.5, longitude: null }).success).toBe(
+      false,
+    );
+    expect(UpdateSchoolSettingsSchema.safeParse({ latitude: null, longitude: 80.6 }).success).toBe(
+      false,
+    );
+  });
+
+  it('keeps latitude and longitude inside the range the database also enforces', () => {
+    expect(UpdateSchoolSettingsSchema.safeParse({ latitude: 91, longitude: 0 }).success).toBe(false);
+    expect(UpdateSchoolSettingsSchema.safeParse({ latitude: 0, longitude: 181 }).success).toBe(false);
+    expect(UpdateSchoolSettingsSchema.safeParse({ latitude: -90, longitude: -180 }).success).toBe(
+      true,
+    );
+  });
+
+  it('leaves location untouched when a save is only about something else', () => {
+    const result = UpdateSchoolSettingsSchema.safeParse({ name: 'New name' });
+    expect(result.success).toBe(true);
+  });
 });
 
 describe('UpdateSlotSchema', () => {

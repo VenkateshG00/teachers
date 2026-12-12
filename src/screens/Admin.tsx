@@ -17,6 +17,7 @@ import { api } from '../lib/api.js';
 import { useAppState } from '../lib/app-state.js';
 import { OFFICE_PREFIX } from '../lib/door.js';
 import { SetTeacherAiLimitSchema } from '../../shared/api.js';
+import { LocationPicker } from '../components/LocationPicker.js';
 import { Link } from '../lib/router.js';
 import { HolidayDialog } from '../components/HolidayDialog.js';
 import {
@@ -86,6 +87,9 @@ interface Settings {
   ai_model: string | null;
   ai_reasoning_effort: AiReasoningEffort | null;
   ai_fallback_provider: AiProviderName | null;
+  latitude: number | null;
+  longitude: number | null;
+  location_label: string;
 }
 
 /**
@@ -109,6 +113,9 @@ interface SettingsPatch {
   aiModel?: string | null;
   aiReasoningEffort?: AiReasoningEffort | null;
   aiFallbackProvider?: AiProviderName | null;
+  latitude?: number | null;
+  longitude?: number | null;
+  locationLabel?: string;
 }
 
 /** What `GET /api/admin/view-as/:id` returns. Read-only by construction. */
@@ -808,6 +815,8 @@ function SettingsPanel(): ReactNode {
         </Button>
       </Card>
 
+      <LocationCard settings={settings} setSettings={setSettings} save={save} busy={busy} />
+
       <Card title="Which AI to use">
         <Callout tone="info">
           The assistant is drafted by whichever provider you choose here. The change takes effect
@@ -947,6 +956,71 @@ function SettingsPanel(): ReactNode {
         </Button>
       </Card>
     </div>
+  );
+}
+
+/**
+ * The school's location: two numbers, for the weather shown beside the
+ * teacher header's greeting (`currentWeather`, src/lib/weather.ts).
+ *
+ * The search is Open-Meteo's free geocoding API, called straight from this
+ * screen -- needs no key, so there is nothing to keep behind the Worker. What
+ * is actually SAVED is the two numbers the administrator picked from a real
+ * result, never free text: a typed place name on its own could not be told
+ * apart from a typo, and the weather lookup only ever uses the coordinates.
+ */
+function LocationCard({
+  settings,
+  setSettings,
+  save,
+  busy,
+}: {
+  settings: Settings;
+  setSettings: (next: Settings) => void;
+  save: (patch: SettingsPatch) => Promise<void>;
+  busy: boolean;
+}): ReactNode {
+  const hasLocation = settings.latitude !== null && settings.longitude !== null;
+
+  return (
+    <Card title="School location">
+      <p className="text-muted">
+        Shown as the weather beside a teacher&rsquo;s greeting. Optional — with nothing set here,
+        the greeting shows with no weather. Each teacher can also set their own home location in
+        their own Settings; the header shows both when both exist.
+      </p>
+
+      <LocationPicker
+        latitude={settings.latitude}
+        longitude={settings.longitude}
+        locationLabel={settings.location_label}
+        busy={busy}
+        onPick={(latitude, longitude, label) =>
+          setSettings({ ...settings, latitude, longitude, location_label: label })
+        }
+        onClear={() =>
+          void save({ latitude: null, longitude: null, locationLabel: '' }).then(() =>
+            setSettings({ ...settings, latitude: null, longitude: null, location_label: '' }),
+          )
+        }
+      />
+
+      {hasLocation ? (
+        <Button
+          variant="primary"
+          loading={busy}
+          onClick={() =>
+            void save({
+              latitude: settings.latitude,
+              longitude: settings.longitude,
+              locationLabel: settings.location_label,
+            })
+          }
+        >
+          Save location
+        </Button>
+      ) : null}
+    </Card>
   );
 }
 

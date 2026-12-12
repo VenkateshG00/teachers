@@ -52,11 +52,15 @@ describe('the content security policy', () => {
     expect(csp(SUPABASE)).toContain("object-src 'none'");
   });
 
-  it('allows the browser to reach Supabase, and only Supabase', () => {
+  it('allows the browser to reach Supabase and Open-Meteo, and nothing else', () => {
     // Auth and signed Storage downloads go direct from the browser.
     expect(csp(SUPABASE)).toContain('connect-src');
     expect(csp(SUPABASE)).toContain('https://project-ref.supabase.co');
     expect(csp(SUPABASE)).toContain('wss://project-ref.supabase.co');
+    // The weather/place-search provider behind the header greeting
+    // (src/lib/weather.ts) -- needs no key, so it is allowed unconditionally.
+    expect(csp(SUPABASE)).toContain('https://api.open-meteo.com');
+    expect(csp(SUPABASE)).toContain('https://geocoding-api.open-meteo.com');
     // The AI provider is never contacted from the browser.
     expect(csp(SUPABASE)).not.toContain('googleapis');
   });
@@ -121,6 +125,15 @@ describe('headersFileProblem', () => {
   it('REFUSES a file built without one, which is the outage', () => {
     const problem = headersFileProblem(renderHeadersFile(undefined, true));
     expect(problem).toContain('connect-src');
+  });
+
+  it('is not fooled by Open-Meteo’s own always-present origins', () => {
+    // Added for the weather greeting (shared/security-headers.mjs): these two
+    // origins are in `connect-src` whether or not SUPABASE_URL was ever read,
+    // so on their own they must not satisfy this check -- that is exactly the
+    // outage above, just hidden behind a different https:// origin.
+    const problem = headersFileProblem(renderHeadersFile(undefined, true));
+    expect(problem).not.toBeNull();
   });
 
   it('refuses one built from a malformed URL, which fails the same way', () => {

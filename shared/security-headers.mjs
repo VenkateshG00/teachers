@@ -36,9 +36,19 @@ export function securityHeaders(supabaseUrl, isProduction) {
   })();
 
   // The browser talks to Supabase directly for authentication and for signed
-  // Storage downloads, so its origin must be allowed. The AI provider is never
+  // Storage downloads, so its origin must be allowed. Open-Meteo is the
+  // weather and place-search provider behind the header greeting
+  // (src/lib/weather.ts) -- needs no key, so there is nothing to keep behind
+  // the Worker, and calling it direct from the browser costs nothing against
+  // the free plan's subrequest ceiling either. The AI provider is never
   // contacted from the browser and is deliberately absent.
-  const connect = ["'self'", supabaseOrigin, supabaseOrigin.replace('https://', 'wss://')]
+  const connect = [
+    "'self'",
+    supabaseOrigin,
+    supabaseOrigin.replace('https://', 'wss://'),
+    'https://api.open-meteo.com',
+    'https://geocoding-api.open-meteo.com',
+  ]
     .filter(Boolean)
     .join(' ');
 
@@ -135,8 +145,15 @@ export function headersFileProblem(contents) {
   for (const required of ['content-security-policy', 'x-content-type-options', 'x-frame-options']) {
     if (!contents.includes(required)) return `missing ${required}`;
   }
-  // The check that matters: an origin the browser may actually call.
-  if (!/connect-src [^;\n]*https:\/\//.test(contents)) {
+  // The check that matters: an origin the browser may actually call that is
+  // NOT one of the fixed, always-present Open-Meteo origins -- those are
+  // present whether or not SUPABASE_URL was ever read, so on their own they
+  // would make this check pass on exactly the build it exists to catch.
+  const connectDirective = /connect-src [^;\n]*/.exec(contents)?.[0] ?? '';
+  const withoutKnownExtras = connectDirective
+    .replace('https://api.open-meteo.com', '')
+    .replace('https://geocoding-api.open-meteo.com', '');
+  if (!/https:\/\//.test(withoutKnownExtras)) {
     return 'connect-src has no Supabase origin, so the deployed app could not sign anybody in';
   }
   return null;

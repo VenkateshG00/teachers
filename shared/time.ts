@@ -160,6 +160,24 @@ export function formatTimeLabel(time: LocalTime): string {
   return `${hour12}:${String(m).padStart(2, '0')} ${suffix}`;
 }
 
+export type PartOfDay = 'morning' | 'afternoon' | 'evening' | 'night';
+
+/**
+ * Which greeting to show, from minutes since local midnight (`zonedParts(...).minutes`).
+ *
+ * Ordinary English boundaries, not anything astronomical: a school day does
+ * not need sunrise and sunset, only "what somebody opening the app right now
+ * would actually say".
+ */
+export function partOfDay(minutesSinceMidnight: number): PartOfDay {
+  const m = ((minutesSinceMidnight % 1440) + 1440) % 1440; // defensive: never negative
+  if (m < 5 * 60) return 'night';
+  if (m < 12 * 60) return 'morning';
+  if (m < 17 * 60) return 'afternoon';
+  if (m < 21 * 60) return 'evening';
+  return 'night';
+}
+
 export function formatDateLabel(date: IsoDate, timeZone: string): string {
   if (!isIsoDate(date)) return date;
   return new Intl.DateTimeFormat('en-GB', {

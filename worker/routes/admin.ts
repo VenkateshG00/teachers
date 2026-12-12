@@ -842,7 +842,7 @@ export function registerAdminRoutes(router: Router<AuthedContext>): void {
     const db = userClient(ctx.principal, ctx.env);
     const [row] = await db.select('workspaces', {
       select:
-        'id,name,timezone,teaching_days,default_language,ai_per_teacher_per_day,ai_per_workspace_per_day,ai_provider,ai_model,ai_reasoning_effort,ai_fallback_provider',
+        'id,name,timezone,teaching_days,default_language,ai_per_teacher_per_day,ai_per_workspace_per_day,ai_provider,ai_model,ai_reasoning_effort,ai_fallback_provider,latitude,longitude,location_label',
       filters: [['id', 'eq', ctx.principal.membership.workspaceId]],
       limit: 1,
     });
@@ -904,6 +904,9 @@ export function registerAdminRoutes(router: Router<AuthedContext>): void {
       patch.timezone = input.timezone;
     }
     if (input.teachingDays !== undefined) patch.teaching_days = input.teachingDays;
+    if (input.latitude !== undefined) patch.latitude = input.latitude;
+    if (input.longitude !== undefined) patch.longitude = input.longitude;
+    if (input.locationLabel !== undefined) patch.location_label = input.locationLabel;
     if (input.defaultLanguage !== undefined) patch.default_language = input.defaultLanguage;
     if (input.aiPerTeacherPerDay !== undefined) patch.ai_per_teacher_per_day = input.aiPerTeacherPerDay;
     if (input.aiPerWorkspacePerDay !== undefined) {
@@ -985,7 +988,7 @@ export function registerAdminRoutes(router: Router<AuthedContext>): void {
     const [row] = await db.update('workspaces', patch, {
       filters: [['id', 'eq', workspaceId]],
       select:
-        'id,name,timezone,teaching_days,default_language,ai_per_teacher_per_day,ai_per_workspace_per_day,ai_provider,ai_model,ai_reasoning_effort,ai_fallback_provider',
+        'id,name,timezone,teaching_days,default_language,ai_per_teacher_per_day,ai_per_workspace_per_day,ai_provider,ai_model,ai_reasoning_effort,ai_fallback_provider,latitude,longitude,location_label',
     });
 
     const aiChanged =

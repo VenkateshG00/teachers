@@ -798,8 +798,29 @@ export const UpdateSchoolSettingsSchema = z
      * different companies' free tiers are genuinely independent.
      */
     aiFallbackProvider: z.enum(AI_PROVIDERS).nullable().optional(),
+    /*
+     * The school's location, for the weather shown beside the greeting in the
+     * teacher header (0042). `latitude`/`longitude` are a pair: both present,
+     * or both null to clear it. `locationLabel` is display text only ("Vijayawada")
+     * and plays no part in the weather lookup itself.
+     */
+    latitude: z.number().min(-90).max(90).nullable().optional(),
+    longitude: z.number().min(-180).max(180).nullable().optional(),
+    locationLabel: z.string().trim().max(120).optional(),
   })
-  .strict();
+  .strict()
+  .refine(
+    (v) => {
+      // Neither touched: fine, this PATCH is not about location.
+      if (v.latitude === undefined && v.longitude === undefined) return true;
+      // Touched: both must be present, and both null or both a number.
+      return v.latitude !== undefined && v.longitude !== undefined && (v.latitude === null) === (v.longitude === null);
+    },
+    {
+      message: 'latitude and longitude must be set together, or cleared together',
+      path: ['longitude'],
+    },
+  );
 
 /* ---------------------------------------------------------------- notifications */
 

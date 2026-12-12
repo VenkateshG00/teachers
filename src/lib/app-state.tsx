@@ -44,6 +44,9 @@ export interface MeResponse {
     displayName: string;
     preferredLanguage: Language;
     onboarded: boolean;
+    homeLatitude: number | null;
+    homeLongitude: number | null;
+    homeLocationLabel: string;
   };
   membership: { workspaceId: string; role: Role; status: MembershipStatus };
   workspace: {
@@ -52,6 +55,9 @@ export interface MeResponse {
     timezone: string;
     teaching_days: string[];
     default_language: Language;
+    latitude: number | null;
+    longitude: number | null;
+    location_label: string;
   } | null;
   capabilities: { database: boolean; ai: boolean; push: boolean };
 }
@@ -114,6 +120,9 @@ function offlineProfile(kept: OfflineRecord): MeResponse {
       displayName: '',
       preferredLanguage: kept.language,
       onboarded: true,
+      homeLatitude: null,
+      homeLongitude: null,
+      homeLocationLabel: '',
     },
     membership: { workspaceId: '', role: 'teacher', status: 'active' },
     workspace: null,

@@ -11,7 +11,7 @@ import { describe, it, expect } from 'vitest';
 import {
   isIsoDate, isLocalTime, minutesOfDay, formatMinutes, zonedParts, zonedInstant,
   todayInZone, weekdayOf, addDays, daysBetween, startOfWeek, weekDates,
-  formatTimeLabel, relativeMinutes,
+  formatTimeLabel, relativeMinutes, partOfDay,
 } from '../../shared/time.js';
 
 describe('validation', () => {
@@ -145,5 +145,25 @@ describe('labels', () => {
     expect(relativeMinutes(25)).toBe('in 25 min');
     expect(relativeMinutes(-10)).toBe('10 min ago');
     expect(relativeMinutes(120)).toBe('in 2 h');
+  });
+});
+
+describe('the header greeting\'s time of day', () => {
+  it('names the four ordinary parts of a day, at their boundaries', () => {
+    expect(partOfDay(0)).toBe('night'); // midnight
+    expect(partOfDay(4 * 60 + 59)).toBe('night');
+    expect(partOfDay(5 * 60)).toBe('morning');
+    expect(partOfDay(11 * 60 + 59)).toBe('morning');
+    expect(partOfDay(12 * 60)).toBe('afternoon');
+    expect(partOfDay(16 * 60 + 59)).toBe('afternoon');
+    expect(partOfDay(17 * 60)).toBe('evening');
+    expect(partOfDay(20 * 60 + 59)).toBe('evening');
+    expect(partOfDay(21 * 60)).toBe('night');
+    expect(partOfDay(23 * 60 + 59)).toBe('night');
+  });
+
+  it('never throws on an out-of-range minute, wrapping instead', () => {
+    expect(partOfDay(-30)).toBe(partOfDay(1440 - 30));
+    expect(partOfDay(1440 + 30)).toBe(partOfDay(30));
   });
 });

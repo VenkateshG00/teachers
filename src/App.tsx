@@ -14,10 +14,13 @@
  * interface rather than a group at the bottom of a sidebar a phone never shows.
  */
 
-import { Suspense, lazy, useEffect } from 'react';
+import { Suspense, lazy, useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { Door } from './lib/door.js';
 import { useAppState } from './lib/app-state.js';
+import { zonedParts, partOfDay } from '../shared/time.js';
+import { currentWeather } from './lib/weather.js';
+import type { CurrentWeather } from './lib/weather.js';
 import { matchPath, useRoute, Link, useNavigate } from './lib/router.js';
 import { Loading, Callout, Button } from './components/ui.js';
 import { SignInScreen } from './screens/SignIn.js';
@@ -378,10 +381,50 @@ function SignOutButton(): ReactNode {
   );
 }
 
+/** "Good morning"/etc. Night gets "Hello" rather than "Good night", which in a
+ *  dashboard greeting reads as a farewell, not a welcome. */
+const GREETING_TEXT: Record<ReturnType<typeof partOfDay>, string> = {
+  morning: 'Good morning',
+  afternoon: 'Good afternoon',
+  evening: 'Good evening',
+  night: 'Hello',
+};
+
+/**
+ * Current weather at one place, or null until it arrives or if there is no
+ * place. Keyed by the coordinates it was fetched for, so a stale result from
+ * a previous location (the workspace changing, or the teacher editing her own
+ * home location) is never shown for a new one -- compared at render time
+ * rather than reset with a synchronous `setState` in the effect, which only
+ * the async path needs.
+ */
+function useWeatherAt(latitude: number | null, longitude: number | null): CurrentWeather | null {
+  const [weather, setWeather] = useState<{ lat: number; lon: number; data: CurrentWeather } | null>(
+    null,
+  );
+  useEffect(() => {
+    if (latitude === null || longitude === null) return;
+    let cancelled = false;
+    void currentWeather(latitude, longitude).then((result) => {
+      if (!cancelled && result) setWeather({ lat: latitude, lon: longitude, data: result });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [latitude, longitude]);
+  return weather && weather.lat === latitude && weather.lon === longitude ? weather.data : null;
+}
+
 function AppHeader(): ReactNode {
-  const { config } = useAppState();
+  const { config, me } = useAppState();
   const route = useRoute();
   const appName = config?.appName ?? 'LessonWell';
+  const timezone = me?.workspace?.timezone ?? 'UTC';
+  const firstName = (me?.user.displayName ?? '').trim().split(/\s+/)[0] || null;
+  const greeting = GREETING_TEXT[partOfDay(zonedParts(new Date(), timezone).minutes)];
+
+  const home = useWeatherAt(me?.user.homeLatitude ?? null, me?.user.homeLongitude ?? null);
+  const school = useWeatherAt(me?.workspace?.latitude ?? null, me?.workspace?.longitude ?? null);
 
   return (
     <header className="app-header">
@@ -389,9 +432,23 @@ function AppHeader(): ReactNode {
         <span className="app-brand-mark" aria-hidden="true">
           L
         </span>
-        <span>
-          {appName}
-          <span className="app-brand-door">Teaching</span>
+        <span className="app-brand-text">
+          <span>{appName}</span>
+          <span className="app-greeting">
+            {firstName ? `${greeting}, ${firstName}` : greeting}
+            {home ? (
+              <span className="app-weather">
+                {' '}
+                · <span aria-hidden="true">🏠{home.icon}</span> {home.temperatureC}&deg;C
+              </span>
+            ) : null}
+            {school ? (
+              <span className="app-weather">
+                {' '}
+                · <span aria-hidden="true">🏫{school.icon}</span> {school.temperatureC}&deg;C
+              </span>
+            ) : null}
+          </span>
         </span>
       </Link>
       <div className="row">

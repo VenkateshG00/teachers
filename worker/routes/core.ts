@@ -33,8 +33,30 @@ const UpdateProfileSchema = z
     displayName: z.string().trim().min(1).max(120).optional(),
     preferredLanguage: z.enum(LANGUAGES).optional(),
     onboarded: z.boolean().optional(),
+    /*
+     * A teacher's own second location, beside the school's
+     * (`UpdateSchoolSettingsSchema`, shared/api.ts) -- same shape, same
+     * pairing rule, for the weather shown in the header (0043).
+     */
+    homeLatitude: z.number().min(-90).max(90).nullable().optional(),
+    homeLongitude: z.number().min(-180).max(180).nullable().optional(),
+    homeLocationLabel: z.string().trim().max(120).optional(),
   })
-  .strict();
+  .strict()
+  .refine(
+    (v) => {
+      if (v.homeLatitude === undefined && v.homeLongitude === undefined) return true;
+      return (
+        v.homeLatitude !== undefined &&
+        v.homeLongitude !== undefined &&
+        (v.homeLatitude === null) === (v.homeLongitude === null)
+      );
+    },
+    {
+      message: 'homeLatitude and homeLongitude must be set together, or cleared together',
+      path: ['homeLongitude'],
+    },
+  );
 
 /**
  * The only columns of `teacher_ai_keys` any response path may see. `ciphertext`
@@ -231,8 +253,12 @@ export function registerMeRoutes(router: Router<AuthedContext>): void {
       display_name: string;
       preferred_language: string;
       onboarded_at: string | null;
+      home_latitude: number | null;
+      home_longitude: number | null;
+      home_location_label: string;
     }>('profiles', {
-      select: 'id,display_name,preferred_language,onboarded_at',
+      select:
+        'id,display_name,preferred_language,onboarded_at,home_latitude,home_longitude,home_location_label',
       filters: [['id', 'eq', ctx.principal.user.userId]],
       limit: 1,
     });
@@ -243,8 +269,11 @@ export function registerMeRoutes(router: Router<AuthedContext>): void {
       timezone: string;
       teaching_days: string[];
       default_language: string;
+      latitude: number | null;
+      longitude: number | null;
+      location_label: string;
     }>('workspaces', {
-      select: 'id,name,timezone,teaching_days,default_language',
+      select: 'id,name,timezone,teaching_days,default_language,latitude,longitude,location_label',
       filters: [['id', 'eq', ctx.principal.membership.workspaceId]],
       limit: 1,
     });
@@ -256,6 +285,9 @@ export function registerMeRoutes(router: Router<AuthedContext>): void {
         displayName: profile?.display_name ?? '',
         preferredLanguage: profile?.preferred_language ?? 'en',
         onboarded: Boolean(profile?.onboarded_at),
+        homeLatitude: profile?.home_latitude ?? null,
+        homeLongitude: profile?.home_longitude ?? null,
+        homeLocationLabel: profile?.home_location_label ?? '',
       },
       membership: {
         workspaceId: ctx.principal.membership.workspaceId,
@@ -277,11 +309,15 @@ export function registerMeRoutes(router: Router<AuthedContext>): void {
     if (input.onboarded !== undefined) {
       patch.onboarded_at = input.onboarded ? new Date().toISOString() : null;
     }
+    if (input.homeLatitude !== undefined) patch.home_latitude = input.homeLatitude;
+    if (input.homeLongitude !== undefined) patch.home_longitude = input.homeLongitude;
+    if (input.homeLocationLabel !== undefined) patch.home_location_label = input.homeLocationLabel;
     if (Object.keys(patch).length === 0) throw new ApiError('invalid_request');
 
     const [row] = await db.update('profiles', patch, {
       filters: [['id', 'eq', ctx.principal.user.userId]],
-      select: 'id,display_name,preferred_language,onboarded_at',
+      select:
+        'id,display_name,preferred_language,onboarded_at,home_latitude,home_longitude,home_location_label',
     });
     return json({ profile: row });
   });

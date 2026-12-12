@@ -20,6 +20,7 @@ import { CHAT_AI_PROVIDER_LABELS, ROLE_LABELS, LANGUAGES, LANGUAGE_LABELS, LIMIT
 import type { Language } from '../../shared/constants.js';
 import { getPublicConfig } from '../lib/auth.js';
 import { formatBytes } from '../lib/format.js';
+import { LocationPicker } from '../components/LocationPicker.js';
 import { currentEndpoint, thisDevice } from './push-device.js';
 
 export function SettingsScreen(): ReactNode {
@@ -28,6 +29,13 @@ export function SettingsScreen(): ReactNode {
   const [displayName, setDisplayName] = useState(me.user.displayName);
   const [language, setLanguage] = useState<Language>(me.user.preferredLanguage);
   const [busy, setBusy] = useState(false);
+  const [home, setHome] = useState({
+    latitude: me.user.homeLatitude,
+    longitude: me.user.homeLongitude,
+    label: me.user.homeLocationLabel,
+  });
+  const [homeBusy, setHomeBusy] = useState(false);
+  const [homeError, setHomeError] = useState<string | null>(null);
   const [password, setPasswordValue] = useState('');
   const [confirm, setConfirm] = useState('');
   const [savingPassword, setSavingPassword] = useState(false);
@@ -265,6 +273,33 @@ export function SettingsScreen(): ReactNode {
     }
   };
 
+  /**
+   * A teacher's own second location for the header weather, beside the
+   * school's (set by the office — see `LocationCard`, src/screens/Admin.tsx).
+   * Personal, so this patches `/api/me`, never the workspace.
+   */
+  const saveHome = async (patch: {
+    latitude: number | null;
+    longitude: number | null;
+    label: string;
+  }): Promise<void> => {
+    setHomeBusy(true);
+    setHomeError(null);
+    try {
+      await api.patch('/api/me', {
+        homeLatitude: patch.latitude,
+        homeLongitude: patch.longitude,
+        homeLocationLabel: patch.label,
+      });
+      setHome(patch);
+      await refresh();
+    } catch (caught) {
+      setHomeError(caught instanceof Error ? caught.message : 'Could not save.');
+    } finally {
+      setHomeBusy(false);
+    }
+  };
+
   const enableReminders = async (): Promise<void> => {
     setBusy(true);
     setError(null);
@@ -353,6 +388,22 @@ export function SettingsScreen(): ReactNode {
         <Button variant="primary" loading={busy} onClick={() => void save()}>
           Save
         </Button>
+      </Card>
+
+      <Card title="Home location">
+        <p className="text-muted">
+          Your own second location for the weather beside your greeting — separate from the
+          school&rsquo;s, and visible only to you. Optional.
+        </p>
+        {homeError ? <Callout tone="danger">{homeError}</Callout> : null}
+        <LocationPicker
+          latitude={home.latitude}
+          longitude={home.longitude}
+          locationLabel={home.label}
+          busy={homeBusy}
+          onPick={(latitude, longitude, label) => void saveHome({ latitude, longitude, label })}
+          onClear={() => void saveHome({ latitude: null, longitude: null, label: '' })}
+        />
       </Card>
 
       {/*

@@ -14,6 +14,35 @@ if it were finished; [docs/STATUS.md](docs/STATUS.md) holds the full picture.
 
 ## [Unreleased]
 
+### Added — a time-of-day greeting and up to two weather readings in the teacher header (not deployed)
+
+The teacher header now reads "Good morning, Priya" (morning/afternoon/evening,
+from the workspace's own timezone — not the device's clock), with the current
+weather beside it for each location that has been set: "· 🏠 24°C · 🏫 31°C".
+
+Two separate locations, each optional, each a real place picked from a search
+rather than typed coordinates:
+
+- **The school's**, one pair of coordinates for the whole workspace, set once
+  in Office → School settings (migration 0042, `workspaces.latitude/
+  longitude/location_label`).
+- **A teacher's own "home"**, personal to the account and set from the
+  teacher's own Settings (migration 0043, the same three columns on
+  `profiles`) — visible only to that teacher, and separate from the school's.
+
+Neither is a per-teacher GPS location: there is no location permission
+prompt and no battery cost, on either screen. Weather and the place search
+both come from Open-Meteo (https://open-meteo.com), chosen because it needs
+**no API key at all** — a genuinely free tier, not a trial, and nothing for
+the owner to sign up for or keep in the Worker's secrets. Called directly
+from the browser (never through the Worker), so it costs nothing against
+Cloudflare's free-plan subrequest ceiling either, and is cached in the
+browser for 20 minutes per location.
+
+The search-and-pick form (`src/components/LocationPicker.tsx`) is one
+component used by both screens, so the search, the pick, and the pairing
+rule exist in one place rather than two.
+
 ### Added — the owner can sign in as a teacher (not deployed)
 
 Office → Teachers → **Sign in as**, owner-only. This opens a real, working
