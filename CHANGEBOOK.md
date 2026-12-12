@@ -14,6 +14,29 @@ if it were finished; [docs/STATUS.md](docs/STATUS.md) holds the full picture.
 
 ## [Unreleased]
 
+### Changed — a real logo, and a link-preview image for chat apps
+
+Replaced the placeholder "L" app icons (`public/icons/`) with a designed
+logo, and added `public/og-image.jpg` plus `og:*`/`twitter:*` meta tags in
+`index.html`, so pasting the app's address into WhatsApp, Slack or iMessage
+now shows the name, a one-line description and an image instead of a bare
+link. `noindex, nofollow` is unaffected: it only keeps search engines from
+indexing the app, not a preview bot from fetching `og:image`.
+
+The maskable icon (`icon-maskable-512.png`, what Android crops to a circle
+or squircle for a home-screen icon) is a separate, more tightly padded crop
+of the same artwork — the source icon's text sits close to its bottom edge,
+which would otherwise clip under that mask. Flagged, not fixed: the
+full-scene icon is noticeably busier than a typical app icon at genuinely
+small sizes (a browser tab, 48px); it is still clearly "a teacher at a
+board" there, just with illegible text. A simpler mark is the fallback if
+that turns out to matter.
+
+The two image URLs in `index.html` are hardcoded to the current deployed
+origin, because a preview bot fetches them from its own server and nothing
+in this build knows the deployed address at run time — update them by hand
+if this is ever redeployed elsewhere.
+
 ### Changed — one shared sign-in page for both doors (not deployed)
 
 `src/screens/SignIn.tsx` is now a single form for the teacher app and the

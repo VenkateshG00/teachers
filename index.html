@@ -14,6 +14,38 @@
     <link rel="icon" href="/icons/icon-192.png" />
     <link rel="apple-touch-icon" href="/icons/icon-192.png" />
     <title>LessonWell</title>
+
+    <!--
+      Open Graph / Twitter card, for the link preview a chat app (WhatsApp,
+      Slack, iMessage) builds when this address is pasted or shared.
+      `noindex, nofollow` above only keeps search engines from indexing the
+      app; it does not stop a preview bot from fetching `og:image`, which
+      ignores robots rules by design -- that is the whole point of a preview.
+
+      The URLs are absolute and hardcoded to the one deployed origin, because
+      a preview bot fetches them from its own server with no notion of
+      "relative to this page", and nothing in this build already knows the
+      deployed origin (SUPABASE_URL and friends are Worker secrets, never
+      baked into the client). If this app is ever redeployed to a different
+      address, update these two URLs to match.
+    -->
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://teachers.lessonwell.workers.dev/" />
+    <meta property="og:title" content="LessonWell" />
+    <meta
+      property="og:description"
+      content="Plan classes, prepare lessons, teach with ease."
+    />
+    <meta property="og:image" content="https://teachers.lessonwell.workers.dev/og-image.jpg" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="LessonWell" />
+    <meta
+      name="twitter:description"
+      content="Plan classes, prepare lessons, teach with ease."
+    />
+    <meta name="twitter:image" content="https://teachers.lessonwell.workers.dev/og-image.jpg" />
   </head>
   <body>
     <div id="root"></div>
