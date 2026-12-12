@@ -7,7 +7,7 @@ the office seeing one-off cover periods, the quote pool, and visible orphaned
 uploads) are all deployed. The signed-in chatbot and installed app on a
 physical phone still need live verification. The manual-coordinate and
 OpenStreetMap fallbacks in the location picker, and the new Help screen, are
-verified locally and **not deployed**.
+all deployed too.
 
 This document separates four different things, because conflating them is how a
 project comes to look finished and is not:
@@ -28,7 +28,7 @@ test, the test is named.
 
 ### A Help screen for teachers · 2026-12-12
 
-- **Implemented, not deployed.** `src/screens/Help.tsx`, linked from the
+- **Implemented and deployed 2026-12-12.** `src/screens/Help.tsx`, linked from the
   sidebar and from More (`src/App.tsx`, `src/screens/More.tsx`). Plain
   language throughout, one `<details>` per topic, closed by default. No new
   endpoint and no migration — purely a static guide reading nothing from the
@@ -49,7 +49,7 @@ test, the test is named.
   an existing row. The CSP (`shared/security-headers.mjs`) now allows the
   browser to reach `api.open-meteo.com` and `geocoding-api.open-meteo.com`
   directly — no Worker secret, no account, no key.
-- **Added, not yet deployed:** two more ways in to `LocationPicker`, each
+- **Added and deployed 2026-12-12:** two more ways in to `LocationPicker`, each
   offered only once the step before it finds nothing. "Try a more detailed
   search (OpenStreetMap)" calls Nominatim (`searchPlaceDetailed`,
   src/lib/weather.ts) — still no key, and crowd-mapped, so a small Indian
