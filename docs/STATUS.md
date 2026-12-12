@@ -27,6 +27,30 @@ test, the test is named.
 
 ## 1. Verification actually performed
 
+### A picked school location could look saved when it was not · 2026-12-12
+
+- **Found live, again, right after the previous fix.** The owner picked a
+  school location and it still did not show. Checked directly against
+  production: `workspaces.latitude/longitude` were still null, and the
+  audit log had no `school.*` entry anywhere near the attempt — the
+  request never reached the Worker at all (almost certainly the browser
+  still running the previous build; a PWA holds the old one until it is
+  reloaded). While checking, found a real bug that would have made this
+  exact situation harder to notice next time: `LocationCard` updated its
+  own display the instant a place was picked, whether or not the save to
+  the server actually succeeded.
+- **Fixed, implemented, not deployed.** `save` (`src/screens/Admin.tsx`,
+  `SettingsPanel`) now returns whether it actually saved; `LocationCard`
+  no longer updates its own view optimistically — it only ever shows what
+  `save`'s own successful response set, so a failed save now surfaces as
+  the error banner at the top of the screen, not as a place that looks
+  chosen but is not actually stored.
+- **Verified locally.** `npm run verify`: 56 test files, 1236 tests, lint,
+  both TypeScript projects and the build.
+- **Needs the owner:** after this deploys, make sure the browser is fully
+  reloaded (close and reopen the app, or wait for the update prompt)
+  before picking the school location again.
+
 ### The school location never actually saved; a weather cache collision · 2026-12-12
 
 - **Found live, not from a test.** Checked directly against production

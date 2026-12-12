@@ -14,6 +14,17 @@ if it were finished; [docs/STATUS.md](docs/STATUS.md) holds the full picture.
 
 ## [Unreleased]
 
+### Fixed — a picked school location could show as set even when the save had failed
+
+Found right after the previous fix deployed, while checking why a school
+location still was not showing: `LocationCard` (src/screens/Admin.tsx)
+updated its own display the moment a place was picked, regardless of
+whether the save to the server actually succeeded. `save` now reports
+whether it saved, and the card only reflects a pick once that is true —
+so a failed save now shows as the failure it is (the danger callout at the
+top of School settings), not as a place that looks chosen but was never
+written to the database.
+
 ### Fixed — the school location never actually saved, and a cache bug that could have hidden either weather
 
 Found live: an administrator picked a school location in Office → School

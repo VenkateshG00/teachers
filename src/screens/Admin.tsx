@@ -731,7 +731,15 @@ function SettingsPanel(): ReactNode {
       .finally(() => setLoading(false));
   }, []);
 
-  const save = async (patch: SettingsPatch): Promise<void> => {
+  /**
+   * Returns whether it actually saved, so a caller that optimistically
+   * updates something ELSE on success (`LocationCard`'s pick/clear) can skip
+   * that update on failure instead of showing a place as set when the
+   * request never reached the database -- a real instance of this masked a
+   * genuine failure once, which is why this returns a result at all rather
+   * than only setting `error` for the banner at the top of the screen.
+   */
+  const save = async (patch: SettingsPatch): Promise<boolean> => {
     setBusy(true);
     setNotice(null);
     try {
@@ -742,8 +750,10 @@ function SettingsPanel(): ReactNode {
       setSettings(response.settings);
       if (response.availableProviders) setAvailable(response.availableProviders);
       setNotice('Saved.');
+      return true;
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'Could not save.');
+      return false;
     } finally {
       setBusy(false);
     }
@@ -815,7 +825,7 @@ function SettingsPanel(): ReactNode {
         </Button>
       </Card>
 
-      <LocationCard settings={settings} setSettings={setSettings} save={save} busy={busy} />
+      <LocationCard settings={settings} save={save} busy={busy} />
 
       <Card title="Which AI to use">
         <Callout tone="info">
@@ -971,13 +981,11 @@ function SettingsPanel(): ReactNode {
  */
 function LocationCard({
   settings,
-  setSettings,
   save,
   busy,
 }: {
   settings: Settings;
-  setSettings: (next: Settings) => void;
-  save: (patch: SettingsPatch) => Promise<void>;
+  save: (patch: SettingsPatch) => Promise<boolean>;
   busy: boolean;
 }): ReactNode {
   return (
@@ -989,21 +997,22 @@ function LocationCard({
         at once — there is no separate Save button to remember.
       </p>
 
+      {/*
+        No local optimistic update here on purpose: `save` already applies
+        the SERVER's response to `settings` on success, which is what this
+        card reads. Updating it here too, unconditionally, once showed a
+        picked place as "set" even when the save had silently failed -- the
+        exact failure this screen most needs to surface, not hide.
+      */}
       <LocationPicker
         latitude={settings.latitude}
         longitude={settings.longitude}
         locationLabel={settings.location_label}
         busy={busy}
         onPick={(latitude, longitude, label) =>
-          void save({ latitude, longitude, locationLabel: label }).then(() =>
-            setSettings({ ...settings, latitude, longitude, location_label: label }),
-          )
+          void save({ latitude, longitude, locationLabel: label })
         }
-        onClear={() =>
-          void save({ latitude: null, longitude: null, locationLabel: '' }).then(() =>
-            setSettings({ ...settings, latitude: null, longitude: null, location_label: '' }),
-          )
-        }
+        onClear={() => void save({ latitude: null, longitude: null, locationLabel: '' })}
       />
     </Card>
   );
