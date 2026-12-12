@@ -134,3 +134,74 @@ export async function searchPlace(query: string): Promise<PlaceMatch[]> {
     return [];
   }
 }
+
+/**
+ * A second, more exhaustive search, offered only when the first one finds
+ * nothing — never run automatically. `searchPlace` above is GeoNames-backed
+ * and knows towns and cities well, but a small village is often missing from
+ * it entirely. OpenStreetMap is crowd-mapped, so an Indian village that has
+ * ever been added to the map by anyone usually has a node with its name on
+ * it, even where GeoNames has nothing.
+ *
+ * Nominatim (https://nominatim.openstreetmap.org), the project's own free
+ * search endpoint, still needs no key. It is a shared community resource
+ * with a published usage policy (no more than roughly one request a second,
+ * and a page that identifies itself) rather than a hosted free tier with a
+ * documented quota the way Open-Meteo's is -- offering it only as a
+ * deliberate second step, instead of trying it on every search, is what
+ * keeps this app's real-world use trivially inside that policy. The browser
+ * cannot set a custom `User-Agent` header from `fetch`; the `Referer` it
+ * sends automatically names this deployment, which is what the policy asks
+ * a web page to provide.
+ */
+export async function searchPlaceDetailed(query: string): Promise<PlaceMatch[]> {
+  const trimmed = query.trim();
+  if (trimmed.length < 2) return [];
+  try {
+    const url = new URL('https://nominatim.openstreetmap.org/search');
+    url.searchParams.set('q', trimmed);
+    url.searchParams.set('format', 'jsonv2');
+    url.searchParams.set('addressdetails', '1');
+    url.searchParams.set('limit', '5');
+    const response = await fetch(url, { signal: AbortSignal.timeout(8_000) });
+    if (!response.ok) return [];
+    const body = (await response.json()) as {
+      lat?: string;
+      lon?: string;
+      address?: {
+        village?: string;
+        hamlet?: string;
+        town?: string;
+        city?: string;
+        suburb?: string;
+        state?: string;
+        country?: string;
+      };
+      display_name?: string;
+    }[];
+    return body
+      .map((r) => {
+        const latitude = Number(r.lat);
+        const longitude = Number(r.lon);
+        const name =
+          r.address?.village ??
+          r.address?.hamlet ??
+          r.address?.town ??
+          r.address?.city ??
+          r.address?.suburb ??
+          r.display_name?.split(',')[0]?.trim();
+        return name && Number.isFinite(latitude) && Number.isFinite(longitude)
+          ? {
+              name,
+              admin1: r.address?.state ?? null,
+              country: r.address?.country ?? null,
+              latitude,
+              longitude,
+            }
+          : null;
+      })
+      .filter((r): r is PlaceMatch => r !== null);
+  } catch {
+    return [];
+  }
+}

@@ -41,7 +41,18 @@ browser for 20 minutes per location.
 
 The search-and-pick form (`src/components/LocationPicker.tsx`) is one
 component used by both screens, so the search, the pick, and the pairing
-rule exist in one place rather than two.
+rule exist in one place rather than two. Three ways in, in order, each
+offered only once the one before it comes up empty:
+
+1. The ordinary search (Open-Meteo, GeoNames-backed) — towns and cities.
+2. **"Try a more detailed search (OpenStreetMap)"** — Nominatim, still no
+   key, crowd-mapped so a small Indian village is far more often on it than
+   on GeoNames. Offered as a deliberate second step, not tried automatically
+   on every search, out of respect for Nominatim's usage policy (a shared
+   community resource, not a hosted free tier with a published quota).
+3. **"Enter coordinates instead"** — a typed latitude/longitude pair,
+   validated to the same range as the database's own CHECK constraints, for
+   a place genuinely on neither.
 
 ### Added — the owner can sign in as a teacher (not deployed)
 

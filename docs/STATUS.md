@@ -1,11 +1,12 @@
 # Implementation status
 
-**Last updated:** 2026-12-12. The workspace redesign and chatbot fixes are deployed.
-The signed-in chatbot and installed app on a physical phone still need live verification.
-The shared sign-in page, the owner's new ability to sign in as a teacher, the
+**Last updated:** 2026-12-12. The workspace redesign and chatbot fixes, the
+shared sign-in page, the owner's new ability to sign in as a teacher, the
 header greeting and weather, and the four small fixes below (editable terms,
 the office seeing one-off cover periods, the quote pool, and visible orphaned
-uploads) are verified locally and **not deployed**.
+uploads) are all deployed. The signed-in chatbot and installed app on a
+physical phone still need live verification. The manual-coordinate fallback
+in the location picker (just added) is verified locally and **not deployed**.
 
 This document separates four different things, because conflating them is how a
 project comes to look finished and is not:
@@ -26,14 +27,28 @@ test, the test is named.
 
 ### A time-of-day greeting and the school's/a teacher's weather in the header · 2026-12-12
 
-- **Implemented, not deployed.** `src/App.tsx` (`AppHeader`, `useWeatherAt`),
-  `src/lib/weather.ts`, `shared/weather.ts`, `shared/time.ts` (`partOfDay`),
-  `src/components/LocationPicker.tsx` (shared by Admin's "School location"
-  and Settings' "Home location"). Migrations 0042 (`workspaces`) and 0043
-  (`profiles`), both additive and nullable: no backfill, nothing required of
+- **Implemented and deployed 2026-12-12.** `src/App.tsx` (`AppHeader`,
+  `useWeatherAt`), `src/lib/weather.ts`, `shared/weather.ts`,
+  `shared/time.ts` (`partOfDay`), `src/components/LocationPicker.tsx`
+  (shared by Admin's "School location" and Settings' "Home location").
+  Migrations 0042 (`workspaces`) and 0043 (`profiles`) applied to
+  production, both additive and nullable: no backfill, nothing required of
   an existing row. The CSP (`shared/security-headers.mjs`) now allows the
   browser to reach `api.open-meteo.com` and `geocoding-api.open-meteo.com`
   directly — no Worker secret, no account, no key.
+- **Added, not yet deployed:** two more ways in to `LocationPicker`, each
+  offered only once the step before it finds nothing. "Try a more detailed
+  search (OpenStreetMap)" calls Nominatim (`searchPlaceDetailed`,
+  src/lib/weather.ts) — still no key, and crowd-mapped, so a small Indian
+  village that GeoNames has never heard of is often on it. "Enter
+  coordinates instead" takes a typed latitude/longitude pair directly,
+  validated to the same range as the database's own CHECK constraints, for a
+  place on neither. Both are off by default. New tests:
+  `tests/unit/weather-client.test.ts` (Nominatim's address-field priority,
+  its own failure modes) and an extended CSP/regression check in
+  `tests/unit/security-headers.test.ts`.
+- **Not tested:** a real browser, or a real search against Nominatim's live
+  endpoint — only the mapping of its response shape, against a fake `fetch`.
 - **Verified locally.** `npm run verify`: 56 test files, 1230 tests, lint,
   both TypeScript projects and the build. New: `tests/unit/time.test.ts`
   (the four parts of a day and their boundaries), `tests/unit/weather.test.ts`
@@ -52,7 +67,7 @@ test, the test is named.
 
 ### The owner can sign in as a teacher · 2026-12-12
 
-- **Implemented, not deployed.** `POST /api/admin/teachers/:id/impersonate`
+- **Implemented and deployed 2026-12-12.** `POST /api/admin/teachers/:id/impersonate`
   (worker/routes/admin.ts), `beginImpersonation`/`stopImpersonation`
   (src/lib/auth.ts), and the account-switch guard change in
   src/lib/app-state.tsx. No migration: no new RLS or grant was needed. See
@@ -78,9 +93,9 @@ test, the test is named.
 
 ### Four small gaps closed: editable terms, cover visibility, quotes, orphaned uploads · 2026-12-12
 
-- **Implemented, not deployed.** `PATCH`/`DELETE /api/terms/:id`, the
+- **Implemented and deployed 2026-12-12.** `PATCH`/`DELETE /api/terms/:id`, the
   `app_recompute_terms` function and `extra_periods_select_admin`
-  (migration 0041, not applied to production); `GET`/`POST`/`PATCH`/`DELETE
+  (migration 0041, applied to production); `GET`/`POST`/`PATCH`/`DELETE
   /api/admin/quotes` (no migration needed — `quotes_admin_write` already
   permitted the writes). See the CHANGEBOOK entry and §9 items 5–7 below for
   what each one actually does.
@@ -102,7 +117,7 @@ test, the test is named.
 
 ### One shared sign-in page for both doors · 2026-12-12
 
-- **Implemented, not deployed.** `src/screens/SignIn.tsx` is now a single form
+- **Implemented and deployed 2026-12-12.** `src/screens/SignIn.tsx` is now a single form
   for the teacher app and the school office; which workspace opens after
   signing in is decided by `destinationFor` (`src/lib/door.ts`) from the
   membership's role, not by which address the form was requested at. The

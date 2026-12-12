@@ -57,10 +57,11 @@ describe('the content security policy', () => {
     expect(csp(SUPABASE)).toContain('connect-src');
     expect(csp(SUPABASE)).toContain('https://project-ref.supabase.co');
     expect(csp(SUPABASE)).toContain('wss://project-ref.supabase.co');
-    // The weather/place-search provider behind the header greeting
-    // (src/lib/weather.ts) -- needs no key, so it is allowed unconditionally.
+    // The weather/place-search providers behind the header greeting
+    // (src/lib/weather.ts) -- need no key, so they are allowed unconditionally.
     expect(csp(SUPABASE)).toContain('https://api.open-meteo.com');
     expect(csp(SUPABASE)).toContain('https://geocoding-api.open-meteo.com');
+    expect(csp(SUPABASE)).toContain('https://nominatim.openstreetmap.org');
     // The AI provider is never contacted from the browser.
     expect(csp(SUPABASE)).not.toContain('googleapis');
   });
@@ -127,8 +128,8 @@ describe('headersFileProblem', () => {
     expect(problem).toContain('connect-src');
   });
 
-  it('is not fooled by Open-Meteo’s own always-present origins', () => {
-    // Added for the weather greeting (shared/security-headers.mjs): these two
+  it('is not fooled by the weather/place-search providers’ own always-present origins', () => {
+    // Added for the header greeting (shared/security-headers.mjs): these
     // origins are in `connect-src` whether or not SUPABASE_URL was ever read,
     // so on their own they must not satisfy this check -- that is exactly the
     // outage above, just hidden behind a different https:// origin.

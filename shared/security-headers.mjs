@@ -48,6 +48,9 @@ export function securityHeaders(supabaseUrl, isProduction) {
     supabaseOrigin.replace('https://', 'wss://'),
     'https://api.open-meteo.com',
     'https://geocoding-api.open-meteo.com',
+    // A second, more exhaustive place search, offered only when the first
+    // finds nothing -- see searchPlaceDetailed, src/lib/weather.ts.
+    'https://nominatim.openstreetmap.org',
   ]
     .filter(Boolean)
     .join(' ');
@@ -146,13 +149,15 @@ export function headersFileProblem(contents) {
     if (!contents.includes(required)) return `missing ${required}`;
   }
   // The check that matters: an origin the browser may actually call that is
-  // NOT one of the fixed, always-present Open-Meteo origins -- those are
-  // present whether or not SUPABASE_URL was ever read, so on their own they
-  // would make this check pass on exactly the build it exists to catch.
+  // NOT one of the fixed, always-present weather/place-search origins --
+  // those are present whether or not SUPABASE_URL was ever read, so on
+  // their own they would make this check pass on exactly the build it
+  // exists to catch.
   const connectDirective = /connect-src [^;\n]*/.exec(contents)?.[0] ?? '';
   const withoutKnownExtras = connectDirective
     .replace('https://api.open-meteo.com', '')
-    .replace('https://geocoding-api.open-meteo.com', '');
+    .replace('https://geocoding-api.open-meteo.com', '')
+    .replace('https://nominatim.openstreetmap.org', '');
   if (!/https:\/\//.test(withoutKnownExtras)) {
     return 'connect-src has no Supabase origin, so the deployed app could not sign anybody in';
   }

@@ -123,3 +123,53 @@ describe('searchPlace', () => {
     await expect(searchPlace('Vijayawada')).resolves.toEqual([]);
   });
 });
+
+describe('searchPlaceDetailed', () => {
+  it('prefers the village/hamlet name over the generic display name', async () => {
+    stubFetch(() =>
+      new Response(
+        JSON.stringify([
+          {
+            lat: '16.51',
+            lon: '80.63',
+            address: { village: 'Penamaluru', state: 'Andhra Pradesh', country: 'India' },
+            display_name: 'Penamaluru, Krishna, Andhra Pradesh, 520023, India',
+          },
+        ]),
+      ),
+    );
+    const { searchPlaceDetailed } = await import('../../src/lib/weather.js');
+    expect(await searchPlaceDetailed('Penamaluru')).toEqual([
+      { name: 'Penamaluru', admin1: 'Andhra Pradesh', country: 'India', latitude: 16.51, longitude: 80.63 },
+    ]);
+    expect(calls).toEqual(['/search']);
+  });
+
+  it('falls back to the first part of the display name when no address field names the place', async () => {
+    stubFetch(() =>
+      new Response(JSON.stringify([{ lat: '1', lon: '2', display_name: 'Somewhere, A Region, A Country' }])),
+    );
+    const { searchPlaceDetailed } = await import('../../src/lib/weather.js');
+    const [result] = await searchPlaceDetailed('Somewhere');
+    expect(result?.name).toBe('Somewhere');
+  });
+
+  it('drops a result with no usable coordinates', async () => {
+    stubFetch(() => new Response(JSON.stringify([{ lat: 'not-a-number', lon: '2', display_name: 'X' }])));
+    const { searchPlaceDetailed } = await import('../../src/lib/weather.js');
+    expect(await searchPlaceDetailed('X')).toEqual([]);
+  });
+
+  it('resolves to an empty list, not a throw, on failure', async () => {
+    stubFetch(() => new Response('error', { status: 500 }));
+    const { searchPlaceDetailed } = await import('../../src/lib/weather.js');
+    await expect(searchPlaceDetailed('Penamaluru')).resolves.toEqual([]);
+  });
+
+  it('does not search a one-character query', async () => {
+    stubFetch(() => new Response('[]'));
+    const { searchPlaceDetailed } = await import('../../src/lib/weather.js');
+    expect(await searchPlaceDetailed('P')).toEqual([]);
+    expect(calls).toEqual([]);
+  });
+});
